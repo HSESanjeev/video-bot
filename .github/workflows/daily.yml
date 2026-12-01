@@ -111,6 +111,14 @@ jobs:
           LOCAL_SD_MAX: ${{ vars.LOCAL_SD_MAX || '30' }}
           LOCAL_SD_EMERGENCY: ${{ vars.LOCAL_SD_EMERGENCY || '90' }}   # pictures the runner paints itself once the cloud picture quota is used up
           IMAGE_ABORT_PCT: ${{ vars.IMAGE_ABORT_PCT || '0' }}            # 0 = the video is ALWAYS made, even if many pictures are missing; 35 = the old rule (cancel)
+          # V5 techniques learned from the 40-minute reference (network graph, stamps, counters, thought cloud, camera view, morse, call-outs, clock, board, dossier + new transitions / looks)
+          V5_TECH: ${{ vars.V5_TECH || '1' }}                      # 0 = switch all V5 techniques off
+          V5_TRANS_SHARE: ${{ vars.V5_TRANS_SHARE || '0.45' }}     # how many scene changes may use the new transitions (0 to 1)
+          SOCIAL_BADGES: ${{ vars.SOCIAL_BADGES || '0' }}           # 1 = rotating subscribe / WhatsApp / Instagram / X / Facebook badges
+          SOCIAL_NAME: ${{ vars.SOCIAL_NAME || '' }}                # channel name for the YouTube / Facebook badge
+          SOCIAL_IG: ${{ vars.SOCIAL_IG || '' }}                    # Instagram handle
+          SOCIAL_X: ${{ vars.SOCIAL_X || '' }}                      # X handle
+          SOCIAL_FB: ${{ vars.SOCIAL_FB || '' }}                    # Facebook name
           # TRUE-STORY channel (reference-video look). Change a Variable only if you want to go back:
           #   TOPIC_MODE = story (real documented stories with trusted sources) | science (the old nature / science topics)
           TOPIC_MODE: ${{ vars.TOPIC_MODE || 'story' }}
