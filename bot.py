@@ -27,7 +27,7 @@ import math
 import os
 import random
 
-BOT_VERSION = "round-12 reference-only true-story bot"
+BOT_VERSION = "round-13 reference-only true-story bot + reference-2 techniques"
 import re
 import shutil
 import subprocess
@@ -1078,8 +1078,9 @@ Return ONLY JSON: {{"clips":[{{"id":"S0.1","clip_en":"lion walking"}}]}}
 
 
 # =========================================================================== techniques_pass: puts every technique at the moment the narrator calls for it, then guarantees coverage
-# REFERENCE ONLY: overlays that never appear in the 10-minute reference video are switched off (REF_ONLY=0 brings them back)
-REF_ONLY = os.environ.get("REF_ONLY", "1") != "0"
+# REFERENCE ONLY: when REF_ONLY=1 the overlays that never appear in the 10-minute reference video are switched off.
+# Default is now 0: EVERY earlier technique runs again, together with the reference-2 techniques (REF_ONLY=1 restores the old restricted behaviour).
+REF_ONLY = os.environ.get("REF_ONLY", "0") == "1"
 REF_BLOCK = {"mark", "hl", "srclist", "stat", "measure", "chart", "feature", "explain", "action", "qmark", "compare", "beforeafter", "tline"}  # red circle / red-line text, pink caption bar, SOURCES list, big red stat, ruler, chart, pop-up cards
 CALM_MAX_ITEMS = 999  # no limit: an animation appears every time the narration calls for it
 CALM_GAP = 1.0  # only the SAME kind of animation twice within one second is treated as a duplicate
@@ -1624,7 +1625,7 @@ def finalize_overlays(scenes, topic=""):
     for name, fn in (("declared_sources", lambda: notes_from_declared_src(scenes, topic)), ("concept_shots", lambda: concept_shots(scenes, topic)), ("semantic", lambda: semantic_review(scenes, topic)), ("context", lambda: apply_context(scenes)),
                      ("mention_timing", lambda: delay_to_mention(scenes)), ("auto", lambda: auto_overlays(scenes)),
                      ("overlays", lambda: overlay_pass(scenes, topic)), ("png_pass", lambda: png_pass(scenes, topic)),
-                     ("years", lambda: resolve_years(scenes)), ("techniques", lambda: techniques_pass(scenes, topic)), ("tech_coverage", lambda: techniques_coverage(scenes, topic)), ("dedupe", lambda: dedupe_texts(scenes)), ("carry_years", lambda: carry_years(scenes)), ("calm", lambda: calm_pass(scenes)), ("forced_sources", lambda: force_source_cards(scenes, topic)),
+                     ("years", lambda: resolve_years(scenes)), ("techniques", lambda: techniques_pass(scenes, topic)), ("tech_coverage", lambda: techniques_coverage(scenes, topic)), ("ref2", lambda: ref2_pass(scenes, topic)), ("dedupe", lambda: dedupe_texts(scenes)), ("carry_years", lambda: carry_years(scenes)), ("calm", lambda: calm_pass(scenes)), ("forced_sources", lambda: force_source_cards(scenes, topic)),
                      ("entity_sources", lambda: notes_for_entities(scenes)), ("source_list", lambda: add_source_outro(scenes))):
         try:
             st[name] = fn()
@@ -10322,6 +10323,2368 @@ def make_visuals(scenes, imgdir):
     return failed, requested
 
 
+# =========================================================================== V8: REFERENCE-2 techniques (documentary explainer with a host and rich overlays)
+# Everything below is ADDED on top of the earlier techniques: nothing above is removed or replaced. REF2=0 switches this whole block off.
+# New overlays (kinds): tag, stamp, recbug, icon, count, thought, tbubble, network, pinboard, radar, clock, subscribe, social, teaser, bigtitle
+# New transitions: brush, tiles, glitch, flip, polaroid, blinds, clock      New grades: sepia, bwyellow, duoteal
+# Each one is chosen by WHAT THE NARRATOR SAYS (Hindi cue words, see R2_CUES) and by a Gemini pass that reads the same words.
+REF2 = os.environ.get("REF2", "1") != "0"
+SOCIAL_HANDLE = os.environ.get("SOCIAL_HANDLE", "").strip()  # e.g. "@mychannel": switches the "JOIN US ON ..." badges on
+SOCIAL_PLATFORMS = [p.strip().lower() for p in os.environ.get("SOCIAL_PLATFORMS", "whatsapp,instagram,youtube,facebook,x").split(",") if p.strip()]
+SOCIAL_EVERY = float(os.environ.get("SOCIAL_EVERY", "75"))  # seconds between two social badges
+TEASER_TEXT = os.environ.get("TEASER_TEXT", "आगे देखिए").strip()  # small "COMING UP NEXT" tag during the hook; "-" or "off" switches it off
+if TEASER_TEXT.lower() in ("-", "off", "none", "no", "0"):
+    TEASER_TEXT = ""
+TEASER_SEC = float(os.environ.get("TEASER_SEC", "55"))
+R2_KINDS = ("tag", "stamp", "recbug", "icon", "count", "thought", "tbubble", "network", "pinboard", "radar", "clock", "subscribe", "social", "teaser", "bigtitle")
+R2_TRANS = ("brush", "tiles", "glitch", "flip", "polaroid", "blinds", "clock")
+R2_GRADES = ("sepia", "bwyellow", "duoteal")
+_R2 = {}      # sprite cache
+_R2ERR = {}   # a drawing error is logged once, the video continues
+R2_STATE = {"last_t": {}}
+
+if REF2:
+    ITEM_KINDS.update({"tag": 3.4, "stamp": 3.2, "recbug": 4.6, "icon": 3.0, "count": 3.6, "thought": 3.8, "tbubble": 3.8, "network": 5.6, "pinboard": 5.0, "radar": 4.0,
+                       "clock": 3.4, "subscribe": 4.2, "social": 4.0, "teaser": 14.0, "bigtitle": 4.2})
+    ITEM_SLOT.update({k: "N" for k in R2_KINDS})
+    ITEM_PRI.update({"tag": 3, "stamp": 6, "recbug": 3, "icon": 3, "count": 5, "thought": 3, "tbubble": 3, "network": 6, "pinboard": 6, "radar": 4, "clock": 3, "subscribe": 2, "social": 2, "teaser": 1, "bigtitle": 5})
+    ITEM_MIN.update({"tag": 2.4, "stamp": 2.4, "recbug": 3.0, "icon": 2.2, "count": 2.8, "thought": 2.6, "tbubble": 2.8, "network": 4.2, "pinboard": 4.0, "radar": 3.0, "clock": 2.6,
+                     "subscribe": 3.0, "social": 3.0, "teaser": 3.0, "bigtitle": 2.8})
+    OV_MAXT.update({"tag": 4.6, "stamp": 4.0, "recbug": 6.0, "icon": 4.0, "count": 4.6, "thought": 4.6, "tbubble": 4.8, "network": 7.0, "pinboard": 6.4, "radar": 5.2, "clock": 4.4,
+                    "subscribe": 5.0, "social": 5.0, "teaser": 60.0, "bigtitle": 5.0})
+    DRAW_LAYER.update({"tag": 2, "stamp": 3, "recbug": 0, "icon": 2, "count": 2, "thought": 3, "tbubble": 3, "network": 1, "pinboard": 1, "radar": 1, "clock": 2, "subscribe": 3, "social": 3, "teaser": 3, "bigtitle": 0})
+    V2_KINDS = tuple(V2_KINDS) + R2_KINDS
+    NEW_KINDS = tuple(NEW_KINDS) + R2_KINDS
+    ON_PHOTO = set(ON_PHOTO) | set(R2_KINDS)
+    QUICK_KINDS = set(QUICK_KINDS) | {"tag", "stamp", "icon", "count", "thought", "tbubble", "clock", "subscribe", "social", "radar"}
+    for _t in R2_TRANS:
+        if _t not in TRANS_NAMES:
+            TRANS_NAMES.append(_t)
+    for _g in R2_GRADES:
+        if _g not in GRADES:
+            GRADES.append(_g)
+    TRANS_DUR.update({"brush": 0.8, "tiles": 0.85, "glitch": 0.55, "flip": 0.7, "polaroid": 0.85, "blinds": 0.8, "clock": 0.85})
+    TRANS_SFX.update({"brush": ("whoosh_soft", 0.8), "tiles": ("whoosh", 0.55), "glitch": ("glitch", 0.9), "flip": ("whoosh", 0.55), "polaroid": ("pop", 0.7),
+                      "blinds": ("whoosh_soft", 0.8), "clock": ("tick", 0.8)})
+
+
+def _r2txt(text, size, fill=(255, 255, 255), role="title", stroke=0, stroke_fill=(0, 0, 0), shadow=True, fill2=None, max_w=None, align="center"):
+    key = ("t", text, size, fill, role, stroke, stroke_fill, shadow, fill2, max_w, align)
+    sp = _R2.get(key)
+    if sp is None:
+        if len(_R2) > 900:
+            _R2.clear()
+        sp = text_layer(text, font_for(text, size, role), fill=fill, fill2=fill2, stroke=stroke, stroke_fill=stroke_fill, shadow=(0, 5, 8, 0.7) if shadow else None, max_w=max_w, align=align)
+        _R2[key] = sp
+    return sp
+
+
+def _seed(s):
+    import zlib
+    return zlib.crc32(str(s).encode("utf-8")) & 0xffff
+
+
+# --------------------------------------------------------------------------- 7 new transitions (all take / return RGB pictures of the frame size)
+def _tr_brush(prev, cur, p):
+    """Brush strokes: 7 wide paint strokes sweep across, each with a wavy, slightly dark leading edge, and leave the next picture behind."""
+    np = _np()
+    key = ("brush", W, H)
+    if key not in _C:
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        band = np.minimum((yy / H * 7).astype(np.int32), 6)
+        rng = np.random.default_rng(31)
+        delay = rng.uniform(0.0, 0.35, 7).astype(np.float32)
+        ph = rng.uniform(0, 6.28, 7).astype(np.float32)
+        wave = np.sin(yy / 11.0 + ph[band]) * 14 + np.sin(yy / 4.3 + ph[band] * 2) * 5
+        _C[key] = (xx, band, delay, wave)
+    xx, band, delay, wave = _C[key]
+    q = np.clip((p * 1.45 - delay[band]) / 0.9, 0, 1)
+    q = q * q * (3 - 2 * q)
+    edge = q * (W + 160) - 80 + wave
+    a_arr = np.asarray(prev).astype(np.float32)
+    b_arr = np.asarray(cur).astype(np.float32)
+    m = xx < edge
+    out = np.where(m[..., None], b_arr, a_arr)
+    streak = np.clip(1 - np.abs(xx - edge) / 22.0, 0, 1)[..., None] * (q[..., None] > 0.01) * (q[..., None] < 0.99)
+    out = out * (1 - 0.55 * streak) + np.array([14, 12, 12], np.float32) * 0.55 * streak
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
+
+
+def _tr_tiles(prev, cur, p):
+    """Jigsaw / collage tiles: the next picture arrives as a grid of small tiles, each dropping in (slightly larger, then settling) in a random order."""
+    nx, ny = 10, 6
+    tw, th = int(math.ceil(W / nx)), int(math.ceil(H / ny))
+    rng = random.Random(77)
+    order = list(range(nx * ny))
+    rng.shuffle(order)
+    out = prev.copy()
+    for rank, idx in enumerate(order):
+        q = cl((p * 1.7 - rank / (nx * ny) * 0.75) / 0.25)
+        if q <= 0:
+            continue
+        cx_, cy_ = idx % nx, idx // nx
+        x0, y0 = cx_ * tw, cy_ * th
+        x1, y1 = min(W, x0 + tw), min(H, y0 + th)
+        tile = cur.crop((x0, y0, x1, y1))
+        z = 1.0 + 0.30 * (1 - e_out(q))
+        if z > 1.01:
+            tile = tile.resize((int((x1 - x0) * z), int((y1 - y0) * z)), Image.BILINEAR)
+            ox, oy = (tile.width - (x1 - x0)) // 2, (tile.height - (y1 - y0)) // 2
+            tile = tile.crop((ox, oy, ox + (x1 - x0), oy + (y1 - y0)))
+        if q < 1:
+            tile = Image.blend(out.crop((x0, y0, x1, y1)), tile, e_out(q))
+        out.paste(tile, (x0, y0))
+        if q < 1:  # thin light gap line while the tile lands
+            ImageDraw.Draw(out).rectangle([x0, y0, x1 - 1, y1 - 1], outline=(236, 232, 220), width=1)
+    return out
+
+
+def _tr_glitch(prev, cur, p):
+    """Digital glitch: horizontal slices jump sideways, red / blue channels split; the picture changes at the peak (radio, signals, surveillance)."""
+    np = _np()
+    base = np.asarray(prev if p < 0.5 else cur).astype(np.float32)
+    k = math.sin(math.pi * p) ** 0.8
+    rng = np.random.default_rng(int(p * 40) + 5)
+    out = base.copy()
+    y = 0
+    while y < H:
+        h = int(rng.integers(8, 70))
+        if rng.random() < 0.55 * k + 0.05:
+            sh = int(rng.integers(-int(W * 0.12 * k) - 1, int(W * 0.12 * k) + 2))
+            out[y:y + h] = np.roll(out[y:y + h], sh, axis=1)
+        y += h
+    s = int(14 * k)
+    if s:
+        out[..., 0] = np.roll(out[..., 0], s, axis=1)
+        out[..., 2] = np.roll(out[..., 2], -s, axis=1)
+    if k > 0.3:
+        scan = (np.arange(H) % 4 < 2)[:, None, None]
+        out = np.where(scan, out * 0.82, out)
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
+
+
+def _tr_flip(prev, cur, p):
+    """Page / card flip around the vertical middle line (a page is turned, a document is flipped over)."""
+    e = e_io(p)
+    img, sx = (prev, 1 - 2 * e) if e < 0.5 else (cur, 2 * e - 1)
+    bg = Image.blend(prev if e < 0.5 else cur, Image.new("RGB", (W, H), (16, 14, 14)), 0.82)
+    w2 = max(2, int(W * max(0.02, sx)))
+    sq = img.resize((w2, H), Image.BILINEAR)
+    shade = 1 - 0.35 * (1 - sx)
+    if shade < 0.999:
+        sq = ImageEnhance.Brightness(sq).enhance(shade)
+    bg.paste(sq, ((W - w2) // 2, 0))
+    return bg
+
+
+def _tr_polaroid(prev, cur, p):
+    """The next picture lands on top as a tilted white-bordered photograph that straightens and grows until it fills the screen (a memory, a photo, a family)."""
+    e = e_out(p)
+    dim = ImageEnhance.Brightness(prev).enhance(1 - 0.5 * e_io(min(1.0, p * 1.6)))
+    s = lerp(0.58, 1.0, e)
+    ang = (1 - e) * -9.0
+    bw = int(lerp(26, 0, cl((p - 0.55) / 0.45)))
+    pw, ph = max(8, int(W * s)), max(8, int(H * s))
+    pic = cur.resize((pw, ph), Image.BILINEAR)
+    if bw > 1:
+        card = Image.new("RGBA", (pw + 2 * bw, ph + 2 * bw + int(bw * 1.6)), (246, 244, 238, 255))
+        card.paste(pic, (bw, bw))
+    else:
+        card = pic.convert("RGBA")
+    if abs(ang) > 0.2:
+        card = card.rotate(ang, resample=Image.BICUBIC, expand=True)
+    if bw > 1:
+        sh = Image.new("RGBA", card.size, (0, 0, 0, 0))
+        sh.putalpha(card.getchannel("A").point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(14)))
+        dim.paste(sh, (int((W - card.width) / 2 + 10), int((H - card.height) / 2 + 16)), sh)
+    dim.paste(card, (int((W - card.width) / 2), int((H - card.height) / 2)), card)
+    return dim
+
+
+def _tr_blinds(prev, cur, p):
+    """Window blinds: 8 slats turn one after another; each slat squeezes to a line (showing black) and opens again with the next picture."""
+    n = 8
+    sh = int(math.ceil(H / n))
+    out = Image.new("RGB", (W, H), (6, 6, 8))
+    for i in range(n):
+        q = cl((p * 1.6 - i * 0.075) / 0.6)
+        y0, y1 = i * sh, min(H, (i + 1) * sh)
+        src, k = (prev, 1 - 2 * q) if q < 0.5 else (cur, 2 * q - 1)
+        hh = max(1, int((y1 - y0) * max(0.0, k)))
+        if k <= 0.02:
+            continue
+        slat = src.crop((0, y0, W, y1)).resize((W, hh), Image.BILINEAR)
+        out.paste(slat, (0, y0 + ((y1 - y0) - hh) // 2))
+    return out
+
+
+def _tr_clock(prev, cur, p):
+    """Clock wipe: a radial hand sweeps once round the screen from 12 o'clock and reveals the next picture (time passing, hours later)."""
+    np = _np()
+    key = ("clockw", W, H)
+    if key not in _C:
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        ang = (np.arctan2(xx - W / 2, -(yy - H / 2)) % (2 * math.pi)) / (2 * math.pi)
+        _C[key] = ang
+    ang = _C[key]
+    e = e_io(p) * 1.02
+    a_arr = np.asarray(prev).astype(np.float32)
+    b_arr = np.asarray(cur).astype(np.float32)
+    m = ang < e
+    out = np.where(m[..., None], b_arr, a_arr)
+    line = (np.abs(ang - e) < 0.004) & (e < 1.0) & (e > 0.0)
+    out = np.where(line[..., None], np.array([255, 255, 255], np.float32), out)
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
+
+
+_R2_TRFN = {"brush": _tr_brush, "tiles": _tr_tiles, "glitch": _tr_glitch, "flip": _tr_flip, "polaroid": _tr_polaroid, "blinds": _tr_blinds, "clock": _tr_clock}
+_r2_blend_orig = blend_trans
+
+
+def blend_trans(prev, cur, p, kind):  # noqa: F811  (wraps the earlier version: every old transition still works exactly as before)
+    if REF2 and kind in _R2_TRFN:
+        try:
+            return _R2_TRFN[kind](prev, cur, cl(p))
+        except Exception as e:  # noqa
+            if not _R2ERR.get("tr_" + kind):
+                _R2ERR["tr_" + kind] = 1
+                log(f"transition {kind} failed once (cut used): {type(e).__name__} {str(e)[:100]}")
+            return cur
+    return _r2_blend_orig(prev, cur, p, kind)
+
+
+_r2_pick_orig = pick_transition
+
+
+def pick_transition(i, sc, prev_sc, ctx):  # noqa: F811
+    if REF2 and i > 0 and sc.get("transition") in R2_TRANS:
+        return sc["transition"], TRANS_DUR.get(sc["transition"], 0.7)
+    return _r2_pick_orig(i, sc, prev_sc, ctx)
+
+
+# --------------------------------------------------------------------------- 3 new colour grades (old photo / archive / cold surveillance)
+_r2_grade_orig = apply_grade
+
+
+def apply_grade(im, grade):  # noqa: F811
+    if not (REF2 and grade in R2_GRADES):
+        return _r2_grade_orig(im, grade)
+    np = _np()
+    a = np.asarray(im.convert("RGB"), dtype=np.float32)
+    lum = a.mean(2, keepdims=True)
+    if grade == "sepia":  # old photograph: warm brown monochrome with a soft fade
+        out = lum * np.array([1.07, 0.92, 0.72], np.float32)
+        out = (out - 128) * 0.94 + 134
+    elif grade == "bwyellow":  # archive look: black and white lit with a yellow-olive wash (reference: yellow tinted flash-back pictures)
+        out = lum * np.array([1.05, 1.03, 0.62], np.float32)
+        out = (out - 128) * 1.08 + 126
+    else:  # duoteal: cold teal shadows, pale highlights (night, surveillance, tension)
+        t = lum / 255.0
+        out = np.array([14, 46, 54], np.float32) * (1 - t) + np.array([196, 230, 224], np.float32) * t
+        out = (out - 128) * 1.06 + 126
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+# --------------------------------------------------------------------------- new overlays: drawing
+def _fade(tl, t0, t1, a, d_in=0.35, d_out=0.3):
+    return e_out(cl((tl - t0) / d_in)) * (1 - cl((tl - (t1 - d_out)) / d_out)) * (1.0 if a > 0.01 else 0.0)
+
+
+def _brush_sprite(w, h, col, seed):
+    key = ("brush", w, h, col, seed)
+    sp = _R2.get(key)
+    if sp is None:
+        rnd = random.Random(seed)
+        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sp)
+        top = [(int(i * w / 12), int(rnd.uniform(0, h * 0.13))) for i in range(13)]
+        bot = [(int(i * w / 12), int(h - rnd.uniform(0, h * 0.13))) for i in range(12, -1, -1)]
+        d.polygon(top + bot, fill=tuple(col) + (255,))
+        for _ in range(6):
+            y = rnd.randint(int(h * 0.2), int(h * 0.8))
+            d.line([(int(w * rnd.uniform(0.0, 0.25)), y), (int(w * rnd.uniform(0.75, 1.0)), y + rnd.randint(-2, 2))], fill=(0, 0, 0, 38), width=2)
+        _R2[key] = sp
+    return sp
+
+
+def draw_tag(fr, sh, tl, t0, t1, a, ov):
+    """Red brush-stroke label on the picture (reference: 'Strategic Maps', 'Microdot technique', 'Use of invisible ink'): wipes in from the left, optional leader line + dot to the detail."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    if not text:
+        return
+    lab = _r2txt(text, int(H * 0.052), (255, 255, 255), shadow=False)
+    bw, bh = lab.width + int(H * 0.07), lab.height + int(H * 0.03)
+    card = _brush_sprite(bw, bh, (206, 26, 42), _seed(text)).copy()
+    card.alpha_composite(lab, ((bw - lab.width) // 2, (bh - lab.height) // 2))
+    q = e_out(cl((tl - t0) / 0.42))
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    slot = int(it.get("slot") or 0) % 4
+    fx, fy = it.get("fx"), it.get("fy")
+    if fx is not None and fy is not None:
+        px, py = fx * W, fy * H
+        cx = min(max(px + (bw / 2 + 36) * (1 if px < W * 0.5 else -1), bw / 2 + 24), W - bw / 2 - 24)
+        cy = min(max(py - bh * 1.5, bh / 2 + 24), H - bh / 2 - 110)
+        d = ImageDraw.Draw(fr, "RGBA")
+        la = int(220 * q * out * a)
+        d.line([(cx, cy + bh / 2), (px, py)], fill=(255, 255, 255, la), width=3)
+        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=(206, 26, 42, la), outline=(255, 255, 255, la), width=2)
+    else:
+        cands = [(W * 0.24, H * 0.16 + slot * 0), (W * 0.76, H * 0.16), (W * 0.24, H * 0.70), (W * 0.76, H * 0.70)]
+        cands = cands[slot:] + cands[:slot]
+        cx, cy = ov_spot(sh, card, cands[:2])
+    wc = max(2, int(card.width * q))
+    put(fr, card.crop((0, 0, wc, card.height)), cx - (card.width - wc) / 2, cy, 1.0, a * out)
+
+
+def _stamp_sprite(text, col):
+    key = ("stamp", text, col)
+    sp = _R2.get(key)
+    if sp is None:
+        size = int(H * 0.115)
+        lab = _r2txt(text, size, col, shadow=False)
+        pad = int(size * 0.26)
+        w, h = lab.width + 2 * pad, lab.height + 2 * pad
+        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sp)
+        bw = max(5, int(size * 0.07))
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=int(size * 0.12), outline=tuple(col) + (255,), width=bw)
+        d.rounded_rectangle([bw * 2, bw * 2, w - 1 - bw * 2, h - 1 - bw * 2], radius=int(size * 0.08), outline=tuple(col) + (255,), width=max(2, bw // 2))
+        sp.alpha_composite(lab, (pad, pad))
+        np = _np()
+        rng = np.random.default_rng(_seed(text))
+        al = np.asarray(sp.getchannel("A")).astype(np.float32)
+        al = al * (rng.random(al.shape) > 0.09)  # worn ink
+        sp.putalpha(Image.fromarray(al.astype(np.uint8)))
+        _R2[key] = sp
+    return sp
+
+
+def draw_stamp(fr, sh, tl, t0, t1, a, ov):
+    """Rubber stamp slammed onto the picture (reference: REJECTED / SELECTED / RECOMMENDED / RESIGNED / FAILURE): big and transparent at first, lands with a short shake."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    if not text:
+        return
+    col = {"green": (46, 172, 82), "blue": (52, 108, 205)}.get(str(it.get("tone") or ""), (214, 32, 44))
+    sp = _stamp_sprite(text, col)
+    u = cl((tl - t0) / 0.2)
+    s = 2.4 - 1.4 * e_out(u)
+    shake = math.sin((tl - t0) * 60) * 9 * (1 - cl((tl - t0 - 0.2) / 0.3)) if tl - t0 > 0.2 else 0.0
+    out = 1 - cl((tl - (t1 - 0.4)) / 0.4)
+    r = sp.rotate(-7, resample=Image.BICUBIC, expand=True)
+    put(fr, r, W * 0.5 + shake, H * 0.52 + shake * 0.6, s, min(1.0, u * 1.5) * out * a)
+
+
+def draw_recbug(fr, sh, tl, t0, t1, a, ov):
+    """Surveillance camera view (reference 'REC FPS 25'): the picture goes grey with scan lines, corner brackets, a blinking red REC dot and a running time code."""
+    it = ov.get("it") or {}
+    q = a
+    g = ImageOps.grayscale(fr).convert("RGB")
+    fr.paste(Image.blend(fr, g, 0.8 * q))
+    d = ImageDraw.Draw(fr, "RGBA")
+    for y in range(0, H, 4):
+        d.line([(0, y), (W, y)], fill=(0, 0, 0, int(26 * q)), width=1)
+    m, L = int(W * 0.04), int(W * 0.05)
+    col = (255, 255, 255, int(220 * q))
+    for (x, y, sx, sy) in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
+        d.line([(x, y), (x + sx * L, y)], fill=col, width=3)
+        d.line([(x, y), (x, y + sy * L)], fill=col, width=3)
+    on = int((tl - t0) * 2) % 2 == 0
+    if on:
+        rr = int(H * 0.018)
+        d.ellipse([m + 12, m + 14, m + 12 + 2 * rr, m + 14 + 2 * rr], fill=(230, 30, 30, int(255 * q)))
+    put(fr, _r2txt("REC", int(H * 0.05), (255, 255, 255), role="geom", shadow=False), m + 12 + int(H * 0.036) + 40, m + 14 + int(H * 0.018), 1.0, q)
+    put(fr, _r2txt("FPS 25", int(H * 0.04), (255, 255, 255), role="geom", shadow=False), W - m - 80, m + 20, 1.0, q)
+    s0 = int(it.get("tc0") or 24)
+    sec = s0 + int(tl - t0)
+    put(fr, _r2txt("00:00:%02d" % (sec % 60), int(H * 0.042), (255, 255, 255), role="geom", shadow=False), W - m - 80, H - m - 18, 1.0, q)
+    base = H - m - 26
+    for i in range(14):  # tiny audio-level bars, bottom left
+        hh = 4 + int(14 * abs(math.sin((tl * 7.0) + i * 1.3)))
+        d.rectangle([m + 12 + i * 9, base - hh, m + 17 + i * 9, base], fill=(255, 255, 255, int(200 * q)))
+
+
+def _icon_sprite(name, S):
+    key = ("icon", name, S)
+    sp = _R2.get(key)
+    if sp is not None:
+        return sp
+    k = 3
+    big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    s = S * k
+    white, red = (255, 255, 255, 255), (222, 40, 50, 255)
+    if name == "warning":
+        d.polygon([(s * 0.5, s * 0.05), (s * 0.97, s * 0.90), (s * 0.03, s * 0.90)], fill=red)
+        d.line([(s * 0.5, s * 0.05), (s * 0.97, s * 0.90), (s * 0.03, s * 0.90), (s * 0.5, s * 0.05)], fill=white, width=int(s * 0.04), joint="curve")
+        d.rounded_rectangle([s * 0.455, s * 0.32, s * 0.545, s * 0.62], radius=int(s * 0.04), fill=white)
+        d.ellipse([s * 0.45, s * 0.68, s * 0.55, s * 0.78], fill=white)
+    else:
+        d.ellipse([s * 0.02, s * 0.02, s * 0.98, s * 0.98], fill=(18, 20, 28, 230), outline=white, width=int(s * 0.03))
+        if name == "eye":
+            d.ellipse([s * 0.18, s * 0.33, s * 0.82, s * 0.67], fill=white)
+            d.ellipse([s * 0.40, s * 0.38, s * 0.60, s * 0.62], fill=(24, 24, 30, 255))
+            d.ellipse([s * 0.47, s * 0.43, s * 0.53, s * 0.49], fill=white)
+            d.line([(s * 0.22, s * 0.78), (s * 0.78, s * 0.22)], fill=red, width=int(s * 0.07))
+        elif name == "lock":
+            d.arc([s * 0.33, s * 0.18, s * 0.67, s * 0.58], 180, 360, fill=white, width=int(s * 0.07))
+            d.rounded_rectangle([s * 0.27, s * 0.42, s * 0.73, s * 0.78], radius=int(s * 0.05), fill=white)
+            d.ellipse([s * 0.46, s * 0.52, s * 0.54, s * 0.60], fill=(18, 20, 28, 255))
+            d.rectangle([s * 0.485, s * 0.58, s * 0.515, s * 0.70], fill=(18, 20, 28, 255))
+        elif name == "signal":
+            d.ellipse([s * 0.45, s * 0.58, s * 0.55, s * 0.68], fill=white)
+            for r in (0.16, 0.28, 0.40):
+                d.arc([s * (0.5 - r), s * (0.63 - r), s * (0.5 + r), s * (0.63 + r)], 215, 325, fill=white, width=int(s * 0.05))
+            d.line([(s * 0.5, s * 0.68), (s * 0.5, s * 0.84)], fill=white, width=int(s * 0.05))
+        elif name == "phone":
+            d.rounded_rectangle([s * 0.33, s * 0.17, s * 0.67, s * 0.83], radius=int(s * 0.06), fill=white)
+            d.rounded_rectangle([s * 0.37, s * 0.24, s * 0.63, s * 0.70], radius=int(s * 0.02), fill=(18, 20, 28, 255))
+            d.ellipse([s * 0.47, s * 0.73, s * 0.53, s * 0.79], fill=(18, 20, 28, 255))
+        elif name == "money":
+            d.ellipse([s * 0.18, s * 0.18, s * 0.82, s * 0.82], fill=(242, 190, 40, 255))
+            d.ellipse([s * 0.26, s * 0.26, s * 0.74, s * 0.74], outline=(160, 110, 10, 255), width=int(s * 0.025))
+            d.line([(s * 0.5, s * 0.30), (s * 0.5, s * 0.70)], fill=(120, 80, 6, 255), width=int(s * 0.04))
+            d.arc([s * 0.38, s * 0.34, s * 0.62, s * 0.52], 90, 330, fill=(120, 80, 6, 255), width=int(s * 0.05))
+            d.arc([s * 0.38, s * 0.48, s * 0.62, s * 0.66], 270, 150, fill=(120, 80, 6, 255), width=int(s * 0.05))
+        elif name == "camera":
+            d.rounded_rectangle([s * 0.20, s * 0.36, s * 0.80, s * 0.72], radius=int(s * 0.05), fill=white)
+            d.rectangle([s * 0.36, s * 0.28, s * 0.56, s * 0.38], fill=white)
+            d.ellipse([s * 0.38, s * 0.40, s * 0.62, s * 0.68], fill=(18, 20, 28, 255))
+            d.ellipse([s * 0.43, s * 0.45, s * 0.57, s * 0.63], fill=(90, 130, 200, 255))
+        elif name == "key":
+            d.ellipse([s * 0.18, s * 0.34, s * 0.44, s * 0.60], outline=white, width=int(s * 0.06))
+            d.line([(s * 0.44, s * 0.47), (s * 0.82, s * 0.47)], fill=white, width=int(s * 0.06))
+            d.line([(s * 0.70, s * 0.47), (s * 0.70, s * 0.60)], fill=white, width=int(s * 0.05))
+            d.line([(s * 0.80, s * 0.47), (s * 0.80, s * 0.58)], fill=white, width=int(s * 0.05))
+    sp = big.resize((S, S), Image.LANCZOS)
+    _R2[key] = sp
+    return sp
+
+
+R2_ICONS = ("warning", "eye", "lock", "signal", "phone", "money", "camera", "key")
+
+
+def draw_icon(fr, sh, tl, t0, t1, a, ov):
+    """Flat icon that pops up beside the subject (reference: red warning triangle, 'sensitive content' eye): pops with a small overshoot and a gentle wobble."""
+    it = ov.get("it") or {}
+    name = str(it.get("icon") or "warning")
+    if name not in R2_ICONS:
+        name = "warning"
+    S = int(H * 0.23)
+    sp = _icon_sprite(name, S)
+    q = e_back((tl - t0) / 0.4)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    cands = [(W * 0.82, H * 0.24), (W * 0.18, H * 0.24), (W * 0.82, H * 0.62), (W * 0.18, H * 0.62)]
+    cx, cy = ov_spot(sh, sp, cands)
+    wob = math.sin((tl - t0) * 7) * 3 * (1 - cl((tl - t0) / 1.2))
+    r = sp.rotate(wob, resample=Image.BICUBIC, expand=True)
+    put(fr, r, cx, cy, 0.3 + 0.7 * cl(q), a * out)
+    cap = str(it.get("text") or "").strip()
+    if cap:
+        put(fr, _r2txt(cap, int(H * 0.05), (255, 255, 255)), cx, cy + S * 0.68, 1.0, a * out * cl(q))
+
+
+def _parse_count(text):
+    m = re.search(r"([०-९0-9][०-९0-9,\.]*)", str(text or ""))
+    if not m:
+        return None
+    raw = m.group(1)
+    dev = any(c in "०१२३४५६७८९" for c in raw)
+    val = raw.translate(str.maketrans("०१२३४५६७८९", "0123456789")).replace(",", "").rstrip(".")
+    try:
+        num = float(val)
+    except ValueError:
+        return None
+    unit = (str(text)[:m.start()] + " " + str(text)[m.end():]).strip()
+    return num, dev, unit
+
+
+def _fmt_count(n, dev, dec):
+    s = f"{n:,.{dec}f}" if n >= 10000 else f"{n:.{dec}f}"
+    return s.translate(str.maketrans("0123456789", "०१२३४५६७८९")) if dev else s
+
+
+def draw_count(fr, sh, tl, t0, t1, a, ov):
+    """Number that counts up from zero (reference: '23 -> 31 TELEGRAMS', '3900', '500 DOLLARS'): glowing digits in a dark pill, unit below."""
+    it = ov.get("it") or {}
+    pc = _parse_count(it.get("text"))
+    if not pc:
+        return
+    num, dev, unit = pc
+    start = float(it.get("from") or 0.0)
+    u = e_out(cl((tl - t0) / 1.1))
+    cur = start + (num - start) * u
+    dec = 1 if ("." in str(it.get("text") or "") and num != int(num)) else 0
+    money = bool(re.search(r"डॉलर|रुपये|रुपए|पाउंड|यूरो|dollar|rupee", str(it.get("text") or ""), re.I))
+    col = (255, 214, 64) if money else (110, 240, 130)
+    big = _r2txt(_fmt_count(cur if u < 0.999 else num, dev, dec), int(H * 0.15), col, role="geom", stroke=3, stroke_fill=(10, 24, 12))
+    un = _r2txt(unit, int(H * 0.05), (255, 255, 255)) if unit else None
+    pw = max(big.width, un.width if un else 0) + int(H * 0.09)
+    ph = big.height + (un.height if un else 0) + int(H * 0.06)
+    key = ("countpill", pw, ph)
+    pill = _R2.get(key)
+    if pill is None:
+        pill = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        ImageDraw.Draw(pill).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=int(H * 0.035), fill=(8, 14, 12, 205), outline=(255, 255, 255, 120), width=2)
+        _R2[key] = pill
+    card = pill.copy()
+    card.alpha_composite(big, ((pw - big.width) // 2, int(H * 0.02)))
+    if un:
+        card.alpha_composite(un, ((pw - un.width) // 2, int(H * 0.02) + big.height - int(H * 0.012)))
+    q = e_back((tl - t0) / 0.45)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    cx, cy = ov_spot(sh, card, [(W * 0.76, H * 0.40), (W * 0.24, H * 0.40)])
+    put(fr, card, cx, cy, 0.5 + 0.5 * cl(q), a * out)
+
+
+def _cloud(w, h):
+    key = ("cloud", w, h)
+    sp = _R2.get(key)
+    if sp is None:
+        k = 2
+        big = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        for outline in (True, False):
+            pad = 0 if outline else 5 * k
+            fill = (60, 62, 72, 255) if outline else (250, 250, 252, 255)
+            d.ellipse([w * k * 0.06 + pad, h * k * 0.18 + pad, w * k * 0.94 - pad, h * k * 0.84 - pad], fill=fill)
+            n = 9
+            for i in range(n):
+                ang = 2 * math.pi * i / n
+                cx = w * k * (0.5 + 0.40 * math.cos(ang))
+                cy = h * k * (0.51 + 0.34 * math.sin(ang))
+                r = h * k * (0.19 + 0.02 * (i % 2))
+                d.ellipse([cx - r + pad, cy - r + pad, cx + r - pad, cy + r - pad], fill=fill)
+        sp = big.resize((w, h), Image.LANCZOS)
+        _R2[key] = sp
+    return sp
+
+
+def draw_thought(fr, sh, tl, t0, t1, a, ov):
+    """Thought cloud with three trailing dots toward the person (a memory, a worry, a dream): used when someone THINKS / remembers something."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    if not text:
+        return
+    lab = _r2txt(text, int(H * 0.055), (28, 30, 40), shadow=False, max_w=int(W * 0.26))
+    cw, ch = int(lab.width * 1.5) + 70, max(int(lab.height * 2.0) + 50, int((lab.width * 1.5 + 70) * 0.5))
+    cloud = _cloud(cw, ch).copy()
+    cloud.alpha_composite(lab, ((cw - lab.width) // 2, int((ch - lab.height) / 2) - 4))
+    q = e_back((tl - t0) / 0.45)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    sx, sy = _subj(sh)
+    cands = [(W * 0.25, H * 0.20), (W * 0.75, H * 0.20)]
+    cx, cy = ov_spot(sh, cloud, cands)
+    bob = math.sin(tl * 2.2) * 4
+    tx, ty = sx * W, max(H * 0.2, sy * H - H * 0.14)
+    for i, r in enumerate((15, 11, 7)):
+        f = 0.28 + 0.2 * i
+        px, py = cx + (tx - cx) * f, cy + ch * 0.5 + (ty - cy - ch * 0.5) * f
+        put(fr, soft_circle(r, (250, 250, 252), 0.95), px, py + bob, cl(q), a * out)
+    put(fr, cloud, cx, cy + bob, 0.55 + 0.45 * cl(q), a * out)
+
+
+def _bubble_sprite(text, w, h, tail_left):
+    key = ("tbub", text, w, h, tail_left)
+    sp = _R2.get(key)
+    if sp is None:
+        k = 2
+        big = Image.new("RGBA", (w * k, (h + 30) * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        d.rounded_rectangle([3 * k, 3 * k, (w - 3) * k, (h - 3) * k], radius=26 * k, fill=(252, 252, 250, 255), outline=(20, 20, 24, 255), width=4 * k)
+        tx = (60 if tail_left else w - 60) * k
+        d.polygon([(tx - 18 * k, (h - 5) * k), (tx + 18 * k, (h - 5) * k), (tx + (-10 if tail_left else 10) * k, (h + 28) * k)], fill=(252, 252, 250, 255), outline=(20, 20, 24, 255))
+        d.rectangle([(tx - 14 * k), (h - 8) * k, (tx + 14 * k), (h - 2) * k], fill=(252, 252, 250, 255))
+        sp = big.resize((w, h + 30), Image.LANCZOS)
+        if len(_R2) > 900:
+            _R2.clear()
+        _R2[key] = sp
+    return sp
+
+
+def draw_tbubble(fr, sh, tl, t0, t1, a, ov):
+    """Speech bubble whose words TYPE themselves one by one while the person speaks (reference: 'Who are you?', 'I need 4 letter of recommendation')."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    words = text.split()
+    if not words:
+        return
+    full = _r2txt(text, int(H * 0.05), (20, 20, 24), shadow=False, max_w=int(W * 0.34), align="left")
+    w, h = full.width + 70, full.height + 44
+    side = str(it.get("side") or "")
+    sx, sy = _subj(sh)
+    ax = {"left": 0.30, "right": 0.70}.get(side, sx)
+    tail_left = ax <= 0.5
+    sp = _bubble_sprite(text, w, h, tail_left).copy()
+    n = min(len(words), int(max(0.0, tl - t0 - 0.2) / 0.24) + 1)
+    part = _r2txt(" ".join(words[:n]), int(H * 0.05), (20, 20, 24), shadow=False, max_w=int(W * 0.34), align="left")
+    sp.alpha_composite(part, ((w - full.width) // 2, (h - full.height) // 2))
+    q = e_back((tl - t0) / 0.35)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    cx = min(max(ax * W + (w / 2 - 50 if tail_left else -(w / 2 - 50)), w / 2 + 16), W - w / 2 - 16)
+    cy = max(sp.height / 2 + 20, (sy - 0.30) * H - sp.height / 2)
+    put(fr, sp, cx, cy, 0.6 + 0.4 * cl(q), a * out)
+
+
+def _dim_frame(fr, col, k):
+    fr.paste(Image.blend(fr, Image.new("RGB", (W, H), col), k))
+
+
+def _silhouette(S, col=(10, 12, 16)):
+    key = ("sil", S, col)
+    sp = _R2.get(key)
+    if sp is None:
+        k = 3
+        big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        s = S * k
+        d.ellipse([s * 0.34, s * 0.16, s * 0.66, s * 0.50], fill=col + (255,))
+        d.pieslice([s * 0.14, s * 0.50, s * 0.86, s * 1.30], 180, 360, fill=col + (255,))
+        sp = big.resize((S, S), Image.LANCZOS)
+        _R2[key] = sp
+    return sp
+
+
+def draw_network(fr, sh, tl, t0, t1, a, ov):
+    """Relationship / network diagram on a dark teal board (reference 'BUSINESS COVER', 'LOCAL NETWORK'): a centre node, linked nodes that pop in one by one, lines drawn between them."""
+    it = ov.get("it") or {}
+    center = str(it.get("center") or it.get("text") or "").strip()
+    nodes = [str(x) for x in (it.get("nodes") or [])][:5]
+    if not center or not nodes:
+        return
+    bgk = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    _dim_frame(fr, (10, 34, 40), 0.88 * bgk)
+    d = ImageDraw.Draw(fr, "RGBA")
+    for gx in range(0, W, 64):  # faint grid
+        d.line([(gx, 0), (gx, H)], fill=(120, 200, 200, int(16 * bgk)), width=1)
+    for gy in range(0, H, 64):
+        d.line([(0, gy), (W, gy)], fill=(120, 200, 200, int(16 * bgk)), width=1)
+    cx, cy = W * 0.5, H * 0.50
+    n = len(nodes)
+    R = H * 0.31
+    pts = []
+    for i in range(n):
+        ang = -math.pi / 2 + 2 * math.pi * (i + 0.5) / n if n > 1 else -math.pi / 2
+        pts.append((cx + R * 1.35 * math.cos(ang), cy + R * 0.95 * math.sin(ang)))
+    S0 = int(H * 0.24)
+    S1 = int(H * 0.17)
+    for i, (px, py) in enumerate(pts):
+        qi = cl((tl - t0 - 0.35 - i * 0.28) / 0.35)
+        if qi <= 0:
+            continue
+        ex, ey = cx + (px - cx) * e_out(qi), cy + (py - cy) * e_out(qi)
+        d.line([(cx, cy), (ex, ey)], fill=(110, 220, 230, int(200 * bgk)), width=3)
+    ring = _R2.get(("netring", S0))
+    if ring is None:
+        ring = Image.new("RGBA", (S0 + 8, S0 + 8), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(ring)
+        dd.ellipse([2, 2, S0 + 5, S0 + 5], fill=(196, 160, 80, 255), outline=(255, 236, 170, 255), width=4)
+        dd.ellipse([14, 14, S0 - 7, S0 - 7], fill=(28, 36, 44, 255))
+        ring.alpha_composite(_silhouette(S0 - 24, (210, 216, 220)), (16, 14))
+        _R2[("netring", S0)] = ring
+    put(fr, ring, cx, cy, 1.0, bgk)
+    put(fr, _r2txt(center, int(H * 0.055), (255, 236, 170)), cx, cy + S0 * 0.72, 1.0, bgk)
+    for i, (px, py) in enumerate(pts):
+        qi = e_back(cl((tl - t0 - 0.5 - i * 0.28) / 0.4))
+        if qi <= 0:
+            continue
+        node = _R2.get(("netnode", S1))
+        if node is None:
+            node = Image.new("RGBA", (S1 + 8, S1 + 8), (0, 0, 0, 0))
+            dd = ImageDraw.Draw(node)
+            dd.ellipse([2, 2, S1 + 5, S1 + 5], fill=(210, 190, 140, 255), outline=(255, 255, 255, 255), width=3)
+            dd.ellipse([10, 10, S1 - 3, S1 - 3], fill=(40, 52, 58, 255))
+            node.alpha_composite(_silhouette(S1 - 14, (120, 128, 134)), (11, 9))
+            _R2[("netnode", S1)] = node
+        put(fr, node, px, py, cl(qi), bgk)
+        put(fr, _r2txt(nodes[i], int(H * 0.046), (255, 255, 255)), px, py + S1 * 0.74, 1.0, bgk * cl(qi))
+
+
+def draw_pinboard(fr, sh, tl, t0, t1, a, ov):
+    """Evidence / investigation board (cork wall, pinned photographs, red string joining them): clues, suspects, a case being pieced together."""
+    it = ov.get("it") or {}
+    bgk = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if bgk <= 0.01:
+        return
+    ck = ("pin", id(it))
+    st = _R2.get(ck)
+    if st is None:  # photographs = crops of the picture that is on screen right now (taken once)
+        src = fr.copy()
+        crops = []
+        for (x0, y0, x1, y1) in ((0.00, 0.05, 0.55, 0.65), (0.45, 0.30, 1.00, 0.95), (0.20, 0.00, 0.80, 0.55), (0.35, 0.40, 0.85, 1.00)):
+            crops.append(src.crop((int(W * x0), int(H * y0), int(W * x1), int(H * y1))).resize((int(W * 0.21), int(W * 0.21 * 0.78)), Image.BILINEAR))
+        np = _np()
+        rng = np.random.default_rng(9)
+        cork = np.zeros((H, W, 3), np.float32) + np.array([138, 98, 62], np.float32)
+        cork += rng.normal(0, 9, (H, W, 1)).astype(np.float32)
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        cork *= (1 - 0.45 * (((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) * 2.2))[..., None]
+        st = {"crops": crops, "cork": Image.fromarray(cork.clip(0, 255).astype(np.uint8))}
+        if len(_R2) > 900:
+            _R2.clear()
+        _R2[ck] = st
+    fr.paste(Image.blend(fr, st["cork"], 0.93 * bgk))
+    labels = [str(x) for x in (it.get("labels") or [])][:4]
+    spots = [(0.20, 0.34, -6), (0.52, 0.28, 4), (0.80, 0.40, -3), (0.40, 0.70, 5)]
+    n = min(4, len(st["crops"]))
+    d = ImageDraw.Draw(fr, "RGBA")
+    pins = []
+    for i in range(n):
+        fx, fy, ang = spots[i]
+        qi = e_out(cl((tl - t0 - 0.3 - i * 0.3) / 0.35))
+        if qi <= 0:
+            continue
+        pw = st["crops"][i].width
+        card = Image.new("RGBA", (pw + 24, st["crops"][i].height + 24 + int(H * 0.05)), (246, 243, 236, 255))
+        card.paste(st["crops"][i], (12, 12))
+        if i < len(labels) and labels[i]:
+            card.alpha_composite(_r2txt(labels[i], int(H * 0.034), (30, 30, 36), shadow=False), (16, st["crops"][i].height + 14))
+        card = card.rotate(ang, resample=Image.BICUBIC, expand=True)
+        sh_ = Image.new("RGBA", card.size, (0, 0, 0, 0))
+        sh_.putalpha(card.getchannel("A").point(lambda v: int(v * 0.45)).filter(ImageFilter.GaussianBlur(9)))
+        px, py = W * fx, H * fy + (1 - qi) * -60
+        put(fr, sh_, px + 8, py + 12, 1.0, bgk * qi)
+        put(fr, card, px, py, 0.8 + 0.2 * qi, bgk * qi)
+        pins.append((px, py - card.height * 0.42))
+    for i in range(1, len(pins)):  # red string between the pins, drawn progressively
+        qs = cl((tl - t0 - 0.55 - i * 0.3) / 0.35)
+        if qs > 0:
+            (x0, y0), (x1, y1) = pins[i - 1], pins[i]
+            d.line([(x0, y0), (x0 + (x1 - x0) * qs, y0 + (y1 - y0) * qs)], fill=(200, 30, 40, int(235 * bgk)), width=4)
+    for (px, py) in pins:
+        d.ellipse([px - 9, py - 9, px + 9, py + 9], fill=(206, 30, 40, int(255 * bgk)), outline=(255, 200, 200, int(255 * bgk)), width=2)
+
+
+def _sweep_sprite(R):
+    key = ("sweep", R)
+    sp = _R2.get(key)
+    if sp is None:
+        np = _np()
+        yy, xx = np.mgrid[-R:R, -R:R].astype(np.float32)
+        ang = (np.arctan2(xx, -yy) % (2 * math.pi))
+        r = np.sqrt(xx * xx + yy * yy)
+        wedge = np.clip(1 - ang / 0.9, 0, 1) ** 1.6 * (r < R)
+        arr = np.zeros((2 * R, 2 * R, 4), np.uint8)
+        arr[..., 0], arr[..., 1], arr[..., 2] = 60, 255, 150
+        arr[..., 3] = (wedge * 150).astype(np.uint8)
+        sp = Image.fromarray(arr, "RGBA")
+        _R2[key] = sp
+    return sp
+
+
+def draw_radar(fr, sh, tl, t0, t1, a, ov):
+    """Tracking / search scope: round radar with a rotating sweep, crosshair and a blinking target that LOCKS (reference: radio van tracking the signal)."""
+    it = ov.get("it") or {}
+    sx, sy = _subj(sh)
+    cx = min(max((it.get("fx") if it.get("fx") is not None else sx) * W, 200), W - 200)
+    R = int(H * 0.27)
+    cy = min(max((it.get("fy") if it.get("fy") is not None else sy) * H, R + 60), H - R - 72)
+    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
+    if q <= 0.01:
+        return
+    d = ImageDraw.Draw(fr, "RGBA")
+    g = (90, 255, 170)
+    for r in (R, int(R * 0.66), int(R * 0.33)):
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=g + (int(200 * q),), width=2)
+    d.line([(cx - R - 24, cy), (cx + R + 24, cy)], fill=g + (int(170 * q),), width=2)
+    d.line([(cx, cy - R - 24), (cx, cy + R + 24)], fill=g + (int(170 * q),), width=2)
+    sw = _sweep_sprite(R).rotate(-((tl - t0) * 220) % 360, resample=Image.BILINEAR)
+    fr.paste(sw, (int(cx - R), int(cy - R)), sw)
+    lock = cl((tl - t0 - 1.5) / 0.6)
+    bx, by = cx + R * 0.45, cy - R * 0.38
+    pulse = 1 + 0.35 * math.sin(tl * 9)
+    rr = 8 * pulse + lock * 6
+    d.ellipse([bx - rr, by - rr, bx + rr, by + rr], fill=(240, 50, 50, int(240 * q)))
+    if lock > 0:
+        s_ = int(R * 0.30 * (2.0 - lock))
+        for (sxx, syy) in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            d.line([(bx + sxx * s_, by + syy * s_), (bx + sxx * (s_ - 18), by + syy * s_)], fill=(255, 70, 70, int(255 * q)), width=3)
+            d.line([(bx + sxx * s_, by + syy * s_), (bx + sxx * s_, by + syy * (s_ - 18))], fill=(255, 70, 70, int(255 * q)), width=3)
+    cap = str(it.get("text") or "").strip() or "सिग्नल मिला"
+    put(fr, _r2txt("LOCKED" if lock >= 1 else "TRACKING", int(H * 0.034), (255, 90, 90) if lock >= 1 else g, role="geom", shadow=False), cx, cy + R + 44, 1.0, q)
+    put(fr, _r2txt(cap, int(H * 0.04), (255, 255, 255)), cx, cy - R - 38, 1.0, q * cl((tl - t0 - 0.5) / 0.4))
+
+
+def _clock_face(S):
+    key = ("clockface", S)
+    sp = _R2.get(key)
+    if sp is None:
+        k = 2
+        big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        s = S * k
+        d.ellipse([0, 0, s - 1, s - 1], fill=(248, 246, 240, 255), outline=(30, 30, 34, 255), width=int(s * 0.04))
+        for i in range(12):
+            ang = math.pi * 2 * i / 12
+            r0, r1 = s * (0.40 if i % 3 == 0 else 0.44), s * 0.47
+            d.line([(s / 2 + r0 * math.sin(ang), s / 2 - r0 * math.cos(ang)), (s / 2 + r1 * math.sin(ang), s / 2 - r1 * math.cos(ang))], fill=(30, 30, 34, 255), width=int(s * (0.03 if i % 3 == 0 else 0.015)))
+        sp = big.resize((S, S), Image.LANCZOS)
+        _R2[key] = sp
+    return sp
+
+
+def draw_clock(fr, sh, tl, t0, t1, a, ov):
+    """Analog clock whose hands spin and settle on the time that is spoken (or spin for 'time passes'): reference clock face behind the thinking man."""
+    it = ov.get("it") or {}
+    S = int(H * 0.22)
+    face = _clock_face(S).copy()
+    hh = it.get("hh")
+    mm = it.get("mm")
+    q = e_back((tl - t0) / 0.4)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    p = e_out(cl((tl - t0 - 0.2) / 1.3))
+    if hh is None:  # time passes: the hands keep turning
+        m_ang = ((tl - t0) * 180) % 360
+        h_ang = ((tl - t0) * 15) % 360
+    else:
+        mm = int(mm or 0)
+        m_tgt = mm * 6.0
+        h_tgt = (int(hh) % 12) * 30 + mm * 0.5
+        m_ang = m_tgt + 720 * (1 - p)
+        h_ang = h_tgt + 60 * (1 - p)
+    d = ImageDraw.Draw(face)
+    c = S / 2
+    for ang, ln, wd in ((h_ang, 0.26, 7), (m_ang, 0.38, 4)):
+        r = math.radians(ang)
+        d.line([(c, c), (c + S * ln * math.sin(r), c - S * ln * math.cos(r))], fill=(30, 30, 34, 255), width=wd)
+    d.ellipse([c - 6, c - 6, c + 6, c + 6], fill=(206, 30, 40, 255))
+    cx, cy = ov_spot(sh, face, [(W * 0.09, H * 0.23), (W * 0.91, H * 0.23)])
+    put(fr, face, cx, cy, 0.5 + 0.5 * cl(q), a * out)
+
+
+def _pill(text, size, fg, bg, pad=0.5, icon_w=0):
+    key = ("pill", text, size, fg, tuple(bg), pad, icon_w)
+    sp = _R2.get(key)
+    if sp is None:
+        lab = _r2txt(text, size, fg, shadow=False)
+        w, h = lab.width + int(size * pad * 2) + icon_w, lab.height + int(size * 0.5)
+        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(sp).rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=tuple(bg) + (255,))
+        sp.alpha_composite(lab, (int(size * pad) + icon_w, (h - lab.height) // 2))
+        _R2[key] = sp
+    return sp.copy()
+
+
+def draw_subscribe(fr, sh, tl, t0, t1, a, ov):
+    """Subscribe button that gets pressed: red pill with a bell, turns grey (Subscribed) after a moment and the bell rings."""
+    pressed = (tl - t0) > 1.3
+    text = "सब्सक्राइब हो गया" if pressed else "सब्सक्राइब करें"
+    sp = _pill(text, int(H * 0.045), (255, 255, 255), (112, 112, 118) if pressed else (222, 30, 40), 0.7, int(H * 0.07))
+    dd = ImageDraw.Draw(sp)
+    bx0, by0, bs = int(H * 0.03), int(sp.height * 0.2), int(sp.height * 0.6)
+    dd.ellipse([bx0, by0, bx0 + bs, by0 + bs], fill=(255, 255, 255, 235))
+    bc = (150, 24, 32, 255) if not pressed else (96, 96, 102, 255)
+    dd.pieslice([bx0 + bs * 0.24, by0 + bs * 0.18, bx0 + bs * 0.76, by0 + bs * 0.74], 180, 360, fill=bc)
+    dd.rectangle([bx0 + bs * 0.24, by0 + bs * 0.45, bx0 + bs * 0.76, by0 + bs * 0.66], fill=bc)
+    dd.rectangle([bx0 + bs * 0.16, by0 + bs * 0.62, bx0 + bs * 0.84, by0 + bs * 0.70], fill=bc)
+    dd.ellipse([bx0 + bs * 0.43, by0 + bs * 0.70, bx0 + bs * 0.57, by0 + bs * 0.82], fill=bc)
+    q = e_back((tl - t0) / 0.4)
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    sc = 0.94 if 1.2 < (tl - t0) < 1.4 else 1.0
+    put(fr, sp, W * 0.80 + (1 - cl(q)) * 200, H * 0.74, sc * (0.6 + 0.4 * cl(q)), a * out)
+
+
+SOCIAL_COL = {"whatsapp": ((40, 190, 90), "W"), "instagram": ((214, 52, 130), "I"), "youtube": ((228, 30, 40), "Y"), "facebook": ((36, 100, 220), "f"), "x": ((24, 24, 28), "X"),
+              "telegram": ((40, 150, 220), "T")}
+
+
+def draw_social(fr, sh, tl, t0, t1, a, ov):
+    """'JOIN US ON <platform>' badge with the channel's handle (reference: WhatsApp / Instagram / YouTube / Facebook / X tags, one after another). Only when SOCIAL_HANDLE is set."""
+    it = ov.get("it") or {}
+    plat = str(it.get("platform") or "whatsapp")
+    col, ch = SOCIAL_COL.get(plat, ((60, 60, 70), plat[:1].upper()))
+    handle = str(it.get("text") or SOCIAL_HANDLE or "").strip()
+    if not handle:
+        return
+    line1 = _r2txt("JOIN US ON " + plat.upper(), int(H * 0.026), (255, 255, 255), role="geom", shadow=False)
+    line2 = _r2txt(handle, int(H * 0.03), (255, 255, 255), shadow=False)
+    w, h = max(line1.width, line2.width) + int(H * 0.13), int(H * 0.095)
+    sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sp)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=(14, 16, 20, 225))
+    d.ellipse([6, 6, h - 7, h - 7], fill=col + (255,))
+    ic = _r2txt(ch, int(h * 0.5), (255, 255, 255), role="geom", shadow=False)
+    sp.alpha_composite(ic, ((h - ic.width) // 2, (h - ic.height) // 2))
+    sp.alpha_composite(line1, (h + 4, int(h * 0.12)))
+    sp.alpha_composite(line2, (h + 4, int(h * 0.50)))
+    q = e_out(cl((tl - t0) / 0.4))
+    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
+    put(fr, sp, W * 0.80 + (1 - q) * 240, H * 0.66, 1.0, a * out)
+
+
+def draw_teaser(fr, sh, tl, t0, t1, a, ov):
+    """Small 'COMING UP NEXT' tag in the top-left corner during the hook (reference: first minute): red dot + tiny label, stays steady."""
+    text = str((ov.get("it") or {}).get("text") or TEASER_TEXT).strip()
+    if not text:
+        return
+    sp = _pill(text, int(H * 0.036), (255, 255, 255), (16, 16, 20), 0.55, int(H * 0.04))
+    ImageDraw.Draw(sp).ellipse([int(H * 0.014), sp.height // 2 - int(H * 0.009), int(H * 0.014) + int(H * 0.018), sp.height // 2 + int(H * 0.009)], fill=(230, 30, 30, 255))
+    put(fr, sp, W * 0.02 + sp.width / 2, H * 0.04 + sp.height / 2, 1.0, a * 0.92)
+
+
+def draw_bigtitle(fr, sh, tl, t0, t1, a, ov):
+    """Huge name set BEHIND the person (reference: 'ELI COHEN' in giant letters behind the seated man): the person's real outline (GrabCut) is cut out in front of the text."""
+    it_ = ov.get("it") or {}
+    text = str(it_.get("text") or "").strip()
+    if not text:
+        return
+    np = _np()
+    q = e_out(cl((tl - t0) / 0.5)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if q <= 0.01:
+        return
+    lay = _r2txt(text, int(H * 0.30), (250, 248, 240), role="cond", stroke=4, stroke_fill=(30, 20, 20), shadow=False, max_w=int(W * 0.92))
+    cx, cy = _subj(sh)
+    ck = ("btm", id(it_))
+    cache = _R2.setdefault(ck, {})
+    slot_ = int((tl - t0) * 10) // 3
+    if cache.get("k") != slot_:
+        cache["k"], cache["m"] = slot_, _subject_mask(fr, cx)
+    mm = cache["m"]
+    base = fr.copy()
+    top_y = H * 0.42 - (1 - q) * 60
+    put(fr, lay, W * 0.5, top_y, 1.0, 0.96 * q)
+    if mm is not None:
+        out = np.asarray(fr).astype(np.float32) * (1 - mm[..., None]) + np.asarray(base).astype(np.float32) * mm[..., None]
+        fr.paste(Image.fromarray(out.clip(0, 255).astype(np.uint8)))
+
+
+_R2_DRAW = {"tag": draw_tag, "stamp": draw_stamp, "recbug": draw_recbug, "icon": draw_icon, "count": draw_count, "thought": draw_thought, "tbubble": draw_tbubble,
+            "network": draw_network, "pinboard": draw_pinboard, "radar": draw_radar, "clock": draw_clock, "subscribe": draw_subscribe, "social": draw_social,
+            "teaser": draw_teaser, "bigtitle": draw_bigtitle}
+_r2_dnk_orig = draw_new_kind
+
+
+def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (the earlier kinds are drawn by the earlier function, unchanged)
+    k = ov.get("kind")
+    if REF2 and k in _R2_DRAW:
+        try:
+            _R2_DRAW[k](fr, sh, tl, t0, t1, a, ov)
+        except Exception as e:  # noqa
+            if not _R2ERR.get("dr_" + k):
+                _R2ERR["dr_" + k] = 1
+                log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
+        return
+    return _r2_dnk_orig(fr, sh, tl, t0, t1, a, ov)
+
+
+_r2_zones_orig = item_zones
+
+
+def item_zones(it):  # noqa: F811
+    k = it.get("kind")
+    if not REF2 or k not in R2_KINDS:
+        return _r2_zones_orig(it)
+    if k == "tag":
+        return {"TAG%d" % (int(it.get("slot") or 0) % 4)}
+    if k in ("network", "pinboard"):
+        return {"FULL"}
+    if k == "recbug":
+        return {"REC"}
+    if k in ("thought", "tbubble"):
+        return {"T"}
+    if k == "icon":
+        return {"ICON"}
+    if k == "clock":
+        return {"CLK"}
+    if k in ("subscribe", "social"):
+        return {"SUB"}
+    if k == "teaser":
+        return {"TEA"}
+    return {"M"}  # stamp, count, radar, bigtitle
+
+
+# --------------------------------------------------------------------------- choosing the technique from the WORDS of the story
+def _nk(s):
+    return str(s).replace("\u093c", "")  # compare Hindi words without the nukta dot (ख़तरा = खतरा)
+
+
+def _hit(tok, cues):
+    t = _nk(tok)
+    for c in cues:
+        c = _nk(c)
+        if t == c or (len(c) >= 5 and t.startswith(c)):
+            return c
+    return None
+
+
+# technique -> the spoken words that call for it (tokens, matched without punctuation / nukta; stems of 5+ letters also match their endings)
+R2_CUES = {
+    "stamp": {"रद्द": ("रद्द", "red"), "अस्वीकार": ("अस्वीकृत", "red"), "अस्वीकृत": ("अस्वीकृत", "red"), "खारिज": ("खारिज", "red"), "नामंज़ूर": ("नामंज़ूर", "red"), "चयन": ("चयनित", "green"), "चयनित": ("चयनित", "green"),
+              "चुना": ("चयनित", "green"), "चुने": ("चयनित", "green"), "मंज़ूर": ("मंज़ूर", "green"), "मंजूर": ("मंज़ूर", "green"), "गोपनीय": ("गोपनीय", "red"), "इस्तीफ़ा": ("इस्तीफ़ा", "red"),
+              "इस्तीफा": ("इस्तीफ़ा", "red"), "असफल": ("नाकाम", "red"), "नाकाम": ("नाकाम", "red"), "विफल": ("नाकाम", "red"), "बर्खास्त": ("बर्खास्त", "red"), "गिरफ्तार": ("गिरफ़्तार", "red"),
+              "गिरफ़्तार": ("गिरफ़्तार", "red"), "दोषी": ("दोषी", "red"), "धोखा": ("धोखा", "red"), "सफल": ("सफल", "green"), "सफलता": ("सफल", "green"), "निकाल": ("बर्खास्त", "red"), "निकाला": ("बर्खास्त", "red")},
+    "recbug": ("कैमरा", "कैमरे", "रिकॉर्डर", "रिकॉर्डिंग", "टेप", "निगरानी", "सीसीटीवी"),
+    "icon": {"warning": ("खतरा", "खतरे", "खतरनाक", "चेतावनी", "सावधान", "जानलेवा"), "eye": ("खुफिया", "गुप्त", "छिपकर", "चोरी-छिपे", "जासूसी"),
+             "lock": ("ताला", "तिजोरी", "पासवर्ड", "कैद", "जेल", "कालकोठरी"), "signal": ("रेडियो", "सिग्नल", "ट्रांसमीटर", "प्रसारण", "तरंगें", "मोर्स", "वायरलेस", "एंटीना"),
+             "phone": ("फोन", "टेलीफोन", "कॉल"), "money": ("पैसे", "पैसा", "रकम", "रिश्वत", "तनख्वाह", "तनख़्वाह"), "camera": ("फोटो", "माइक्रोफिल्म"), "key": ("चाबी", "चाभी", "कुंजी")},
+    "pinboard": ("सबूत", "सबूतों", "सुराग", "संदिग्ध", "तफ्तीश", "छानबीन", "जांच", "जाँच"),
+    "radar": ("ट्रैक", "ट्रैकिंग", "ट्रेस", "लोकेट", "पीछा", "तलाश", "ढूंढ", "ढूँढ", "ढूंढने", "ढूँढने"),
+    "subscribe": ("सब्सक्राइब", "फॉलो", "बेल"),
+}
+COUNT_UNITS = ("डॉलर", "रुपये", "रुपए", "पाउंड", "यूरो", "टेलीग्राम", "संदेश", "संदेशों", "संदेशें", "लोग", "लोगों", "सैनिक", "सैनिकों", "बार", "बैठकों", "अधिकारी", "अधिकारियों", "तस्वीरें", "पन्ने",
+               "कर्मचारी", "कर्मचारियों", "जवान", "जवानों", "गोलियां", "गोलियाँ", "लड़के", "बच्चों", "गाड़ियां", "गाड़ियाँ", "मौतें", "ट्रक")
+THINK_CUES = ("सोचा", "सोचते", "सोचने", "याद", "सपना", "सपने", "ख्याल", "ख़्याल", "चिंता", "उम्मीद", "सोचकर")
+SAY_CUES = ("कहा", "बोला", "बोली", "पूछा", "बताया", "चिल्लाया", "कहते")
+# technique gaps (seconds between two of the same kind over the whole video) so that nothing feels spammed, and a minimum of words between two of the same kind
+R2_GAP = {"stamp": 9.0, "recbug": 30.0, "icon": 14.0, "count": 5.0, "thought": 10.0, "tbubble": 7.0, "pinboard": 80.0, "radar": 55.0, "clock": 22.0, "subscribe": 400.0, "tag": 6.0, "network": 60.0, "bigtitle": 9999.0}
+# transition cues: which spoken words make the NEXT picture arrive with which transition (generic slides only are replaced; the director's special choices stay)
+R2_TRCUES = {
+    "glitch": ("रेडियो", "सिग्नल", "ट्रांसमीटर", "टेलीग्राम", "मोर्स", "कोड", "तकनीक", "हैक", "वायरलेस", "संदेश", "प्रसारण", "रिकॉर्डर"),
+    "tiles": ("पहेली", "टुकड़े", "कड़ी", "कड़ियाँ", "कड़ियां", "सुराग", "सबूत", "जोड़ा", "जोड़ने", "योजना", "नक्शा", "नक्शे"),
+    "flip": ("पन्ना", "पन्ने", "पन्नों", "पलट", "पलटा", "फ़ाइल", "फाइल", "फाइलों", "दस्तावेज़", "दस्तावेज", "किताब", "अख़बार", "अखबार", "रिपोर्ट"),
+    "polaroid": ("तस्वीर", "तस्वीरें", "फोटो", "यादें", "बचपन", "परिवार", "पुरानी", "अल्बम"),
+    "blinds": ("खिड़की", "पर्दे", "पर्दा", "छिप", "छिपकर", "निगरानी", "कमरे", "इमारत", "अपार्टमेंट"),
+    "clock": ("घंटे", "घंटों", "बजे", "सुबह", "रात", "शाम", "इंतज़ार", "इंतजार", "महीनों", "सालों", "दिनों", "आखिरकार", "आख़िरकार"),
+    "brush": ("सपना", "सपने", "कल्पना", "रंग", "कला", "चित्र", "नई", "शुरुआत", "ख्वाब"),
+}
+R2_GRADECUES = {
+    "sepia": ("बचपन", "अतीत", "यादों", "बीते", "जवानी", "पुराने", "पुरानी"),
+    "bwyellow": ("दस्तावेज़", "दस्तावेज", "अभिलेख", "पुरालेख", "रिकॉर्ड्स", "अख़बार", "अखबार", "फाइलें", "फ़ाइलें"),
+    "duoteal": ("रात", "अंधेरे", "अँधेरे", "निगरानी", "खुफिया", "सन्नाटा", "तहखाने", "चोरी-छिपे"),
+}
+_PLAIN_TRANS = ("", "slide_l", "slide_r", "slide_u", "slide_d", "pandark", "fade", "cut", "zoom", "none")
+
+
+def _scene_t0s(scenes):
+    out, acc = [], 0.0
+    for sc in scenes:
+        out.append(acc)
+        try:
+            acc += float(sc.get("dur") or sc.get("duration") or 8.0)
+        except Exception:  # noqa
+            acc += 8.0
+    return out
+
+
+def _after_words(wds, i, n=6, skip=("कि", "की", "तो")):
+    out = []
+    j = i + 1
+    while j < len(wds) and wds[j].strip("।,?!\"'") in skip and not out:
+        j += 1
+    while j < len(wds) and len(out) < n:
+        out.append(wds[j].strip("\"'“”‘’"))
+        if wds[j] and wds[j][-1] in "।?!":
+            break
+        j += 1
+    txt = " ".join(x for x in out if x)
+    return txt.strip(" ,.।;:-—")
+
+
+def _hi_val(tokens):
+    """Hindi / digit number words immediately before a unit -> integer (पाँच सौ -> 500, 3 हज़ार -> 3000)."""
+    mult = {"सौ": 100, "हज़ार": 1000, "हजार": 1000, "लाख": 100000, "करोड़": 10000000}
+    toks = [_tw(t) for t in tokens][-3:]
+    val, m = None, 1
+    for t in reversed(toks):
+        if t in mult:
+            m = mult[t]
+            continue
+        n_ = _num_val(t) if NUM_RE.match(t or "x") else _HI_UNITS.get(t)
+        if n_ is not None:
+            val = float(n_) * m
+            break
+        break
+    if val is None and m > 1:
+        val = float(m)
+    return int(val) if val and val == int(val) else val
+
+
+def _clock_time(wds, i):
+    """'सुबह साढ़े आठ बजे' -> (8, 30); returns (None, None) when no clear time is spoken."""
+    prev = [_tw(x) for x in wds[max(0, i - 3):i]]
+    if not prev:
+        return None, None
+    h_tok = prev[-1]
+    h = _HI_UNITS.get(h_tok) or (_num_val(h_tok) if NUM_RE.match(h_tok or "x") else None) or {"ग्यारह": 11, "बारह": 12}.get(h_tok)
+    if not h:
+        return None, None
+    h = int(h)
+    mm = 0
+    if len(prev) >= 2:
+        q = prev[-2]
+        if q in ("साढ़े", "साढे"):
+            mm = 30
+        elif q == "सवा":
+            mm = 15
+        elif q == "पौने":
+            mm, h = 45, (h - 1 if h > 1 else 12)
+    return (h if 0 < h <= 12 else None), (mm if 0 < h <= 12 else None)
+
+
+def ref2_det(scenes):
+    """Rule-based: every cue word the narrator says gets its technique, exactly on that word (no Gemini needed)."""
+    n = {k: 0 for k in R2_KINDS}
+    t0s = _scene_t0s(scenes)
+    last_t = R2_STATE["last_t"]
+    side_i = [0]
+    slot_i = [0]
+    for si, sc in enumerate(scenes):
+        if sc.get("type") != "photo" or not sc.get("wt"):
+            continue
+        wds = sc["narration_hi"].split()
+        if len(wds) != len(sc["wt"]):
+            continue
+        have = sc.setdefault("items", [])
+
+        def add(rec, kind=None):
+            k = kind or rec["kind"]
+            t_abs = t0s[si] + float(sc["wt"][rec["w"]][0])
+            if t_abs - last_t.get(k, -1e9) < R2_GAP.get(k, 4.0):
+                return False
+            if any(isinstance(x, dict) and x.get("kind") == k and abs(x.get("w", -99) - rec["w"]) < 5 for x in have):
+                return False
+            if any(isinstance(x, dict) and x.get("w") == rec["w"] and x.get("kind") not in ("note", "year", "place") for x in have):
+                return False
+            have.append(rec)
+            last_t[k] = t_abs
+            n[k] += 1
+            return True
+
+        for i, w_ in enumerate(wds):
+            t_ = _tw(w_)
+            if not t_:
+                continue
+            nxt = _tw(wds[i + 1]) if i + 1 < len(wds) else ""
+            # STAMP: a verdict word (rejected / selected / resigned / failed / arrested / secret)
+            for cue, (lab, tone) in R2_CUES["stamp"].items():
+                if _hit(t_, (cue,)):
+                    add({"w": i, "kind": "stamp", "text": lab, "tone": tone})
+                    break
+            # REC view: camera / recording / surveillance
+            if _hit(t_, R2_CUES["recbug"]):
+                add({"w": i, "kind": "recbug", "text": "", "tc0": 10 + (si * 7) % 40})
+            # ICONS
+            for nm, cues in R2_CUES["icon"].items():
+                if _hit(t_, cues):
+                    if nm == "money" and any(isinstance(x, dict) and x.get("kind") == "count" and abs(x.get("w", -99) - i) < 5 for x in have):
+                        break
+                    add({"w": i, "kind": "icon", "icon": nm, "text": ""})
+                    break
+            # COUNT: a number + unit (money, messages, soldiers, people ...) counts up from zero
+            if t_ in COUNT_UNITS or _hit(t_, ("डॉलर", "रुपये", "रुपए", "पाउंड")):
+                v = _hi_val(wds[max(0, i - 3):i])
+                if v and v >= 2 and not (1000 <= v <= 2100 and t_ not in ("डॉलर", "रुपये", "रुपए", "पाउंड")):
+                    add({"w": max(0, i - 1), "kind": "count", "text": f"{v} {t_}".translate(str.maketrans("0123456789", "०१२३४५६७८९")), "from": 0})
+            # THOUGHT cloud: someone thinks / remembers / dreams
+            if _hit(t_, THINK_CUES):
+                txt = _after_words(wds, i, 6)
+                if len(txt.split()) >= 3:
+                    add({"w": i, "kind": "thought", "text": txt})
+            # typed speech bubble: indirect speech ("उसने कहा कि ...") when no quote-bubble is already there
+            if _hit(t_, SAY_CUES) and nxt in ("कि", "की"):
+                txt = _after_words(wds, i + 1, 6)
+                if len(txt.split()) >= 3 and _free_word(have, i, "bubble", 8):
+                    side_i[0] += 1
+                    add({"w": i, "kind": "tbubble", "text": txt, "side": ("left", "right")[side_i[0] % 2]})
+            # CLOCK: a time is spoken ("आठ बजे") or hours pass
+            if t_ == "बजे":
+                hh, mm = _clock_time(wds, i)
+                if hh:
+                    add({"w": max(0, i - 1), "kind": "clock", "text": "", "hh": hh, "mm": mm})
+            elif t_ in ("घंटे", "घंटों") and i and (NUM_RE.match(_tw(wds[i - 1]) or "x") or _tw(wds[i - 1]) in HI_NUMS):
+                add({"w": i, "kind": "clock", "text": "", "hh": None, "mm": None})
+            # PINBOARD: clues / evidence / suspects / the investigation
+            if _hit(t_, R2_CUES["pinboard"]):
+                add({"w": i, "kind": "pinboard", "text": "", "labels": []})
+            # RADAR: tracking / tracing / searching for a signal or a person
+            if _hit(t_, R2_CUES["radar"]):
+                add({"w": i, "kind": "radar", "text": ""})
+            # SUBSCRIBE: the narrator speaks to the viewer about the channel
+            if _hit(t_, R2_CUES["subscribe"]):
+                add({"w": i, "kind": "subscribe", "text": ""})
+        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
+    return n
+
+
+def ref2_auto(scenes):
+    """Timing-based extras: 'coming up next' tag during the hook, social badges every SOCIAL_EVERY seconds (only with SOCIAL_HANDLE), a subscribe button near the end."""
+    n = {"teaser": 0, "social": 0, "subscribe": 0}
+    t0s = _scene_t0s(scenes)
+    last_social = -1e9
+    ph = [(i, sc) for i, sc in enumerate(scenes) if sc.get("type") == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
+    for i, sc in ph:
+        have = sc.setdefault("items", [])
+        dur = float(sc.get("dur") or 8.0)
+        if TEASER_TEXT and t0s[i] < TEASER_SEC and dur > 2.0:
+            have.append({"w": 0, "kind": "teaser", "text": TEASER_TEXT, "span": max(2.0, min(dur - 0.4, TEASER_SEC - t0s[i])), "steady": True})
+            n["teaser"] += 1
+        if SOCIAL_HANDLE and SOCIAL_PLATFORMS and t0s[i] > 25 and dur > 6.0:
+            for w in range(len(sc["wt"])):
+                t_abs = t0s[i] + float(sc["wt"][w][0])
+                if t_abs - last_social >= SOCIAL_EVERY and t_abs > 25 and float(sc["wt"][w][0]) < dur - 4.5 and not any(isinstance(x, dict) and x.get("w") == w for x in have):
+                    plat = SOCIAL_PLATFORMS[n["social"] % len(SOCIAL_PLATFORMS)]
+                    have.append({"w": w, "kind": "social", "text": SOCIAL_HANDLE, "platform": plat})
+                    last_social = t_abs
+                    n["social"] += 1
+                    break
+    if ph and not n["subscribe"] and not any(isinstance(x, dict) and x.get("kind") == "subscribe" for _i, sc in ph for x in sc.get("items", [])):
+        i, sc = ph[-1]
+        dur = float(sc.get("dur") or 8.0)
+        w = max([k for k in range(len(sc["wt"])) if float(sc["wt"][k][0]) <= dur - 4.0] or [0])
+        if len(ph) >= 3 and dur > 5.0 and not any(isinstance(x, dict) and x.get("w") == w for x in sc.get("items", [])):
+            sc.setdefault("items", []).append({"w": w, "kind": "subscribe", "text": ""})
+            n["subscribe"] += 1
+    return n
+
+
+def ref2_censor(scenes):
+    """Reference: sensitive English words on screen are written with a star (B*MBS, W*R, DE*TH, N*KED) so the channel stays monetisation-safe. Applies to source-card text."""
+    pat = re.compile(r"\b(bomb\w*|war|wars|death|dead|kill\w*|murder\w*|naked|rape\w*|suicide|explosive\w*|weapon\w*|gun\w*|terror\w*|torture\w*|sex\w*|drug\w*)\b", re.I)
+
+    def star(m):
+        w = m.group(0)
+        for i, c in enumerate(w):
+            if i > 0 and c.lower() in "aeiou":
+                return w[:i] + "*" + w[i + 1:]
+        return w[:-1] + "*"
+    n = 0
+    for sc in scenes:
+        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
+            if isinstance(it, dict) and it.get("kind") == "note" and it.get("text") and not it.get("_cens"):
+                new = pat.sub(star, str(it["text"]))
+                if new != it["text"]:
+                    if it.get("mark"):
+                        it["mark"] = pat.sub(star, str(it["mark"]))
+                    it["text"] = new
+                    n += 1
+                it["_cens"] = True
+    return n
+
+
+def ref2_transitions(scenes):
+    """The next picture arrives with the transition its FIRST WORDS call for (radio -> glitch, document -> flip, photograph / memory -> polaroid, window / watching -> blinds,
+    hours pass -> clock wipe, clues -> tiles, dream / new beginning -> brush). Only plain slides / fades are replaced, never the director's own special choice."""
+    n = {t: 0 for t in R2_TRANS}
+    since = [9]
+    last = [None]
+    for si, sc in enumerate(scenes):
+        if sc.get("type") != "photo":
+            continue
+        shots = [s for s in (sc.get("shots") or []) if isinstance(s, dict)]
+        for k, sh in enumerate(shots):
+            since[0] += 1
+            words = [_tw(x) for x in str(sh.get("text_hi") or "").split()[:6]]
+            if not words or since[0] < 4:
+                continue
+            cur = str(sh.get("trans") or "")
+            if k == 0 and si > 0:
+                cur = str(sc.get("transition") or "")
+            if cur not in _PLAIN_TRANS:
+                continue
+            pick = None
+            for tr, cues in R2_TRCUES.items():
+                if tr != last[0] and any(_hit(w, cues) for w in words):
+                    pick = tr
+                    break
+            if not pick:
+                continue
+            if k == 0:
+                if si > 0:
+                    sc["transition"] = pick
+                else:
+                    continue
+            else:
+                sh["trans"] = pick
+            n[pick] += 1
+            last[0] = pick
+            since[0] = 0
+    return n
+
+
+def ref2_grades(scenes):
+    """Flash-back / archive / night cues turn that picture into an old-photo, archive or cold-teal look (only when the director has not chosen a grade; at most one per 6 pictures)."""
+    n = {g: 0 for g in R2_GRADES}
+    since = [6]
+    for sc in scenes:
+        if sc.get("type") != "photo":
+            continue
+        for sh in [s for s in (sc.get("shots") or []) if isinstance(s, dict)]:
+            since[0] += 1
+            if sh.get("grade") or since[0] < 6:
+                continue
+            words = [_tw(x) for x in str(sh.get("text_hi") or "").split()[:8]]
+            for g, cues in R2_GRADECUES.items():
+                if any(_hit(w, cues) for w in words):
+                    sh["grade"] = g
+                    n[g] += 1
+                    since[0] = 0
+                    break
+    return n
+
+
+# --------------------------------------------------------------------------- Gemini reads the same words and plans the richer ones (data-carrying kinds)
+def ref2_prompt(topic, listing):
+    return f"""Film editor task for a Hindi true-story documentary (the polished explainer style with rich on-screen graphics). Hindi narration, every word numbered (index:word). Video topic: {topic}
+Every graphic below says WHY it appears; use it EVERY time its reason is spoken, exactly on the word that calls for it, never two on one word, never invent facts, names or numbers (use only what the narrator says).
+- "tag": a red brush-stroke label for a THING / PART / PLACE the narrator names while it is on screen (an object, a tool, a room, a document, a method). {{"w":..,"kind":"tag","text_hi":"1-4 words as spoken","fx":0.1-0.9,"fy":0.1-0.9}} (fx, fy = where that thing typically sits in the picture, or omit them)
+- "stamp": a verdict word slammed like a rubber stamp: rejected / selected / approved / secret / resigned / failed / arrested. {{"w":..,"kind":"stamp","text_hi":"1-2 Hindi words","tone":"red" or "green"}}
+- "recbug": surveillance / hidden camera / recording / tape / CCTV is mentioned. {{"w":..,"kind":"recbug"}}
+- "icon": a flat icon for the idea just spoken: warning (danger), eye (watching / secret), lock (locked / prison / secure), signal (radio / transmission), phone (a call), money (cash / bribe), camera (photographs), key. {{"w":..,"kind":"icon","icon":"warning|eye|lock|signal|phone|money|camera|key","text_hi":"optional 1-2 word caption"}}
+- "count": a number with its unit that is the point (money, messages, soldiers, people, shots): it counts up from zero. {{"w":..,"kind":"count","text_hi":"number + unit exactly as spoken, e.g. ५०० डॉलर","from":0 or the earlier number}}
+- "thought": someone thinks, remembers, fears or dreams something. {{"w":..,"kind":"thought","text_hi":"the thought, max 6 words"}}
+- "tbubble": a person's words in a speech bubble that types itself (indirect or direct speech without quote marks). {{"w":..,"kind":"tbubble","text_hi":"what was said, max 7 words","side":"left" or "right"}}
+- "network": the narrator lays out WHO IS CONNECTED TO WHOM (a spy network, a company with partners, a family tree, a gang): centre + 3-5 linked parties. {{"w":..,"kind":"network","center_hi":"the central person / body","nodes_hi":["linked party 1","linked party 2","..."]}} at most once per scene.
+- "pinboard": the investigation board: clues, suspects, evidence being pieced together. {{"w":..,"kind":"pinboard","labels_hi":["2-4 short clue words"]}} at most once per 2 minutes.
+- "radar": something or somebody is being tracked / traced / searched for. {{"w":..,"kind":"radar","text_hi":"short status such as सिग्नल मिला"}}
+- "clock": a time of day or the passing of hours is said. {{"w":..,"kind":"clock","hh":1-12 or null,"mm":0-59 or null}} (null = hours simply pass)
+- "bigtitle": the MAIN character's name, said for the very first time in the film, giant behind him. {{"w":..,"kind":"bigtitle","text_hi":"the name, 1-3 words"}} (only once in the whole film)
+Return ONLY JSON: {{"scenes":[{{"i":0,"items":[]}}]}}. If nothing fits a scene, return an empty list for it. Up to 5 graphics per scene.
+{listing}"""
+
+
+def parse_ref2_item(kind, it, w):
+    txt = clean_short(it.get("text_hi"), 60)
+    base = {"w": w, "kind": kind, "text": txt or ""}
+    if kind == "tag":
+        if not txt or len(txt.split()) > 5:
+            return None
+        for k_ in ("fx", "fy"):
+            try:
+                v = float(it.get(k_))
+                if 0.1 <= v <= 0.9:
+                    base[k_] = v
+            except Exception:  # noqa
+                pass
+        if "fx" not in base or "fy" not in base:
+            base.pop("fx", None)
+            base.pop("fy", None)
+        return base
+    if kind == "stamp":
+        if not txt or len(txt.split()) > 3:
+            return None
+        base["tone"] = "green" if str(it.get("tone")) == "green" else "red"
+        return base
+    if kind == "recbug":
+        base["tc0"] = 10 + _TECH_SEQ[0] % 40
+        _TECH_SEQ[0] += 1
+        return base
+    if kind == "icon":
+        nm = str(it.get("icon") or "")
+        if nm not in R2_ICONS:
+            return None
+        base["icon"] = nm
+        return base
+    if kind == "count":
+        if not txt or not _parse_count(txt):
+            return None
+        try:
+            base["from"] = float(it.get("from") or 0)
+        except Exception:  # noqa
+            base["from"] = 0.0
+        return base
+    if kind in ("thought", "tbubble"):
+        if not txt or len(txt.split()) < 2 or len(txt.split()) > 9:
+            return None
+        if kind == "tbubble":
+            base["side"] = "right" if str(it.get("side")) == "right" else "left"
+        return base
+    if kind == "network":
+        c_ = clean_short(it.get("center_hi"), 24)
+        nodes = [clean_short(x, 20) for x in (it.get("nodes_hi") or [])[:5] if clean_short(x, 20)]
+        if not c_ or len(nodes) < 3:
+            return None
+        base.update({"center": c_, "nodes": nodes, "text": c_})
+        return base
+    if kind == "pinboard":
+        base["labels"] = [clean_short(x, 14) for x in (it.get("labels_hi") or [])[:4] if clean_short(x, 14)]
+        return base
+    if kind == "radar":
+        return base
+    if kind == "clock":
+        try:
+            hh = it.get("hh")
+            hh = int(hh) if hh not in (None, "", "null") and 1 <= int(hh) <= 12 else None
+            mm = int(it.get("mm") or 0) if hh else None
+        except Exception:  # noqa
+            hh = mm = None
+        base.update({"hh": hh, "mm": mm})
+        return base
+    if kind == "bigtitle":
+        if not txt or len(txt.split()) > 3:
+            return None
+        return base
+    return None
+
+
+def ref2_gemini(scenes, topic, only=None, per=6):
+    ph = [(i, sc) for i, sc in enumerate(scenes) if sc.get("type") == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
+    n = {k: 0 for k in R2_KINDS}
+    t0s = _scene_t0s(scenes)
+    last_t = R2_STATE["last_t"]
+    slot = [0]
+    for a in range(0, len(ph), per):
+        batch = ph[a:a + per]
+        listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
+        pr = ref2_prompt(topic, listing)
+        if only:
+            pr += f"\nUSE ONLY THESE KINDS: {', '.join(only)}."
+        try:
+            out = gemini_json_opt(pr, 0.2)
+        except Exception as e:  # noqa
+            log("ref2 gemini pass failed:", str(e)[:100])
+            continue
+        for r in (out.get("scenes") or []):
+            try:
+                i = int(r.get("i"))
+            except Exception:  # noqa
+                continue
+            if not any(i == j for j, _ in batch):
+                continue
+            sc = scenes[i]
+            nwd = len(sc["narration_hi"].split())
+            have = sc.setdefault("items", [])
+            for it in (r.get("items") or [])[:6]:
+                if not isinstance(it, dict):
+                    continue
+                kind = str(it.get("kind") or "")
+                try:
+                    w = int(it.get("w"))
+                except Exception:  # noqa
+                    continue
+                if kind not in R2_KINDS or kind in ("teaser", "social", "subscribe") or not (0 <= w < nwd) or (only and kind not in only):
+                    continue
+                if kind == "bigtitle" and any(isinstance(x, dict) and x.get("kind") == "bigtitle" for s_ in scenes for x in (s_.get("items") or [])):
+                    continue
+                if not _free_word(have, w, kind, 4) or any(isinstance(x, dict) and x.get("w") == w and x.get("kind") not in ("note", "year", "place") for x in have):
+                    continue
+                t_abs = t0s[i] + float(sc["wt"][w][0])
+                if t_abs - last_t.get(kind, -1e9) < R2_GAP.get(kind, 4.0) * 0.6:
+                    continue
+                rec = parse_ref2_item(kind, it, w)
+                if rec:
+                    if kind == "tag":
+                        rec["slot"] = slot[0] % 4
+                        slot[0] += 1
+                    have.append(rec)
+                    last_t[kind] = t_abs
+                    n[kind] += 1
+            have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
+    return n
+
+
+def ref2_pass(scenes, topic=""):
+    """One pass that teaches the video every REFERENCE-2 technique, chosen from the words: censor -> word rules -> Gemini reading -> timing extras -> transitions -> grades -> unique ids."""
+    if not REF2:
+        return {}
+    R2_STATE["last_t"] = {}
+    st = {}
+    for name, fn in (("censor", lambda: ref2_censor(scenes)), ("rules", lambda: ref2_det(scenes)), ("gemini", lambda: ref2_gemini(scenes, topic) if GEMINI_KEY else {}),
+                     ("auto", lambda: ref2_auto(scenes)), ("transitions", lambda: ref2_transitions(scenes)), ("grades", lambda: ref2_grades(scenes))):
+        try:
+            st[name] = fn()
+        except Exception as e:  # noqa
+            log(f"ref2 {name} failed:", type(e).__name__, str(e)[:100])
+    slot = 0
+    for sc in scenes:
+        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
+            if isinstance(it, dict) and it.get("kind") in R2_KINDS:
+                if it["kind"] == "tag" and "slot" not in it:
+                    it["slot"] = slot % 4
+                    slot += 1
+    tot = {}
+    for sc in scenes:
+        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
+            if isinstance(it, dict) and it.get("kind") in R2_KINDS:
+                tot[it["kind"]] = tot.get(it["kind"], 0) + 1
+    log("reference-2 techniques added:", {k: v for k, v in st.items() if v}, "| overlays in film:", tot)
+    return st
+
+
+# --------------------------------------------------------------------------- engine hooks (wrappers: the earlier versions keep working unchanged)
+R2_SFX = {"stamp": ("impact", 0.7), "icon": ("pop", 0.55), "count": ("tick", 0.6), "thought": ("pop", 0.45), "tbubble": ("pop", 0.45), "tag": ("whoosh_soft", 0.5),
+          "radar": ("ding", 0.5), "recbug": ("glitch", 0.45), "network": ("sparkle", 0.5), "pinboard": ("pop", 0.55), "clock": ("tick", 0.6), "subscribe": ("ding", 0.6), "bigtitle": ("riser", 0.5)}
+_r2_mpd_orig = make_photo_draw
+
+
+def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):  # noqa: F811
+    d = _r2_mpd_orig(sc, dur, speech_dur, ctx, events, pal)
+    if REF2:
+        try:
+            wt = sc.get("wt")
+            if wt:
+                for it in sc.get("items") or []:
+                    if isinstance(it, dict) and it.get("kind") in R2_SFX:
+                        w = min(int(it.get("w", 0)), len(wt) - 1)
+                        nm, g = R2_SFX[it["kind"]]
+                        events.append((max(0.1, wt[w][0] - 0.08), nm, g))
+        except Exception:  # noqa
+            pass
+    return d
+
+
+_r2_pni_orig = parse_new_item
+
+
+def parse_new_item(kind, it, w):  # noqa: F811
+    if kind in R2_KINDS:
+        return parse_ref2_item(kind, it, w)
+    return _r2_pni_orig(kind, it, w)
+
+
+if REF2:
+    DIRECTOR_RULES = DIRECTOR_RULES + """
+
+=== REFERENCE-2 EXTRA TRANSITIONS AND GRADES (choose them by what the narrator SAYS; same rules: one continuous idea, never the same one three times in a row, never decoration) ===
+"trans" may also be: "glitch" = radio, signal, telegram, code, surveillance, electronic or hacking moments (digital slices shift, red/blue split); "flip" = a page is turned, a file / document / book / newspaper is opened; "polaroid" = a photograph, a memory, a family, childhood (the next picture lands as a tilted white-bordered photo); "blinds" = a window, curtains, watching from a room, spying; "clock" = hours or months pass, "at 8 in the morning", waiting (a clock-hand wipe); "tiles" = a puzzle, clues being pieced together, a plan or map being assembled (the next picture arrives as dropping tiles); "brush" = a dream, an idea, art, a soft new beginning (paint strokes sweep across).
+"grade" may also be: "sepia" = an old photograph / childhood / the distant past; "bwyellow" = archive footage, old records and documents; "duoteal" = night, surveillance, cold tension. Leave grade empty unless the mood truly changes.
+The engine additionally adds, from the same words: red brush tags on named things, rubber stamps (rejected / selected / secret), a REC surveillance view, icons (warning, eye, lock, signal, phone, money, camera, key), counting numbers, thought clouds, typing speech bubbles, network diagrams, an investigation pinboard, a tracking radar, a clock, and a giant name behind the main person, passport / ID cards, a spotlight that visits parts one by one, medallion lists, a neon boxed date, a torn-newspaper frame and a cut-away building with a highlighted floor - you do not plan those, but write narration pictures so they make sense."""
+
+
+
+# =========================================================================== V8b: REFERENCE-2, second set (the remaining on-screen techniques of the reference video)
+# idcards  : passport / ID card / document cards slide in on a dark board, one after the other, each with its label (reference 16:36-16:42)
+# spot     : spotlight list - the picture is dimmed, a bright ring visits 2-4 parts one by one, each with a label (reference suitcase items 18:56-19:10)
+# medal    : a row of round medallions with icon + label popping one by one (reference 38:42 'medical aid / spare parts / jeeps', flags 9:00)
+# datebox  : neon-green boxed date on a greyed picture (reference '24 JANUARY 1965')
+# paperframe: the picture shrinks into a torn-paper frame on newsprint (reference 12:20, 26:28)
+# floors   : cut-away building with the floors lit one by one and one floor highlighted (reference 36:56 'Floor 4 - Eli's floor')
+R3_KINDS = ("idcards", "spot", "medal", "datebox", "paperframe", "floors")
+if REF2:
+    ITEM_KINDS.update({"idcards": 5.4, "spot": 6.2, "medal": 5.0, "datebox": 3.8, "paperframe": 4.2, "floors": 5.2})
+    ITEM_SLOT.update({k: "N" for k in R3_KINDS})
+    ITEM_PRI.update({"idcards": 6, "spot": 5, "medal": 5, "datebox": 6, "paperframe": 4, "floors": 4})
+    ITEM_MIN.update({"idcards": 4.0, "spot": 4.0, "medal": 3.6, "datebox": 2.8, "paperframe": 3.2, "floors": 3.8})
+    OV_MAXT.update({"idcards": 6.6, "spot": 7.4, "medal": 6.0, "datebox": 4.8, "paperframe": 5.2, "floors": 6.2})
+    DRAW_LAYER.update({"idcards": 1, "spot": 1, "medal": 2, "datebox": 2, "paperframe": 0, "floors": 2})
+    R2_KINDS = tuple(R2_KINDS) + R3_KINDS
+    V2_KINDS = tuple(V2_KINDS) + R3_KINDS
+    NEW_KINDS = tuple(NEW_KINDS) + R3_KINDS
+    ON_PHOTO = set(ON_PHOTO) | set(R3_KINDS)
+    QUICK_KINDS = set(QUICK_KINDS) | {"datebox", "medal"}
+    R2_GAP.update({"idcards": 40.0, "spot": 45.0, "medal": 40.0, "datebox": 45.0, "paperframe": 90.0, "floors": 60.0})
+    R2_SFX.update({"idcards": ("whoosh_soft", 0.6), "spot": ("ding", 0.5), "medal": ("pop", 0.55), "datebox": ("impact", 0.6), "paperframe": ("whoosh_soft", 0.6), "floors": ("tick", 0.6)})
+
+
+def _grid():
+    key = ("grid", W, H)
+    g = _C.get(key)
+    if g is None:
+        np = _np()
+        g = np.mgrid[0:H, 0:W].astype(np.float32)
+        _C[key] = g
+    return g
+
+
+def _idcard_sprite(label, photo):
+    key = ("idcard", label, photo.size)
+    sp = _R2.get(key)
+    if sp is not None:
+        return sp
+    lab = str(label)
+    passport = bool(re.search(r"पासपोर्ट|passport", lab, re.I))
+    idc = bool(re.search(r"आईडी|पहचान|कार्ड|लाइसेंस|id\b", lab, re.I))
+    k = 2
+    if passport:
+        w, h = int(W * 0.15), int(W * 0.205)
+        im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=14 * k, fill=(24, 44, 112, 255), outline=(214, 178, 82, 255), width=4 * k)
+        cx, cy = w * k / 2, h * k * 0.40
+        d.ellipse([cx - w * k * 0.22, cy - w * k * 0.22, cx + w * k * 0.22, cy + w * k * 0.22], outline=(214, 178, 82, 255), width=4 * k)
+        d.ellipse([cx - w * k * 0.10, cy - w * k * 0.10, cx + w * k * 0.10, cy + w * k * 0.10], fill=(214, 178, 82, 255))
+        for i in range(3):
+            d.rectangle([w * k * 0.22, h * k * (0.70 + i * 0.07), w * k * 0.78, h * k * (0.725 + i * 0.07)], fill=(214, 178, 82, 190))
+    else:
+        w, h = int(W * 0.23), int(W * 0.15)
+        pink = idc
+        im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        bg = (238, 176, 190, 255) if pink else (240, 232, 210, 255)
+        d.rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=12 * k, fill=bg, outline=(90, 70, 70, 255), width=3 * k)
+        d.rectangle([0, h * k * 0.10, w * k, h * k * 0.22], fill=(196, 70, 96, 255) if pink else (150, 120, 70, 255))
+        if pink:
+            pw, ph = int(w * k * 0.30), int(h * k * 0.56)
+            ph_img = photo.resize((pw, ph), Image.BILINEAR).convert("RGBA")
+            im.alpha_composite(ph_img, (int(w * k * 0.06), int(h * k * 0.30)))
+            d.rectangle([w * k * 0.06, h * k * 0.30, w * k * 0.06 + pw, h * k * 0.30 + ph], outline=(60, 50, 50, 255), width=2 * k)
+            for i in range(5):
+                d.rectangle([w * k * 0.42, h * k * (0.32 + i * 0.11), w * k * (0.92 - 0.08 * (i % 3)), h * k * (0.36 + i * 0.11)], fill=(120, 90, 96, 200))
+        else:
+            for i in range(7):
+                d.rectangle([w * k * 0.08, h * k * (0.30 + i * 0.09), w * k * (0.92 - 0.10 * (i % 4)), h * k * (0.33 + i * 0.09)], fill=(120, 110, 96, 200))
+        d.ellipse([w * k * 0.70, h * k * 0.58, w * k * 0.90, h * k * 0.90], outline=(190, 30, 40, 220), width=3 * k)
+    sp = im.resize((w, h), Image.LANCZOS)
+    _R2[key] = sp
+    return sp
+
+
+def draw_idcards(fr, sh, tl, t0, t1, a, ov):
+    """Passport / ID card / document cards slide onto a dark board one after another, each with its label (reference: 'BLUE PASSPORT', 'PINK PLASTIC-LAMINATED ID CARD')."""
+    it = ov.get("it") or {}
+    labels = [str(x) for x in (it.get("labels") or [it.get("text")]) if x][:3]
+    if not labels:
+        return
+    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if q <= 0.01:
+        return
+    ck = ("idc", id(it))
+    st = _R2.get(ck)
+    if st is None:  # the ID photo is a grey crop of the person on screen right now
+        sx, sy = _subj(sh)
+        cw = int(W * 0.17)
+        x0 = int(min(max(sx * W - cw / 2, 0), W - cw))
+        y0 = int(min(max(sy * H - cw * 0.75, 0), H - int(cw * 1.2)))
+        st = {"photo": ImageOps.grayscale(fr.crop((x0, y0, x0 + cw, y0 + int(cw * 1.2)))).convert("RGB")}
+        _R2[ck] = st
+    _dim_frame(fr, (10, 12, 14), 0.82 * q)
+    d = ImageDraw.Draw(fr, "RGBA")
+    for gy in range(0, H, 7):
+        d.line([(0, gy), (W, gy)], fill=(255, 255, 255, int(5 * q)), width=1)
+    n = len(labels)
+    xs = {1: (0.5,), 2: (0.32, 0.68), 3: (0.20, 0.50, 0.80)}[n]
+    for i, lab in enumerate(labels):
+        qi = e_back(cl((tl - t0 - 0.3 - i * 0.5) / 0.5))
+        if qi <= 0:
+            continue
+        card = _idcard_sprite(lab, st["photo"])
+        ang = (-4, 2, 4)[i % 3] * (1 - 0.5 * cl(qi))
+        rc = card.rotate(ang, resample=Image.BICUBIC, expand=True)
+        py = H * 0.52 + (1 - cl(qi)) * 260
+        shd = Image.new("RGBA", rc.size, (0, 0, 0, 0))
+        shd.putalpha(rc.getchannel("A").point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(10)))
+        put(fr, shd, W * xs[i] + 10, py + 14, 1.0, q * cl(qi))
+        put(fr, rc, W * xs[i], py, 1.0, q * cl(qi))
+        put(fr, _r2txt(lab, int(H * 0.05), (255, 255, 255)), W * xs[i], H * 0.52 - card.height / 2 - 52, 1.0, q * cl(qi - 0.2))
+
+
+def draw_spot(fr, sh, tl, t0, t1, a, ov):
+    """Spotlight list: the picture is dimmed and a bright ring moves from part to part, each with its label (reference: suitcase items - mixer, shaving cream, shaver, camera)."""
+    it = ov.get("it") or {}
+    spots = [s for s in (it.get("spots") or []) if isinstance(s, dict)][:4]
+    if not spots:
+        return
+    q = e_out(cl((tl - t0) / 0.35)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
+    if q <= 0.01:
+        return
+    np = _np()
+    dwell = 1.15
+    k = min(len(spots) - 1, int(max(0.0, tl - t0 - 0.3) / dwell))
+    fx, fy = float(spots[k]["fx"]) * W, float(spots[k]["fy"]) * H
+    if k > 0:
+        u = e_io(cl((tl - t0 - 0.3 - k * dwell) / 0.4))
+        fx = lerp(float(spots[k - 1]["fx"]) * W, fx, u)
+        fy = lerp(float(spots[k - 1]["fy"]) * H, fy, u)
+    R = H * 0.15
+    yy, xx = _grid()
+    mask = np.clip((R * 1.2 - np.sqrt((xx - fx) ** 2 + (yy - fy) ** 2)) / (R * 0.45), 0, 1)
+    arr = np.asarray(fr).astype(np.float32)
+    arr = arr * (1 - 0.66 * q * (1 - mask[..., None]))
+    fr.paste(Image.fromarray(arr.clip(0, 255).astype(np.uint8)))
+    d = ImageDraw.Draw(fr, "RGBA")
+    d.ellipse([fx - R, fy - R, fx + R, fy + R], outline=(255, 176, 40, int(255 * q)), width=4)
+    for j in range(k):  # visited parts keep a small numbered dot
+        px, py = float(spots[j]["fx"]) * W, float(spots[j]["fy"]) * H
+        d.ellipse([px - 15, py - 15, px + 15, py + 15], fill=(255, 176, 40, int(230 * q)))
+        put(fr, _r2txt(str(j + 1), int(H * 0.034), (30, 20, 10), shadow=False), px, py, 1.0, q)
+    lab = str(spots[k].get("label") or "").strip()
+    if lab:
+        ls = _r2txt(lab, int(H * 0.05), (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0))
+        right = fx < W * 0.6
+        lx = fx + R + 24 + ls.width / 2 if right else fx - R - 24 - ls.width / 2
+        put(fr, ls, min(max(lx, ls.width / 2 + 16), W - ls.width / 2 - 16), fy, 1.0, q * cl((tl - t0 - 0.3 - k * dwell) / 0.25 + 0.4))
+
+
+def draw_medal(fr, sh, tl, t0, t1, a, ov):
+    """Row of round medallions that pop in one by one, each with an icon (or initial) and its label under it (reference: medical aid / spare parts / jeeps)."""
+    it = ov.get("it") or {}
+    items = [s for s in (it.get("items") or []) if isinstance(s, dict) and s.get("label")][:4]
+    if len(items) < 2:
+        return
+    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
+    if q <= 0.01:
+        return
+    gk = ("medalgrad", W, H)
+    g = _R2.get(gk)
+    if g is None:
+        np = _np()
+        yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+        al = (np.clip((yy - 0.42) / 0.5, 0, 1) * 190).astype(np.uint8)
+        arr = np.zeros((H, W, 4), np.uint8)
+        arr[..., 3] = np.repeat(al, W, axis=1)
+        g = Image.fromarray(arr, "RGBA")
+        _R2[gk] = g
+    gg = g.copy()
+    gg.putalpha(gg.getchannel("A").point(lambda v: int(v * q)))
+    fr.paste(gg, (0, 0), gg)
+    n = len(items)
+    D = int(H * 0.19)
+    xs = [W * (0.5 + (i - (n - 1) / 2) * 0.21) for i in range(n)]
+    for i, s in enumerate(items):
+        qi = e_back(cl((tl - t0 - 0.3 - i * 0.4) / 0.4))
+        if qi <= 0:
+            continue
+        mk = ("medal", D, str(s.get("icon") or ""), str(s["label"])[:1])
+        med = _R2.get(mk)
+        if med is None:
+            med = Image.new("RGBA", (D + 10, D + 10), (0, 0, 0, 0))
+            dd = ImageDraw.Draw(med)
+            dd.ellipse([2, 2, D + 7, D + 7], fill=(236, 196, 98, 255), outline=(255, 244, 200, 255), width=4)
+            dd.ellipse([14, 14, D - 5, D - 5], fill=(28, 36, 44, 255))
+            nm = str(s.get("icon") or "")
+            if nm in R2_ICONS and nm != "warning":
+                ic = _icon_sprite(nm, int(D * 0.62))
+                med.alpha_composite(ic, ((D + 10 - ic.width) // 2, (D + 10 - ic.height) // 2))
+            else:
+                ch = _r2txt(str(s["label"])[:1], int(D * 0.5), (236, 196, 98), shadow=False)
+                med.alpha_composite(ch, ((D + 10 - ch.width) // 2, (D + 10 - ch.height) // 2))
+            _R2[mk] = med
+        put(fr, med, xs[i], H * 0.66, 0.4 + 0.6 * cl(qi), q * cl(qi))
+        put(fr, _r2txt(str(s["label"]), int(H * 0.042), (255, 255, 255), max_w=int(W * 0.2)), xs[i], H * 0.66 + D * 0.82, 1.0, q * cl(qi))
+
+
+def draw_datebox(fr, sh, tl, t0, t1, a, ov):
+    """Neon-green boxed date over a greyed picture (reference: '24 JANUARY 1965'): the box opens from the middle, flickers once, the picture loses its colour meanwhile."""
+    text = str((ov.get("it") or {}).get("text") or "").strip()
+    if not text:
+        return
+    q = e_out(cl((tl - t0) / 0.3)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if q <= 0.01:
+        return
+    g = ImageOps.grayscale(fr).convert("RGB")
+    fr.paste(Image.blend(fr, g, 0.6 * q))
+    lab = _r2txt(text, int(H * 0.085), (110, 255, 130), stroke=2, stroke_fill=(10, 40, 18), shadow=False)
+    pw, ph = lab.width + int(H * 0.10), lab.height + int(H * 0.05)
+    box = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    d = ImageDraw.Draw(box)
+    d.rounded_rectangle([0, 0, pw - 1, ph - 1], radius=10, fill=(8, 26, 12, 215))
+    for x in range(8, pw - 14, 22):  # dashed neon border
+        d.line([(x, 3), (x + 12, 3)], fill=(110, 255, 130, 255), width=3)
+        d.line([(x, ph - 4), (x + 12, ph - 4)], fill=(110, 255, 130, 255), width=3)
+    for y in range(8, ph - 14, 22):
+        d.line([(3, y), (3, y + 12)], fill=(110, 255, 130, 255), width=3)
+        d.line([(pw - 4, y), (pw - 4, y + 12)], fill=(110, 255, 130, 255), width=3)
+    box.alpha_composite(lab, ((pw - lab.width) // 2, (ph - lab.height) // 2))
+    glow = box.filter(ImageFilter.GaussianBlur(10))
+    u = e_out(cl((tl - t0) / 0.35))
+    fl = 0.55 if (tl - t0) < 0.7 and int((tl - t0) * 16) % 3 == 0 else 1.0
+    cx, cy = ov_spot(sh, box, [(W * 0.30, H * 0.17), (W * 0.70, H * 0.17)])
+    bw = max(8, int(pw * u))
+    put(fr, glow.resize((bw, ph)), cx, cy, 1.0, 0.7 * q * fl)
+    put(fr, box.resize((bw, ph)), cx, cy, 1.0, q * fl)
+
+
+def _news_bg():
+    key = ("newsbg", W, H)
+    bg = _R2.get(key)
+    if bg is None:
+        np = _np()
+        rng = np.random.default_rng(5)
+        base = np.zeros((H, W, 3), np.float32) + np.array([224, 217, 200], np.float32)
+        base += rng.normal(0, 6, (H, W, 1)).astype(np.float32)
+        bg = Image.fromarray(base.clip(0, 255).astype(np.uint8))
+        d = ImageDraw.Draw(bg)
+        rr = random.Random(5)
+        for col in range(5):
+            x0 = int(W * (0.03 + col * 0.19))
+            d.rectangle([x0, int(H * 0.04), x0 + int(W * 0.17), int(H * 0.04) + 18], fill=(70, 66, 60))
+            y = int(H * 0.04) + 40
+            while y < H - 20:
+                d.line([(x0, y), (x0 + int(W * 0.17 * rr.uniform(0.6, 1.0)), y)], fill=(150, 144, 132), width=3)
+                y += 13
+        _R2[key] = bg
+    return bg
+
+
+def _torn_mask(w, h, seed):
+    key = ("torn", w, h, seed)
+    m = _R2.get(key)
+    if m is None:
+        rr = random.Random(seed)
+        pts = []
+        for i in range(0, w, 14):
+            pts.append((i, rr.randint(0, 9)))
+        for j in range(0, h, 14):
+            pts.append((w - rr.randint(1, 9), j))
+        for i in range(w, 0, -14):
+            pts.append((i, h - rr.randint(1, 9)))
+        for j in range(h, 0, -14):
+            pts.append((rr.randint(0, 9), j))
+        m = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(m).polygon(pts, fill=255)
+        _R2[key] = m
+    return m
+
+
+def draw_paperframe(fr, sh, tl, t0, t1, a, ov):
+    """The picture shrinks into a torn-paper frame on a newsprint board with tape on the corners (reference: the narrator inside a torn newspaper frame, 12:20)."""
+    q = e_out(cl((tl - t0) / 0.45)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if q <= 0.01:
+        return
+    s = lerp(1.0, 0.72, q)
+    pw, ph = int(W * s), int(H * s)
+    pic = fr.resize((pw, ph), Image.BILINEAR).convert("RGBA")
+    mask = _torn_mask(pw, ph, 11)
+    paper = Image.new("RGBA", (pw + 24, ph + 24), (0, 0, 0, 0))
+    wm = _torn_mask(pw + 24, ph + 24, 12)
+    paper.paste(Image.new("RGBA", (pw + 24, ph + 24), (246, 242, 232, 255)), (0, 0), wm)
+    paper.paste(pic, (12, 12), mask)
+    paper = paper.rotate(-1.6, resample=Image.BICUBIC, expand=True)
+    bg = _news_bg().convert("RGBA")
+    shd = Image.new("RGBA", paper.size, (0, 0, 0, 0))
+    shd.putalpha(paper.getchannel("A").point(lambda v: int(v * 0.45)).filter(ImageFilter.GaussianBlur(12)))
+    pos = ((W - paper.width) // 2, (H - paper.height) // 2)
+    bg.alpha_composite(shd, (pos[0] + 10, pos[1] + 16))
+    bg.alpha_composite(paper, pos)
+    d = ImageDraw.Draw(bg, "RGBA")
+    for (tx, ty, ang) in ((pos[0] + 30, pos[1] + 10, -35), (pos[0] + paper.width - 30, pos[1] + 12, 35)):
+        tape = Image.new("RGBA", (120, 34), (238, 224, 150, 190))
+        tape = tape.rotate(ang, expand=True, resample=Image.BICUBIC)
+        bg.alpha_composite(tape, (int(tx - tape.width / 2), int(ty - tape.height / 2)))
+    fr.paste(Image.blend(fr, bg.convert("RGB"), q))
+
+
+def _building(n, hi, bw, bh):
+    key = ("bldg", n, hi, bw, bh)
+    sp = _R2.get(key)
+    if sp is None:
+        sp = Image.new("RGBA", (bw + 20, bh + 40), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sp)
+        roof_h = int(bh * 0.06)
+        fh = (bh - roof_h) / n
+        d.rectangle([10, 30 + roof_h, 10 + bw, 30 + bh], fill=(216, 198, 168, 255))
+        d.polygon([(4, 30 + roof_h), (16 + bw, 30 + roof_h), (10 + bw - 14, 30), (24, 30)], fill=(150, 108, 88, 255))
+        for fl in range(1, n + 1):
+            y1 = 30 + bh - (fl - 1) * fh
+            y0 = y1 - fh
+            for wcol in range(3):
+                wx = 10 + bw * (0.12 + wcol * 0.30)
+                d.rectangle([wx, y0 + fh * 0.2, wx + bw * 0.22, y1 - fh * 0.2], fill=(255, 214, 120, 255) if fl != hi else (255, 238, 170, 255), outline=(120, 90, 60, 255), width=2)
+            d.line([(10, y0), (10 + bw, y0)], fill=(120, 96, 70, 255), width=2)
+        y1 = 30 + bh - (hi - 1) * fh
+        d.rectangle([10, y1 - fh, 10 + bw, y1], outline=(226, 38, 42, 255), width=6)
+        _R2[key] = sp
+    return sp
+
+
+def draw_floors(fr, sh, tl, t0, t1, a, ov):
+    """Cut-away building: floors light up from the ground floor upwards and the floor the story is about gets a red frame and a label (reference: 'Floor 4 - Eli's floor')."""
+    it = ov.get("it") or {}
+    n = max(3, min(8, int(it.get("n") or 4)))
+    hi = max(1, min(n, int(it.get("hi") or n)))
+    label = str(it.get("text") or "").strip()
+    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
+    if q <= 0.01:
+        return
+    bw, bh = int(W * 0.18), int(H * 0.62)
+    sp = _building(n, hi, bw, bh)
+    sx, _sy = _subj(sh)
+    cx = W * (0.28 if sx > 0.55 else 0.72)
+    cy = H * 0.50
+    prog = e_out(cl((tl - t0 - 0.2) / 1.2))
+    vis = max(2, int(sp.height * prog))
+    crop = sp.crop((0, sp.height - vis, sp.width, sp.height))
+    put(fr, crop, cx, cy + (sp.height - vis) / 2, 1.0, q)
+    fh = (bh - int(bh * 0.06)) / n
+    for fl in range(1, n + 1):
+        fy = cy - sp.height / 2 + 30 + bh - (fl - 0.5) * fh
+        if prog > (fl - 1) / n:
+            txt = label if (fl == hi and label) else f"{fl}"
+            size = int(H * (0.042 if fl == hi else 0.03))
+            ts = _r2txt(txt, size, (255, 236, 170) if fl == hi else (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0))
+            lx = cx + (bw / 2 + 24 + ts.width / 2) * (1 if cx > W * 0.5 else -1)
+            put(fr, ts, min(max(lx, ts.width / 2 + 12), W - ts.width / 2 - 12), fy, 1.0, q)
+
+
+_R2_DRAW.update({"idcards": draw_idcards, "spot": draw_spot, "medal": draw_medal, "datebox": draw_datebox, "paperframe": draw_paperframe, "floors": draw_floors})
+_r3_zones_orig = item_zones
+
+
+def item_zones(it):  # noqa: F811
+    k = it.get("kind")
+    if REF2 and k in R3_KINDS:
+        return {"idcards": {"FULL"}, "paperframe": {"FULL"}, "spot": {"FULL"}, "medal": {"BOT"}, "datebox": {"M"}, "floors": {"FLR"}}[k]
+    return _r3_zones_orig(it)
+
+
+# --------------------------------------------------------------------------- word rules for the second set
+HI_MONTHS = ("जनवरी", "फरवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "सितम्बर", "अक्टूबर", "अक्तूबर", "नवंबर", "नवम्बर", "दिसंबर", "दिसम्बर")
+_HI_DAYS = {w: i + 1 for i, w in enumerate("एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस".split())}
+_HI_DAYS.update({"पांच": 5, "छः": 6, "पन्द्रह": 15, "अट्ठाइस": 28, "अठाईस": 28, "सत्ताइस": 27})
+HI_ORD = {"पहली": 1, "दूसरी": 2, "तीसरी": 3, "चौथी": 4, "पाँचवीं": 5, "पांचवीं": 5, "पाँचवी": 5, "पांचवी": 5, "छठी": 6, "सातवीं": 7, "आठवीं": 8}
+_HI99 = {w: i + 1 for i, w in enumerate((
+    "एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस "
+    "इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस "
+    "इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ "
+    "इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी अस्सी "
+    "इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे").split())}
+_HI99.update({"पांच": 5, "छः": 6, "पन्द्रह": 15, "पैसठ": 65, "अठासी": 88, "सत्तावन": 57})
+
+
+def _spoken_year(toks):
+    """['उन्नीस', 'सौ', 'पैंसठ'] -> 1965 ; ['दो', 'हज़ार', 'दस'] -> 2010 ; None when no year is spoken."""
+    t = [_nk(_tw(x)) for x in toks]
+    if len(t) >= 3 and t[1] == "सौ" and t[0] in ("उन्नीस", "अठारह", "सत्रह") and t[2] in {_nk(k) for k in _HI99}:
+        base = {"उन्नीस": 1900, "अठारह": 1800, "सत्रह": 1700}[t[0]]
+        for k, v in _HI99.items():
+            if _nk(k) == t[2]:
+                return base + v
+    if len(t) >= 2 and t[0] == "दो" and t[1] in ("हज़ार", "हजार"):
+        add = 0
+        if len(t) >= 3:
+            for k, v in _HI99.items():
+                if _nk(k) == t[2]:
+                    add = v
+                    break
+        return 2000 + add
+    return None
+
+
+_r3_det_orig = ref2_det
+
+
+def ref2_det(scenes):  # noqa: F811
+    n = _r3_det_orig(scenes)
+    for k in R3_KINDS:
+        n.setdefault(k, 0)
+    t0s = _scene_t0s(scenes)
+    last_t = R2_STATE["last_t"]
+    for si, sc in enumerate(scenes):
+        if sc.get("type") != "photo" or not sc.get("wt"):
+            continue
+        wds = sc["narration_hi"].split()
+        if len(wds) != len(sc["wt"]):
+            continue
+        have = sc.setdefault("items", [])
+
+        def add(rec):
+            k = rec["kind"]
+            t_abs = t0s[si] + float(sc["wt"][rec["w"]][0])
+            if t_abs - last_t.get(k, -1e9) < R2_GAP.get(k, 4.0):
+                return False
+            if any(isinstance(x, dict) and x.get("w") == rec["w"] and x.get("kind") not in ("note", "year", "place") for x in have):
+                return False
+            if any(isinstance(x, dict) and x.get("kind") == k and abs(x.get("w", -99) - rec["w"]) < 5 for x in have):
+                return False
+            have.append(rec)
+            last_t[k] = t_abs
+            n[k] += 1
+            return True
+        for i, w_ in enumerate(wds):
+            t_ = _tw(w_)
+            if not t_:
+                continue
+            nxt = _tw(wds[i + 1]) if i + 1 < len(wds) else ""
+            if _nk(t_) in ("पासपोर्ट", "पासपोर्ट्स"):
+                add({"w": i, "kind": "idcards", "text": "पासपोर्ट", "labels": ["पासपोर्ट"]})
+            elif _nk(t_) in ("आईडी", "लाइसेंस") or (_nk(t_) == "पहचान" and nxt in ("पत्र", "पत्रों")):
+                add({"w": i, "kind": "idcards", "text": "पहचान पत्र", "labels": ["पहचान पत्र"]})
+            if t_ in HI_MONTHS and i >= 1:
+                p = _tw(wds[i - 1])
+                day = _HI_DAYS.get(p) or (int(_num_val(p)) if NUM_RE.match(p or "x") and 1 <= (_num_val(p) or 0) <= 31 else None)
+                if day:
+                    yr = ""
+                    for j in range(i + 1, min(len(wds), i + 4)):
+                        mm_ = re.search(r"\d{4}", _tw(wds[j]).translate(_DEV))
+                        if mm_ and 1000 <= int(mm_.group(0)) <= 2100:
+                            yr = " " + mm_.group(0)
+                            break
+                    if not yr:
+                        y_ = _spoken_year(wds[i + 1:i + 4])
+                        if y_:
+                            yr = f" {y_}"
+                    txt = f"{day} {t_}{yr}".translate(str.maketrans("0123456789", "०१२३४५६७८९"))
+                    add({"w": i - 1, "kind": "datebox", "text": txt})
+            if _nk(t_) in ("मंज़िल", "मंजिल", "मंज़िला", "मंजिला") and i >= 1 and _tw(wds[i - 1]) in HI_ORD:
+                hi = HI_ORD[_tw(wds[i - 1])]
+                add({"w": i - 1, "kind": "floors", "text": f"{_tw(wds[i - 1])} मंज़िल", "n": max(4, hi + 1 if hi >= 4 else 4), "hi": hi})
+            if _nk(t_) in ("अख़बार", "अखबार", "अखबारों", "अख़बारों"):
+                add({"w": i, "kind": "paperframe", "text": ""})
+        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
+    return n
+
+
+_r3_prompt_orig = ref2_prompt
+
+
+def ref2_prompt(topic, listing):  # noqa: F811
+    p = _r3_prompt_orig(topic, listing)
+    extra = """- "idcards": identity papers are shown or forged (passport, ID card, licence, papers): 1-3 labelled cards slide in. {"w":..,"kind":"idcards","labels_hi":["पासपोर्ट","पहचान पत्र"]}
+- "spot": the narrator goes through the PARTS of one thing one by one (items in a suitcase, rooms, weapons, tools): a bright ring visits each. {"w":..,"kind":"spot","spots":[{"label_hi":"as spoken","fx":0.1-0.9,"fy":0.1-0.9},{"label_hi":"..","fx":..,"fy":..}]} (2-4 parts; fx, fy = where that part probably is in the picture)
+- "medal": a short list of 2-4 THINGS demanded / offered / named (aid, supplies, countries, ranks): round medallions pop in one by one. {"w":..,"kind":"medal","items_hi":[{"label_hi":"as spoken","icon":"money|lock|key|phone|camera|signal|eye or null"}]}
+- "datebox": a precise calendar date is the point of the moment (arrest day, execution day, the day it began): neon boxed date. {"w":..,"kind":"datebox","text_hi":"२४ जनवरी १९६५"}
+- "paperframe": a newspaper article / report / headline is being read out: the picture sits inside a torn newspaper frame. {"w":..,"kind":"paperframe"}
+- "floors": a building with floors matters (which floor someone lived on, where the hideout was): cut-away building. {"w":..,"kind":"floors","n":3-8,"hi":the floor number,"text_hi":"short label e.g. एली की मंज़िल"}
+"""
+    return p.replace("Return ONLY JSON:", extra + "Return ONLY JSON:", 1)
+
+
+_r3_parse_orig = parse_ref2_item
+
+
+def parse_ref2_item(kind, it, w):  # noqa: F811
+    if kind not in R3_KINDS:
+        return _r3_parse_orig(kind, it, w)
+    txt = clean_short(it.get("text_hi"), 60)
+    base = {"w": w, "kind": kind, "text": txt or ""}
+    if kind == "idcards":
+        labs = [clean_short(x, 24) for x in (it.get("labels_hi") or [])[:3] if clean_short(x, 24)]
+        if not labs:
+            return None
+        base.update({"labels": labs, "text": labs[0]})
+        return base
+    if kind == "spot":
+        sp = []
+        for s in (it.get("spots") or [])[:4]:
+            try:
+                fx, fy = float(s.get("fx")), float(s.get("fy"))
+            except Exception:  # noqa
+                continue
+            lab = clean_short(s.get("label_hi"), 24)
+            if lab and 0.05 <= fx <= 0.95 and 0.08 <= fy <= 0.92:
+                sp.append({"label": lab, "fx": fx, "fy": fy})
+        if len(sp) < 2:
+            return None
+        base["spots"] = sp
+        return base
+    if kind == "medal":
+        its = []
+        for s in (it.get("items_hi") or [])[:4]:
+            if isinstance(s, dict) and clean_short(s.get("label_hi"), 22):
+                ic = str(s.get("icon") or "")
+                its.append({"label": clean_short(s.get("label_hi"), 22), "icon": ic if ic in R2_ICONS else ""})
+        if len(its) < 2:
+            return None
+        base["items"] = its
+        return base
+    if kind == "datebox":
+        if not txt or len(txt.split()) > 4:
+            return None
+        return base
+    if kind == "paperframe":
+        return base
+    if kind == "floors":
+        try:
+            n_, hi_ = int(it.get("n")), int(it.get("hi"))
+        except Exception:  # noqa
+            return None
+        if not (3 <= n_ <= 8 and 1 <= hi_ <= n_):
+            return None
+        base.update({"n": n_, "hi": hi_})
+        return base
+    return None
+
+
+R2_CUES_NOTE = "R3 kinds: " + ", ".join(R3_KINDS)
+
+
+
+# =========================================================================== V8c: the earlier Vox-style techniques that had parsers, prompts and scheduling but NO drawing code
+# measure, qmark, mark, hl, beforeafter, compare, chart, tline  (items are produced by the old det_techniques / Gemini techniques pass, unchanged)
+# They are drawn here so that the EARLIER techniques and the reference-2 techniques run TOGETHER.   (independent of REF2: always available)
+def _rp(tl, t0, d):
+    return cl((tl - t0) / d)
+
+
+def _panel(w, h, col, border=(30, 26, 22), radius=26, alpha=255):
+    key = ("panel", w, h, tuple(col), tuple(border), radius, alpha)
+    sp = _R2.get(key)
+    if sp is None:
+        k = 2
+        big = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+        ImageDraw.Draw(big).rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=radius * k, fill=tuple(col) + (alpha,), outline=tuple(border) + (255,), width=4 * k)
+        sp = big.resize((w, h), Image.LANCZOS)
+        if len(_R2) > 900:
+            _R2.clear()
+        _R2[key] = sp
+    return sp
+
+
+def draw_measure(fr, sh, tl, t0, t1, a, ov):
+    """Measuring screen (size / length / height / distance said by the narrator): a ruler line with end ticks and arrow heads grows across the picture, the measure sits in a yellow pill in its middle."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    if not text:
+        return
+    sub = str(it.get("sub") or "").strip()
+    q = e_out(_rp(tl, t0, 0.55))
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    d = ImageDraw.Draw(fr, "RGBA")
+    wcol, scol = (255, 255, 255, int(255 * out)), (0, 0, 0, int(170 * out))
+    sx, sy = _subj(sh)
+    vertical = str(it.get("orient")) == "v"
+    if vertical:
+        x = W * (0.90 if sx < 0.62 else 0.10)
+        y0, y1 = H * 0.20, H * 0.78
+        ym = (y0 + y1) / 2
+        ya, yb = ym - (ym - y0) * q, ym + (y1 - ym) * q
+        for c, wd in ((scol, 10), (wcol, 5)):
+            d.line([(x, ya), (x, yb)], fill=c, width=wd)
+            d.line([(x - 24, ya), (x + 24, ya)], fill=c, width=wd)
+            d.line([(x - 24, yb), (x + 24, yb)], fill=c, width=wd)
+            d.polygon([(x, ya), (x - 12, ya + 24), (x + 12, ya + 24)], fill=c)
+            d.polygon([(x, yb), (x - 12, yb - 24), (x + 12, yb - 24)], fill=c)
+        cx, cy = x, ym
+    else:
+        y = H * (0.76 if sy < 0.66 else 0.20)
+        x0, x1 = W * 0.14, W * 0.86
+        xm = (x0 + x1) / 2
+        xa, xb = xm - (xm - x0) * q, xm + (x1 - xm) * q
+        for c, wd in ((scol, 10), (wcol, 5)):
+            d.line([(xa, y), (xb, y)], fill=c, width=wd)
+            d.line([(xa, y - 24), (xa, y + 24)], fill=c, width=wd)
+            d.line([(xb, y - 24), (xb, y + 24)], fill=c, width=wd)
+            d.polygon([(xa, y), (xa + 24, y - 12), (xa + 24, y + 12)], fill=c)
+            d.polygon([(xb, y), (xb - 24, y - 12), (xb - 24, y + 12)], fill=c)
+        cx, cy = xm, y
+    pill = _pill(text, int(H * 0.06), (24, 20, 10), (255, 214, 64), 0.7)
+    pq = e_back(_rp(tl, t0 + 0.35, 0.4))
+    put(fr, pill, cx, cy, 0.5 + 0.5 * cl(pq), out * cl(pq))
+    if sub:
+        put(fr, _r2txt(sub, int(H * 0.042), (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0)), cx, cy + pill.height * 0.95, 1.0, out * cl(pq))
+
+
+def draw_qmark(fr, sh, tl, t0, t1, a, ov):
+    """Question marks bob around the person's head (the narrator asks a question or a mystery)."""
+    sx, sy = _subj(sh)
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    for i, (dx, dy, sz, col) in enumerate(((-0.17, -0.12, 0.20, (255, 214, 64)), (0.16, -0.08, 0.14, (255, 255, 255)), (-0.04, -0.27, 0.10, (232, 60, 70)))):
+        qi = e_back(_rp(tl, t0 + i * 0.18, 0.4))
+        if qi <= 0:
+            continue
+        sp = _r2txt("?", int(H * sz), col, role="title", stroke=5, stroke_fill=(20, 20, 30))
+        bob = math.sin(tl * 3.0 + i * 2.1) * 9
+        x = min(max((sx + dx) * W, 70), W - 70)
+        y = min(max((sy + dy) * H, 80), H - 120) + bob
+        put(fr, sp.rotate((-1) ** i * (10 + 4 * math.sin(tl * 2 + i)), resample=Image.BICUBIC, expand=True), x, y, 0.4 + 0.6 * cl(qi), out * cl(qi))
+
+
+def draw_mark(fr, sh, tl, t0, t1, a, ov):
+    """Vox marker: a red hand-drawn circle / underline / arrow is drawn ON the important thing, with a short label."""
+    it = ov.get("it") or {}
+    shape = str(it.get("shape") or "circle")
+    text = str(it.get("text") or "").strip()
+    sx, sy = _subj(sh)
+    px = (it.get("fx") if it.get("fx") is not None else sx) * W
+    py = (it.get("fy") if it.get("fy") is not None else min(max(sy, 0.3), 0.6)) * H
+    p = e_out(_rp(tl, t0, 0.65))
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    al = int(255 * out)
+    red = (232, 38, 48)
+    d = ImageDraw.Draw(fr, "RGBA")
+    if shape == "circle":
+        R = H * 0.11
+        for off, wd in ((0, 7), (4, 4)):
+            d.arc([px - R * 1.3 - off, py - R - off, px + R * 1.3 + off, py + R + off], -100, -100 + 380 * p, fill=red + (al,), width=wd)
+        if text:
+            put(fr, _r2txt(text, int(H * 0.058), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), px, py - R - 38, 1.0, out * cl(p * 2 - 0.6))
+    elif shape == "underline":
+        w = W * 0.26
+        x0, yy = px - w / 2, py + H * 0.06
+        n = max(2, int(24 * p))
+        pts = [(x0 + w * i / 24, yy + math.sin(i * 0.9) * 3) for i in range(n + 1)]
+        for off, wd in ((0, 7), (6, 4)):
+            d.line([(x, y + off) for x, y in pts], fill=red + (al,), width=wd)
+        if text:
+            put(fr, _r2txt(text, int(H * 0.055), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), px, yy + 44, 1.0, out * cl(p * 2 - 0.6))
+    else:  # arrow: a curved arrow from the label towards the point
+        sgn = 1 if px < W * 0.55 else -1
+        tail = (px + sgn * W * 0.15, py - H * 0.17)
+        ctrl = (px + sgn * W * 0.14, py + H * 0.02)
+        pts = []
+        for i in range(31):
+            u = i / 30
+            pts.append(((1 - u) ** 2 * tail[0] + 2 * (1 - u) * u * ctrl[0] + u * u * px, (1 - u) ** 2 * tail[1] + 2 * (1 - u) * u * ctrl[1] + u * u * py))
+        k = max(2, int(31 * p))
+        for off, wd in ((0, 8), (4, 4)):
+            d.line([(x, y + off) for x, y in pts[:k]], fill=red + (al,), width=wd)
+        if p > 0.9:
+            ex, ey = pts[-1]
+            ang = math.atan2(pts[-1][1] - pts[-4][1], pts[-1][0] - pts[-4][0])
+            for da in (2.6, -2.6):
+                d.line([(ex, ey), (ex + 34 * math.cos(ang + da), ey + 34 * math.sin(ang + da))], fill=red + (al,), width=7)
+        if text:
+            put(fr, _r2txt(text, int(H * 0.058), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), tail[0] + sgn * 20, tail[1] - 30, 1.0, out * cl(p * 2 - 0.4))
+
+
+def draw_hl(fr, sh, tl, t0, t1, a, ov):
+    """Vox highlight bar: the key claim in big text on a coloured bar that wipes in from the left."""
+    it = ov.get("it") or {}
+    text = str(it.get("text") or "").strip()
+    if not text:
+        return
+    bg, fg = HL_COLS[int(it.get("ci") or 0) % len(HL_COLS)]
+    lab = _r2txt(text, int(H * 0.085), fg, shadow=False, max_w=int(W * 0.72))
+    bw, bh = lab.width + int(H * 0.10), lab.height + int(H * 0.05)
+    key = ("hlbar", text, bw, bh, tuple(bg), tuple(fg))
+    bar = _R2.get(key)
+    if bar is None:
+        bar = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        ImageDraw.Draw(bar).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=14, fill=tuple(bg) + (255,))
+        bar.alpha_composite(lab, ((bw - lab.width) // 2, (bh - lab.height) // 2))
+        _R2[key] = bar
+    q = e_out(_rp(tl, t0, 0.5))
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    sx, sy = _subj(sh)
+    cy = H * (0.74 if sy < 0.66 else 0.22)
+    wc = max(2, int(bw * q))
+    part = bar.crop((0, 0, wc, bh)).rotate(-2.0, resample=Image.BICUBIC, expand=True)
+    put(fr, part, W * 0.5 - (bw - wc) / 2, cy, 1.0, out)
+
+
+def draw_beforeafter(fr, sh, tl, t0, t1, a, ov):
+    """Before / after slider: the divider sweeps from right to left and uncovers the 'after' picture; both sides get a label."""
+    it = ov.get("it") or {}
+    im2 = it.get("img2")
+    if im2 is None:
+        return
+    ck = ("ba", id(it))
+    pic = _R2.get(ck)
+    if pic is None:
+        pic = ImageOps.fit(im2.convert("RGB"), (W, H), Image.LANCZOS)
+        _R2[ck] = pic
+    span = max(2.5, float(it.get("span") or 5.0))
+    p = e_io(cl((tl - t0 - 0.5) / max(1.0, span - 1.8)))
+    x = int(W * (0.92 - 0.82 * p))
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    if out <= 0.01:
+        return
+    fr.paste(pic.crop((x, 0, W, H)), (x, 0))
+    d = ImageDraw.Draw(fr, "RGBA")
+    d.line([(x, 0), (x, H)], fill=(255, 255, 255, int(255 * out)), width=5)
+    d.ellipse([x - 26, H / 2 - 26, x + 26, H / 2 + 26], fill=(255, 255, 255, int(255 * out)), outline=(30, 30, 30, int(255 * out)), width=3)
+    d.polygon([(x - 13, H / 2), (x - 4, H / 2 - 9), (x - 4, H / 2 + 9)], fill=(30, 30, 30, int(255 * out)))
+    d.polygon([(x + 13, H / 2), (x + 4, H / 2 - 9), (x + 4, H / 2 + 9)], fill=(30, 30, 30, int(255 * out)))
+    la = _pill(str(it.get("label_a") or "पहले"), int(H * 0.045), (255, 255, 255), (24, 24, 30), 0.7)
+    lb = _pill(str(it.get("label_b") or "बाद में"), int(H * 0.045), (24, 20, 10), (255, 214, 64), 0.7)
+    put(fr, la, 40 + la.width / 2, 50, 1.0, out * cl(_rp(tl, t0, 0.3)))
+    put(fr, lb, W - 40 - lb.width / 2, 50, 1.0, out * cl(_rp(tl, t0 + 0.3, 0.3)))
+
+
+def draw_compare(fr, sh, tl, t0, t1, a, ov):
+    """Comparison panel: A against B, row by row, two bars growing out from the middle with their values."""
+    it = ov.get("it") or {}
+    A, B = str(it.get("a_hi") or ""), str(it.get("b_hi") or "")
+    rows = [r for r in (it.get("rows") or []) if isinstance(r, dict)][:3]
+    if not A or not B or not rows:
+        return
+    q = e_out(_rp(tl, t0, 0.4))
+    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
+    pw, ph = int(W * 0.80), int(H * 0.60)
+    panel = _panel(pw, ph, (16, 20, 30), (255, 255, 255), 28, 232)
+    cx, cy = W * 0.5, H * 0.50
+    put(fr, panel, cx, cy, 0.94 + 0.06 * q, out)
+    x0, y0 = cx - pw / 2, cy - ph / 2
+    cA, cB = VOX_CHART_COLS[0], VOX_CHART_COLS[3]
+    put(fr, _pill(A, int(H * 0.06), (255, 255, 255), cA, 0.8), x0 + pw * 0.25, y0 + ph * 0.12, 1.0, out)
+    put(fr, _pill(B, int(H * 0.06), (20, 16, 8), cB, 0.8), x0 + pw * 0.75, y0 + ph * 0.12, 1.0, out)
+    rh = ph * 0.72 / len(rows)
+    d = ImageDraw.Draw(fr, "RGBA")
+    mid = cx
+    maxw = pw * 0.36
+    for i, r in enumerate(rows):
+        ry = y0 + ph * 0.28 + rh * (i + 0.5)
+        ri = e_out(_rp(tl, t0 + 0.45 + i * 0.5, 0.6))
+        na, nb = float(r.get("na") or 0), float(r.get("nb") or 0)
+        mx = max(na, nb, 1e-9)
+        wa, wb = (maxw * na / mx if mx > 1e-8 else maxw * 0.5) * ri, (maxw * nb / mx if mx > 1e-8 else maxw * 0.5) * ri
+        bh_ = rh * 0.34
+        d.rounded_rectangle([mid - 40 - wa, ry - bh_ / 2, mid - 40, ry + bh_ / 2], radius=8, fill=cA + (int(255 * out),))
+        d.rounded_rectangle([mid + 40, ry - bh_ / 2, mid + 40 + wb, ry + bh_ / 2], radius=8, fill=cB + (int(255 * out),))
+        put(fr, _r2txt(str(r.get("label_hi") or ""), int(H * 0.04), (255, 255, 255)), mid, ry - rh * 0.38, 1.0, out * cl(ri * 2))
+        if r.get("a_hi"):
+            put(fr, _r2txt(str(r["a_hi"]), int(H * 0.042), (255, 255, 255)), mid - 40 - wa - 8 - _r2txt(str(r["a_hi"]), int(H * 0.042)).width / 2 - 10, ry, 1.0, out * cl(ri * 2 - 0.5))
+        if r.get("b_hi"):
+            put(fr, _r2txt(str(r["b_hi"]), int(H * 0.042), (255, 255, 255)), mid + 40 + wb + 8 + _r2txt(str(r["b_hi"]), int(H * 0.042)).width / 2 + 10, ry, 1.0, out * cl(ri * 2 - 0.5))
+
+
+def draw_chart(fr, sh, tl, t0, t1, a, ov):
+    """Vox animated chart (numbers said by the narrator): bars grow one after another, or a line is drawn point by point; pastel Vox card with the title on top."""
+    it = ov.get("it") or {}
+    pts = [p for p in (it.get("pts") or []) if isinstance(p, dict)][:6]
+    if len(pts) < 2:
+        return
+    ci = int(it.get("ci") or 0)
+    bg = VOX_BG[ci % len(VOX_BG)]
+    q = e_out(_rp(tl, t0, 0.4))
+    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
+    sx, _sy = _subj(sh)
+    pw, ph = int(W * 0.52), int(H * 0.62)
+    cx, cy = W * (0.72 if sx < 0.55 else 0.28), H * 0.48
+    put(fr, _panel(pw, ph, bg, (30, 26, 22), 24, 250), cx, cy, 0.94 + 0.06 * q, out)
+    x0, y0 = cx - pw / 2, cy - ph / 2
+    dark = (28, 24, 20)
+    if it.get("title"):
+        put(fr, _r2txt(str(it["title"]), int(H * 0.055), dark, shadow=False, max_w=int(pw * 0.9)), cx, y0 + ph * 0.10, 1.0, out)
+    n = len(pts)
+    vmax = max(max(float(p.get("v") or 0) for p in pts), 1e-9)
+    gx0, gx1, gy0, gy1 = x0 + pw * 0.08, x0 + pw * 0.92, y0 + ph * 0.84, y0 + ph * 0.24
+    d = ImageDraw.Draw(fr, "RGBA")
+    d.line([(gx0, gy0), (gx1, gy0)], fill=dark + (int(255 * out),), width=3)
+    slot = (gx1 - gx0) / n
+    prog = []
+    for i, p_ in enumerate(pts):
+        qi = e_out(_rp(tl, t0 + 0.4 + i * 0.35, 0.5))
+        h_ = (gy0 - gy1) * (float(p_.get("v") or 0) / vmax) * qi
+        xc = gx0 + slot * (i + 0.5)
+        col = VOX_CHART_COLS[(ci + i) % len(VOX_CHART_COLS)]
+        if str(it.get("type")) == "line":
+            prog.append((xc, gy0 - h_, qi, p_))
+        else:
+            d.rounded_rectangle([xc - slot * 0.30, gy0 - h_, xc + slot * 0.30, gy0], radius=6, fill=col + (int(255 * out),))
+            if qi > 0.6:
+                put(fr, _r2txt(str(p_.get("show") or p_.get("v")), int(H * 0.042), dark, shadow=False), xc, gy0 - h_ - 26, 1.0, out * cl((qi - 0.6) * 3))
+        put(fr, _r2txt(str(p_.get("label") or ""), int(H * 0.036), dark, shadow=False), xc, gy0 + 28, 1.0, out)
+    if prog:
+        vis = [p for p in prog if p[2] > 0.02]
+        if len(vis) >= 2:
+            d.line([(x, y) for x, y, _q, _p in vis], fill=VOX_CHART_COLS[ci % len(VOX_CHART_COLS)] + (int(255 * out),), width=6)
+        for x, y, qi, p_ in vis:
+            d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=(255, 255, 255, int(255 * out)), outline=dark + (int(255 * out),), width=4)
+            if qi > 0.6:
+                put(fr, _r2txt(str(p_.get("show") or p_.get("v")), int(H * 0.042), dark, shadow=False), x, y - 30, 1.0, out * cl((qi - 0.6) * 3))
+
+
+def draw_tline(fr, sh, tl, t0, t1, a, ov):
+    """Vox multi-event timeline: a line draws itself across a pastel card and 3-5 dated events pop up along it, date above, event below."""
+    it = ov.get("it") or {}
+    ev = [e for e in (it.get("events") or []) if isinstance(e, dict)][:5]
+    if len(ev) < 3:
+        return
+    bg = VOX_BG[int(it.get("ci") or 0) % len(VOX_BG)]
+    q = e_out(_rp(tl, t0, 0.4))
+    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
+    pw, ph = int(W * 0.90), int(H * 0.36)
+    sx, sy = _subj(sh)
+    cx, cy = W * 0.5, H * (0.70 if sy < 0.62 else 0.28)
+    put(fr, _panel(pw, ph, bg, (30, 26, 22), 24, 250), cx, cy, 0.94 + 0.06 * q, out)
+    x0, ym = cx - pw / 2, cy + ph * 0.02
+    dark = (28, 24, 20)
+    n = len(ev)
+    lx0, lx1 = x0 + pw * 0.06, x0 + pw * 0.94
+    p = e_out(_rp(tl, t0 + 0.2, 0.8))
+    d = ImageDraw.Draw(fr, "RGBA")
+    d.line([(lx0, ym), (lx0 + (lx1 - lx0) * p, ym)], fill=dark + (int(255 * out),), width=6)
+    slot = (lx1 - lx0) / n
+    for i, e in enumerate(ev):
+        qi = e_back(_rp(tl, t0 + 0.5 + i * 0.45, 0.4))
+        if qi <= 0:
+            continue
+        xc = lx0 + slot * (i + 0.5)
+        d.ellipse([xc - 13, ym - 13, xc + 13, ym + 13], fill=VOX_CHART_COLS[i % len(VOX_CHART_COLS)] + (int(255 * out * cl(qi)),), outline=dark + (int(255 * out * cl(qi)),), width=4)
+        put(fr, _r2txt(str(e.get("when") or ""), int(H * 0.055), dark, shadow=False), xc, ym - ph * 0.24, 0.6 + 0.4 * cl(qi), out * cl(qi))
+        put(fr, _r2txt(str(e.get("what") or ""), int(H * 0.040), dark, shadow=False, max_w=int(slot * 0.92)), xc, ym + ph * 0.26, 1.0, out * cl(qi))
+
+
+_OLD_DRAW = {"measure": draw_measure, "qmark": draw_qmark, "mark": draw_mark, "hl": draw_hl, "beforeafter": draw_beforeafter, "compare": draw_compare, "chart": draw_chart, "tline": draw_tline}
+for _k, _m in {"measure": 6.2, "qmark": 4.2, "mark": 5.2, "hl": 4.6, "beforeafter": 6.4, "compare": 6.6, "chart": 6.8, "tline": 7.2}.items():
+    OV_MAXT[_k] = max(OV_MAXT.get(_k, 0.0), _m)
+_r4_dnk_orig = draw_new_kind
+
+
+def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (always on: the old kinds now have a drawing function)
+    k = ov.get("kind")
+    if k in _OLD_DRAW:
+        try:
+            _OLD_DRAW[k](fr, sh, tl, t0, t1, a, ov)
+        except Exception as e:  # noqa
+            if not _R2ERR.get("old_" + k):
+                _R2ERR["old_" + k] = 1
+                log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
+        return
+    return _r4_dnk_orig(fr, sh, tl, t0, t1, a, ov)
+
+
 def pipeline():
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
@@ -10785,30 +13148,12 @@ def selftest():
         tech_scene([{"w": 2, "kind": "hl", "text": "सबसे बड़ा राज़", "ci": 0}], 11),
         tech_scene([{"w": 2, "kind": "hl", "text": "शेर बचेंगे", "ci": 1}, {"w": 12, "kind": "qmark", "text": ""}], 12),
     ]
-    TV5 = "उसने कुल इकतीस संदेश भेजे और सुबह साढ़े आठ बजे सिग्नल भेजा, लेकिन उसकी निगरानी चल रही थी, यह बहुत खतरनाक था"
-    v5_items = [
-        {"w": 2, "kind": "network", "text": "एली", "title": "LOCAL NETWORK", "nodes": [{"label": "व्यापारी", "icon": "person"}, {"label": "कंपनी", "icon": "box"}, {"label": "पैसा", "icon": "money"}, {"label": "फाइलें", "icon": "doc"}]},
-        {"w": 3, "kind": "stamp", "text": "REJECTED", "tone": "red", "sub": ""},
-        {"w": 3, "kind": "counter", "text": "संदेश", "n": 31.0, "start": 23.0},
-        {"w": 2, "kind": "thought", "text": "अब मुझे यहाँ से निकलना होगा"},
-        {"w": 2, "kind": "hud", "text": ""},
-        {"w": 3, "kind": "morse", "text": "I HAVE ARRIVED SAFELY"},
-        {"w": 2, "kind": "callout", "text": "", "items": [{"label": "फूड मिक्सर", "fx": 0.3, "fy": 0.5}, {"label": "रेडियो", "fx": 0.6, "fy": 0.6}, {"label": "कैमरा", "fx": 0.8, "fy": 0.4}]},
-        {"w": 2, "kind": "xlist", "text": "", "items": ["न खाना बनाया", "न ऊँचाई पर गई", "न अकेले सोई"]},
-        {"w": 2, "kind": "social", "text": "CHANNEL", "net": "wa"},
-        {"w": 5, "kind": "clock", "text": "8:30", "h": 8.0, "m": 30.0},
-        {"w": 2, "kind": "board", "text": "", "tags": ["पासपोर्ट", "रेडियो", "चिट्ठियाँ", "दूतावास"]},
-        {"w": 2, "kind": "dossier", "text": "", "title": "CONFIDENTIAL", "rows": [{"k": "NAME", "v": "Kamal Amin"}, {"k": "ROLE", "v": "Businessman"}, {"k": "STATUS", "v": "Spy"}], "stamp": "SECRET", "tone": "red"},
-    ]
-    v5_scenes = [tech_scene([it_], k_, nar=TV5, tone=("suspense" if k_ % 2 else "serious")) for k_, it_ in enumerate(v5_items)]
-    if os.environ.get("SELFTEST_V5"):
-        ov_scenes = v5_scenes
-    elif os.environ.get("SELFTEST_TECH"):
+    if os.environ.get("SELFTEST_TECH"):
         ov_scenes = tech_scenes
     else:
-        ov_scenes = ov_scenes + tech_scenes + v5_scenes
+        ov_scenes = ov_scenes + tech_scenes
     sc[-1:-1] = ov_scenes
-    if os.environ.get("SELFTEST_V5") or os.environ.get("SELFTEST_TECH"):
+    if os.environ.get("SELFTEST_TECH"):
         sc = [sc[0]] + ov_scenes + sc[-1:]
     elif os.environ.get("SELFTEST_SCENES"):
         sc = sc[:int(os.environ["SELFTEST_SCENES"])] + sc[-1:]
@@ -10816,9 +13161,6 @@ def selftest():
     for k, sc_ in enumerate(sc):
         sc_["grade"] = GRADES[k % 6]
         sc_["transition"] = ["", "zoom", "whip", "wipe", "flash", "cut"][k % 6]
-        if os.environ.get("SELFTEST_V5") and 0 < k < len(sc) - 1:  # every new transition and grade once
-            sc_["transition"] = V5_TRANS[(k - 1) % len(V5_TRANS)]
-            sc_["grade"] = (V5_GRADES + ("natural", "natural"))[(k - 1) % 6]
         for sh_ in sc_.get("shots", []):
             sh_["label_hi"] = "चाँद का राज़"
 
@@ -10844,1153 +13186,6 @@ def selftest():
     make_thumb_split(hero, other, "पृथ्वी तब और अब", "तब", "अब", t0 / "thumb2.jpg")
     log(f"SELFTEST OK ({pal['name']}, mood {mood}): {final} {ffprobe_dur(final):.1f}s (voice {total:.1f}s) "
         f"{final.stat().st_size / 1e6:.1f}MB, {len(ev)} sound effects")
-
-
-# <V5>
-# =========================================================================== V5: techniques learned from the 40-minute reference (Eli Cohen story)
-# Nothing above is replaced. These are NEW helpers: network graph, stamp, counter, thought cloud, camera HUD, morse, call-out labels, crossed list,
-# social badge, clock, evidence board, dossier card - plus new transitions, new colour grades and a word-to-technique playbook.
-V5_ON = os.environ.get("V5_TECH", "1") != "0"
-V5_KINDS = ("network", "stamp", "counter", "thought", "hud", "morse", "callout", "xlist", "social", "clock", "board", "dossier")
-
-
-def _v5_layer():
-    return Image.new("RGBA", (W, H), (0, 0, 0, 0))
-
-
-def _v5_paste(fr, layer, a=1.0):
-    if a <= 0.02:
-        return
-    if a < 0.985:
-        al = layer.getchannel("A").point(lambda v: int(v * a))
-        layer = layer.copy()
-        layer.putalpha(al)
-    fr.paste(layer, (0, 0), layer)
-
-
-def _v5_role(text):
-    return "cond" if all(ord(c) < 0x250 for c in (text or "")) else "title"
-
-
-def _v5_txt(text, size, fill=(255, 255, 255), stroke=0, shadow=True, max_w=None, role=None):
-    key = ("v5txt", text, size, fill, stroke, bool(shadow), max_w, role)
-    if key not in _VX:
-        _VX[key] = text_layer(text, font_for(text, size, role or _v5_role(text)), fill=fill, stroke=stroke, stroke_fill=(0, 0, 0),
-                              shadow=(0, 4, 8, 0.7) if shadow else None, max_w=max_w)
-    return _VX[key]
-
-
-def _v5_icon(d, kind, cx, cy, r, col):
-    """Small flat icons drawn with shapes (person, document, money, box)."""
-    if kind == "doc":
-        d.rounded_rectangle([cx - r * 0.42, cy - r * 0.55, cx + r * 0.42, cy + r * 0.55], 4, outline=col, width=max(2, int(r * 0.09)))
-        for k in range(3):
-            y = cy - r * 0.25 + k * r * 0.24
-            d.line([cx - r * 0.24, y, cx + r * 0.24, y], fill=col, width=max(2, int(r * 0.07)))
-    elif kind == "money":
-        d.ellipse([cx - r * 0.5, cy - r * 0.5, cx + r * 0.5, cy + r * 0.5], outline=col, width=max(2, int(r * 0.1)))
-        d.line([cx, cy - r * 0.28, cx, cy + r * 0.28], fill=col, width=max(2, int(r * 0.09)))
-        d.arc([cx - r * 0.2, cy - r * 0.26, cx + r * 0.2, cy + r * 0.02], 90, 360, fill=col, width=max(2, int(r * 0.08)))
-        d.arc([cx - r * 0.2, cy - r * 0.02, cx + r * 0.2, cy + r * 0.26], 270, 180, fill=col, width=max(2, int(r * 0.08)))
-    elif kind == "box":
-        d.rectangle([cx - r * 0.45, cy - r * 0.3, cx + r * 0.45, cy + r * 0.42], outline=col, width=max(2, int(r * 0.09)))
-        d.line([cx - r * 0.45, cy - r * 0.05, cx + r * 0.45, cy - r * 0.05], fill=col, width=max(2, int(r * 0.08)))
-        d.line([cx, cy - r * 0.3, cx, cy - r * 0.05], fill=col, width=max(2, int(r * 0.08)))
-    else:  # person
-        d.ellipse([cx - r * 0.27, cy - r * 0.62, cx + r * 0.27, cy - r * 0.08], fill=col)
-        d.pieslice([cx - r * 0.5, cy + r * 0.0, cx + r * 0.5, cy + r * 1.0], 180, 360, fill=col)
-
-
-# ---- network graph: a centre node and the nodes around it, lines grow out, a dot flows along each line (reference 6:16 LOCAL NETWORK, 21:42 BUSINESS COVER)
-def draw_network(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    nodes = [x for x in (it.get("nodes") or []) if isinstance(x, dict)][:6] or [{"label": "", "icon": "person"} for _ in range(5)]
-    n = len(nodes)
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    pa = e_out(cl(u / 0.35))
-    d.rounded_rectangle([int(W * 0.17), int(H * 0.11), int(W * 0.83), int(H * 0.89)], 26, fill=(7, 19, 25, int(222 * pa)), outline=(80, 165, 175, int(255 * pa)), width=3)
-    cx, cy, rx, ry = W * 0.5, H * 0.545, W * 0.235, H * 0.265
-    pts = [(cx + rx * math.cos(-math.pi / 2 + 2 * math.pi * i / n), cy + ry * math.sin(-math.pi / 2 + 2 * math.pi * i / n)) for i in range(n)]
-    for i, (nx, ny) in enumerate(pts):
-        g = e_out(cl((u - (0.5 + 0.3 * i)) / 0.55))
-        if g > 0:
-            d.line([cx, cy, cx + (nx - cx) * g, cy + (ny - cy) * g], fill=(115, 210, 220, 235), width=4)
-            if g >= 1 and it.get("flow", True):
-                ph = ((u - 0.5 - 0.3 * i - 0.6) * 0.8) % 1.0
-                d.ellipse([cx + (nx - cx) * ph - 6, cy + (ny - cy) * ph - 6, cx + (nx - cx) * ph + 6, cy + (ny - cy) * ph + 6], fill=(255, 214, 80, 255))
-    cg = e_back(cl((u - 0.1) / 0.4))
-    rc = 60 * max(0.01, cg)
-    d.ellipse([cx - rc - 6, cy - rc - 6, cx + rc + 6, cy + rc + 6], outline=(255, 190, 60, 255), width=4)
-    d.ellipse([cx - rc, cy - rc, cx + rc, cy + rc], fill=(22, 52, 62, 255))
-    _v5_icon(d, str(it.get("center_icon") or "person"), cx, cy + 2, rc * 0.85, (255, 255, 255, 255))
-    lab = []
-    for i, (nx, ny) in enumerate(pts):
-        q = e_back(cl((u - (0.95 + 0.3 * i)) / 0.35))
-        if q <= 0.02:
-            continue
-        r_ = 40 * q
-        d.ellipse([nx - r_, ny - r_, nx + r_, ny + r_], fill=(24, 58, 68, 255), outline=(150, 225, 230, 255), width=3)
-        _v5_icon(d, str(nodes[i].get("icon") or "person"), nx, ny + 1, r_ * 0.8, (235, 245, 245, 255))
-        if nodes[i].get("label"):
-            lab.append((str(nodes[i]["label"]), nx, ny + 66, q))
-    _v5_paste(fr, L, a)
-    if it.get("title"):
-        put(fr, _v5_txt(str(it["title"]), 34, (200, 235, 238), stroke=0), W * 0.5, H * 0.17, 1.0, a * pa)
-    if it.get("text"):
-        put(fr, _v5_txt(str(it["text"]), 30, (255, 214, 90), stroke=0), cx, cy + 92, 1.0, a * cl((u - 0.3) / 0.3))
-    for t_, x_, y_, q_ in lab:
-        put(fr, _v5_txt(t_, 26, (255, 255, 255), stroke=0, max_w=210), x_, y_, 1.0, a * cl(q_))
-
-
-# ---- stamp that slams on (reference 10:13 REJECTED / SELECTED, 26:08 SENSITIVE CONTENT, 24:50 REJECTED stamp, 18:08 RECOMMENDED)
-_STAMP_COL = {"red": (205, 35, 45), "green": (40, 165, 85), "blue": (45, 95, 195), "black": (28, 28, 30)}
-
-
-def _v5_stamp_sprite(text, tone, sub=""):
-    key = ("v5stamp", text, tone, sub)
-    if key in _VX:
-        return _VX[key]
-    import zlib
-    np = _np()
-    col = _STAMP_COL.get(tone, _STAMP_COL["red"])
-    f = font_for(text, 96, _v5_role(text))
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    bb = probe.textbbox((0, 0), text, font=f)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    padx, pady = 36, 24
-    fs = font_for(sub, 30, "sub") if sub else None
-    sb = probe.textbbox((0, 0), sub, font=fs) if sub else (0, 0, 0, 0)
-    w, h = max(tw, sb[2] - sb[0]) + 2 * padx, th + 2 * pady + ((sb[3] - sb[1]) + 14 if sub else 0)
-    img = Image.new("RGBA", (w + 24, h + 24), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([12, 12, w + 11, h + 11], 14, outline=col + (255,), width=8)
-    d.rounded_rectangle([26, 26, w - 3, h - 3], 8, outline=col + (255,), width=3)
-    d.text((12 + (w - tw) / 2 - bb[0], 12 + pady - bb[1]), text, font=f, fill=col + (255,))
-    if sub:
-        d.text((12 + (w - (sb[2] - sb[0])) / 2 - sb[0], 12 + pady + th + 14 - sb[1]), sub, font=fs, fill=col + (255,))
-    rng = np.random.RandomState(zlib.crc32(repr(key).encode()) % 100000)
-    al = np.asarray(img.getchannel("A"), np.float32)
-    al = al * np.where(rng.rand(*al.shape) > 0.10, 1.0, 0.0) * (0.80 + 0.20 * rng.rand(*al.shape))
-    img.putalpha(Image.fromarray(al.astype(np.uint8)))
-    _VX[key] = img.rotate(-11, expand=True, resample=Image.BICUBIC)
-    return _VX[key]
-
-
-def draw_stamp(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    spr = _v5_stamp_sprite(str(it.get("text") or "SECRET").upper()[:18], str(it.get("tone") or "red"), str(it.get("sub") or ""))
-    s = 1.0 + 1.5 * (1 - e_out(cl(u / 0.17)))
-    shake = 0.0 if (u < 0.17 or u > 0.42) else math.sin(u * 95) * 6 * (1 - (u - 0.17) / 0.25)
-    if 0.15 < u < 0.32:  # the impact: a short white flash of the whole picture
-        k = 0.22 * (1 - (u - 0.15) / 0.17)
-        fr.paste(Image.blend(fr, Image.new("RGB", fr.size, (255, 255, 255)), k))
-    put(fr, spr, W * float(it.get("fx", 0.68)) + shake, H * float(it.get("fy", 0.40)) + shake * 0.6, s, a * cl(u / 0.07))
-
-
-# ---- big number that counts up with its label (reference 35:10 "23 -> 31 TELEGRAMS")
-def draw_counter(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    try:
-        n1 = float(it.get("n") or 0)
-        n0 = float(it.get("start") or 0)
-    except Exception:  # noqa
-        n1, n0 = 0.0, 0.0
-    v = n0 + (n1 - n0) * e_out(cl(u / 1.3))
-    txt = f"{int(round(v)):,}"
-    q = e_back(cl(u / 0.4))
-    x0, y0 = W * 0.73, H * 0.66
-    pad = Image.new("RGBA", (440, 250), (0, 0, 0, 0))
-    ImageDraw.Draw(pad).rounded_rectangle([0, 0, 439, 249], 30, fill=(8, 8, 12, 150))
-    put(fr, pad, x0, y0, 1.0, a * 0.9 * cl(q))
-    put(fr, _v5_txt(txt, 128, (255, 255, 255), stroke=4, role="cond"), x0, y0 - 28, 0.8 + 0.2 * cl(q), a)
-    if it.get("text"):
-        put(fr, _v5_txt(str(it["text"]).upper() if str(it["text"]).isascii() else str(it["text"]), 50, (255, 70, 70), stroke=3, max_w=410), x0, y0 + 76, 1.0, a * cl((u - 0.25) / 0.3))
-
-
-# ---- thought cloud with trailing dots (reference 13:11 thinking of the keepsakes)
-def _v5_cloud(text):
-    key = ("v5cloud", text)
-    if key in _VX:
-        return _VX[key]
-    f = font_for(text or "...", 30, "title")
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    lines = wrap_text(probe, text or "...", f, 300)
-    bb = probe.multiline_textbbox((0, 0), "\n".join(lines), font=f, spacing=6, align="center")
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    bw, bh = int(max(180, tw + 70)), int(max(100, th + 60))
-    img = Image.new("RGBA", (bw + 90, bh + 90), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cx, cy = img.width / 2, img.height / 2
-    blobs = [(cx, cy, bw / 2, bh / 2)]
-    for k in range(12):
-        ang = 2 * math.pi * k / 12
-        blobs.append((cx + math.cos(ang) * bw / 2, cy + math.sin(ang) * bh / 2, 0, 0))
-    for grow, col in ((5, (120, 120, 130, 255)), (0, (255, 255, 255, 255))):
-        d.ellipse([cx - bw / 2 - grow, cy - bh / 2 - grow, cx + bw / 2 + grow, cy + bh / 2 + grow], fill=col)
-        for (x_, y_, _a, _b) in blobs[1:]:
-            r = bh * 0.26 + grow
-            d.ellipse([x_ - r, y_ - r, x_ + r, y_ + r], fill=col)
-    d.multiline_text((cx - tw / 2 - bb[0], cy - th / 2 - bb[1]), "\n".join(lines), font=f, fill=(30, 30, 38, 255), spacing=6, align="center")
-    _VX[key] = img
-    return img
-
-
-def draw_thought(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    sx, sy = _subj(sh)
-    txt = str(it.get("text") or "")
-    if not txt:
-        txt = "." * (1 + int(u * 2.2) % 3)
-    spr = _v5_cloud(txt)
-    right = sx < 0.5
-    cx = min(max((sx + (0.26 if right else -0.26)) * W, spr.width / 2 + 20), W - spr.width / 2 - 20)
-    cy = max(spr.height / 2 + 24, (sy - 0.30) * H)
-    q = e_back(cl(u / 0.45))
-    for k, (r, f_) in enumerate(((7, 0.22), (11, 0.46), (16, 0.72))):  # the three dots lead from the head to the cloud
-        x_, y_ = sx * W + (cx - sx * W) * f_, (sy - 0.12) * H + (cy + spr.height / 2 - (sy - 0.12) * H) * f_
-        s_ = Image.new("RGBA", (r * 2 + 6, r * 2 + 6), (0, 0, 0, 0))
-        ImageDraw.Draw(s_).ellipse([1, 1, r * 2 + 4, r * 2 + 4], fill=(255, 255, 255, 255), outline=(120, 120, 130, 255), width=2)
-        put(fr, s_, x_, y_, 1.0, a * cl((u - 0.08 * k) / 0.2))
-    put(fr, spr, cx, cy, 0.6 + 0.4 * cl(q), a)
-
-
-# ---- camera / surveillance HUD (reference 24:38 REC, FPS, timecode, viewfinder, waveform)
-def draw_hud(fr, sh, tl, t0, t1, a, ov):
-    np = _np()
-    u = tl - t0
-    arr = np.asarray(fr, dtype=np.float32)
-    lum = arr.mean(2, keepdims=True)
-    k = 0.55 * a
-    arr = arr * (1 - k) + lum * k * np.array([0.92, 1.0, 0.95], np.float32)
-    arr[::3] *= (1 - 0.14 * a)
-    yy = np.linspace(-1, 1, arr.shape[0], dtype=np.float32)[:, None, None]
-    xx = np.linspace(-1, 1, arr.shape[1], dtype=np.float32)[None, :, None]
-    arr *= 1 - 0.35 * a * np.clip((xx ** 2 + yy ** 2) - 0.45, 0, 1)
-    fr.paste(Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)))
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    m, ln, wd = 34, 70, 5
-    for (x_, y_, sx_, sy_) in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
-        d.line([x_, y_, x_ + sx_ * ln, y_], fill=(255, 255, 255, 235), width=wd)
-        d.line([x_, y_, x_, y_ + sy_ * ln], fill=(255, 255, 255, 235), width=wd)
-    cx, cy = W / 2, H / 2
-    d.line([cx - 22, cy, cx + 22, cy], fill=(255, 255, 255, 200), width=2)
-    d.line([cx, cy - 22, cx, cy + 22], fill=(255, 255, 255, 200), width=2)
-    if int(u * 2) % 2 == 0:
-        d.ellipse([m + 6, m + 24, m + 26, m + 44], fill=(235, 30, 35, 255))
-    for k_ in range(26):  # audio waveform
-        hgt = 6 + 30 * abs(math.sin(u * 7 + k_ * 0.9) * math.sin(u * 3.1 + k_ * 0.37))
-        x_ = W - m - 220 + k_ * 8
-        d.rectangle([x_, H - m - 18 - hgt, x_ + 4, H - m - 18], fill=(255, 255, 255, 220))
-    _v5_paste(fr, L, a)
-    put(fr, _v5_txt("REC", 30, (255, 255, 255), stroke=0, shadow=False, role="cond"), m + 78, m + 34, 1.0, a)
-    put(fr, _v5_txt("FPS 25", 26, (255, 255, 255), stroke=0, shadow=False, role="cond"), W - m - 70, m + 34, 1.0, a)
-    fcount = int(u * 25)
-    tc = f"00:00:{int(u) % 60:02d}:{fcount % 25:02d}"
-    put(fr, _v5_txt(tc, 28, (255, 255, 255), stroke=0, shadow=False, role="cond"), m + 92, H - m - 22, 1.0, a)
-    put(fr, _v5_txt("1/250  F8.0", 24, (255, 255, 255), stroke=0, shadow=False, role="cond"), m + 78, H - m - 62, 1.0, a * 0.85)
-
-
-# ---- morse code: dots and dashes appear, then the decoded text (reference 21:20 I HAVE ARRIVED SAFELY)
-_MORSE = {"A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.", "H": "....", "I": "..", "J": ".---", "K": "-.-", "L": ".-..", "M": "--",
-          "N": "-.", "O": "---", "P": ".--.", "Q": "--.-", "R": ".-.", "S": "...", "T": "-", "U": "..-", "V": "...-", "W": ".--", "X": "-..-", "Y": "-.--", "Z": "--..",
-          "0": "-----", "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----."}
-
-
-def draw_morse(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    msg = re.sub(r"[^A-Z0-9 ]", "", str(it.get("text") or "").upper())[:22]
-    seq = []
-    for ch in (msg or "SOS ANNA"):
-        seq += [(c_, ch) for c_ in _MORSE.get(ch, "")] if ch != " " else [(" ", ch)]
-    seq = seq[:34]
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    L_pad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(L_pad).rounded_rectangle([int(W * 0.12), int(H * 0.10), int(W * 0.88), int(H * (0.36 if msg else 0.24))], 22, fill=(6, 8, 14, 170))
-    L.alpha_composite(L_pad)
-    x = W * 0.16
-    y = H * 0.17
-    shown = int(u / 0.045)
-    for i, (c_, ch) in enumerate(seq[:shown]):
-        if c_ == " ":
-            x += 22
-            continue
-        wd_ = 14 if c_ == "." else 46
-        lit = (shown - i) < 4
-        col = (255, 220, 90, 255) if lit else (235, 235, 235, 235)
-        if c_ == ".":
-            d.ellipse([x, y - 7, x + 14, y + 7], fill=col)
-        else:
-            d.rounded_rectangle([x, y - 6, x + wd_, y + 6], 6, fill=col)
-        x += wd_ + 10
-        if x > W * 0.84:
-            x, y = W * 0.16, y + 34
-    _v5_paste(fr, L, a)
-    if msg:
-        done = u - len(seq) * 0.045 - 0.2
-        letters = int(max(0.0, done) / 0.07)
-        if letters > 0:
-            put(fr, _v5_txt(msg[:letters], 46, (255, 255, 255), stroke=3, role="cond"), W * 0.5, H * 0.295, 1.0, a)
-
-
-# ---- call-out labels with arrows pointing at parts of the picture (reference 2:56 FOOD MIXER / SHAVING CREAM, 19:00 labelled objects)
-def draw_callout(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    items = [x for x in (it.get("items") or []) if isinstance(x, dict) and x.get("label")][:4]
-    n = len(items)
-    if not n:
-        return
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    texts = []
-    for i, c in enumerate(items):
-        g = e_out(cl((u - (0.1 + 0.85 * i)) / 0.5))
-        if g <= 0.02:
-            continue
-        fx = float(c.get("fx", 0.25 + 0.5 * (i / max(1, n - 1)) if n > 1 else 0.5))
-        fy = float(c.get("fy", 0.52 if i % 2 == 0 else 0.62))
-        bw, bh = W * 0.20, H * 0.24
-        bx, by = fx * W, fy * H
-        s_ = 1.35 - 0.35 * g
-        x0, y0, x1, y1 = bx - bw * s_ / 2, by - bh * s_ / 2, bx + bw * s_ / 2, by + bh * s_ / 2
-        d.rounded_rectangle([x0, y0, x1, y1], 12, outline=(255, 160, 40, int(255 * g)), width=5)
-        up = by > H * 0.45
-        lx, ly = min(max(bx, W * 0.14), W * 0.86), (y0 - 64 if up else y1 + 64)
-        ly = min(max(ly, 50), H - 50)
-        d.line([bx, y0 if up else y1, lx, ly + (28 if up else -28)], fill=(255, 160, 40, int(230 * g)), width=3)
-        spr = _v5_txt(str(c["label"]).upper() if str(c["label"]).isascii() else str(c["label"]), 34, (255, 255, 255), stroke=0, shadow=False, max_w=300)
-        pw, ph = spr.width + 30, spr.height + 14
-        d.rounded_rectangle([lx - pw / 2, ly - ph / 2, lx + pw / 2, ly + ph / 2], 10, fill=(190, 24, 36, int(240 * g)))
-        texts.append((spr, lx, ly, g))
-    _v5_paste(fr, L, a)
-    for spr, lx, ly, g in texts:
-        put(fr, spr, lx, ly, 1.0, a * g)
-
-
-# ---- list of things that did NOT happen, each crossed with a red X (reference 6:46 crossed circles)
-def draw_xlist(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    items = [str(x) for x in (it.get("items") or []) if x][:4]
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    rows = []
-    for i, t_ in enumerate(items):
-        g = e_out(cl((u - 0.15 - 0.55 * i) / 0.4))
-        if g <= 0.02:
-            continue
-        spr = _v5_txt(t_, 36, (255, 255, 255), stroke=0, shadow=False, max_w=330)
-        x0, y0 = W * 0.05 - (1 - g) * 200, H * 0.26 + i * 96
-        pw = spr.width + 120
-        d.rounded_rectangle([x0, y0, x0 + pw, y0 + 76], 16, fill=(10, 10, 14, int(215 * g)))
-        cx, cy = x0 + 40, y0 + 38
-        d.ellipse([cx - 25, cy - 25, cx + 25, cy + 25], outline=(235, 235, 235, 255), width=3)
-        px = e_out(cl((u - 0.45 - 0.55 * i) / 0.3))
-        if px > 0:
-            d.line([cx - 17, cy - 17, cx - 17 + 34 * min(1, px * 2), cy - 17 + 34 * min(1, px * 2)], fill=(235, 35, 40, 255), width=7)
-            if px > 0.5:
-                q = (px - 0.5) * 2
-                d.line([cx + 17, cy - 17, cx + 17 - 34 * q, cy - 17 + 34 * q], fill=(235, 35, 40, 255), width=7)
-        rows.append((spr, x0 + 80 + spr.width / 2, cy, g))
-    _v5_paste(fr, L, a)
-    for spr, x_, y_, g in rows:
-        put(fr, spr, x_, y_, 1.0, a * g)
-
-
-# ---- social badge that slides in on the right (reference: JOIN US ON WhatsApp / Instagram / X / Facebook / Subscribe)
-def _v5_social_sprite(net, name):
-    key = ("v5soc", net, name)
-    if key in _VX:
-        return _VX[key]
-    sz = 58
-    ic = Image.new("RGBA", (sz * 4, sz * 4), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ic)
-    S = sz * 4
-    if net == "yt":
-        d.rounded_rectangle([8, S * 0.2, S - 8, S * 0.8], S // 5, fill=(255, 20, 30, 255))
-        d.polygon([(S * 0.42, S * 0.36), (S * 0.42, S * 0.64), (S * 0.68, S * 0.5)], fill=(255, 255, 255, 255))
-    elif net == "wa":
-        d.ellipse([8, 8, S - 8, S - 8], fill=(37, 211, 102, 255))
-        d.ellipse([S * 0.24, S * 0.24, S * 0.76, S * 0.76], outline=(255, 255, 255, 255), width=S // 14)
-        d.polygon([(S * 0.27, S * 0.74), (S * 0.27, S * 0.58), (S * 0.42, S * 0.7)], fill=(255, 255, 255, 255))
-        d.arc([S * 0.38, S * 0.36, S * 0.62, S * 0.6], 200, 330, fill=(255, 255, 255, 255), width=S // 16)
-    elif net == "ig":
-        d.rounded_rectangle([8, 8, S - 8, S - 8], S // 4, fill=(214, 41, 118, 255))
-        d.rounded_rectangle([S * 0.22, S * 0.22, S * 0.78, S * 0.78], S // 7, outline=(255, 255, 255, 255), width=S // 16)
-        d.ellipse([S * 0.36, S * 0.36, S * 0.64, S * 0.64], outline=(255, 255, 255, 255), width=S // 16)
-        d.ellipse([S * 0.64, S * 0.26, S * 0.72, S * 0.34], fill=(255, 255, 255, 255))
-    elif net == "x":
-        d.rounded_rectangle([8, 8, S - 8, S - 8], S // 5, fill=(15, 15, 15, 255), outline=(255, 255, 255, 255), width=3)
-        d.line([S * 0.28, S * 0.26, S * 0.72, S * 0.74], fill=(255, 255, 255, 255), width=S // 10)
-        d.line([S * 0.72, S * 0.26, S * 0.28, S * 0.74], fill=(255, 255, 255, 255), width=S // 10)
-    else:
-        d.ellipse([8, 8, S - 8, S - 8], fill=(24, 119, 242, 255))
-        d.rectangle([S * 0.46, S * 0.36, S * 0.56, S * 0.86], fill=(255, 255, 255, 255))
-        d.rounded_rectangle([S * 0.46, S * 0.24, S * 0.68, S * 0.34], 6, fill=(255, 255, 255, 255))
-        d.rectangle([S * 0.36, S * 0.46, S * 0.66, S * 0.55], fill=(255, 255, 255, 255))
-    ic = ic.resize((sz, sz), Image.LANCZOS)
-    line1 = {"yt": name.upper(), "wa": "JOIN US ON", "ig": name, "x": name.upper(), "fb": name.upper()}[net]
-    line2 = {"yt": "Subscribe", "wa": "WhatsApp", "ig": "", "x": "", "fb": ""}[net]
-    t1 = _v5_txt(line1, 26, (255, 255, 255), stroke=0, shadow=False, role="cond")
-    t2 = _v5_txt(line2, 20, (230, 230, 230), stroke=0, shadow=False, role="sub") if line2 else None
-    w = sz + 22 + max(t1.width, t2.width if t2 else 0) + 26
-    h = sz + 18
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(img).rounded_rectangle([0, 0, w - 1, h - 1], h // 2, fill=(10, 10, 14, 215))
-    img.paste(ic, (10, 9), ic)
-    ty = h / 2 - (t1.height / 2 + (t2.height / 2 if t2 else 0)) + (0 if t2 else t1.height / 2 - t1.height / 2)
-    img.paste(t1, (sz + 22, int(h / 2 - t1.height / 2 - (9 if t2 else 0))), t1)
-    if t2:
-        img.paste(t2, (sz + 22, int(h / 2 - t2.height / 2 + 14)), t2)
-    _VX[key] = img
-    return img
-
-
-def draw_social(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    spr = _v5_social_sprite(str(it.get("net") or "yt"), str(it.get("text") or SOCIAL_NAME or "CHANNEL"))
-    q = e_back(cl(u / 0.45))
-    out = 1 - cl((tl - (t1 - 0.4)) / 0.4)
-    put(fr, spr, W - 30 - spr.width * 1.2 / 2 + (1 - cl(q)) * 420, H * 0.60, 1.2, cl(q) * out)
-
-
-# ---- clock whose hands spin to the time that is spoken (reference 33:48 clock, 36:36 clock face, 5:48 timeline)
-def draw_clock(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    hh, mm = it.get("h"), it.get("m")
-    try:
-        hh, mm = (float(hh) if hh is not None else None), (float(mm or 0))
-    except Exception:  # noqa
-        hh, mm = None, 0.0
-    R = 112
-    cx, cy = W * 0.80, H * 0.34
-    q = e_back(cl(u / 0.4))
-    S = 2 * R + 30
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    c = S / 2
-    d.ellipse([c - R - 8, c - R - 8, c + R + 8, c + R + 8], fill=(190, 24, 36, 255))
-    d.ellipse([c - R, c - R, c + R, c + R], fill=(250, 248, 240, 255))
-    for k in range(12):
-        ang = math.pi * 2 * k / 12 - math.pi / 2
-        d.line([c + math.cos(ang) * R * 0.82, c + math.sin(ang) * R * 0.82, c + math.cos(ang) * R * 0.94, c + math.sin(ang) * R * 0.94], fill=(30, 30, 34, 255), width=4 if k % 3 == 0 else 2)
-    sp = e_out(cl((u - 0.2) / 1.2))
-    if hh is None:  # time is passing: the minute hand keeps going round
-        m_total = u * 90.0
-        h_ang = (m_total / 720.0) * 2 * math.pi
-        m_ang = (m_total / 60.0) * 2 * math.pi
-    else:
-        tgt = (hh % 12) * 60 + mm
-        cur = 12 * 60 * (1 - sp) + tgt * sp + (1 - sp) * 600
-        h_ang = (cur / 720.0) * 2 * math.pi
-        m_ang = (cur / 60.0) * 2 * math.pi
-    d.line([c, c, c + math.sin(h_ang) * R * 0.5, c - math.cos(h_ang) * R * 0.5], fill=(30, 30, 34, 255), width=9)
-    d.line([c, c, c + math.sin(m_ang) * R * 0.78, c - math.cos(m_ang) * R * 0.78], fill=(30, 30, 34, 255), width=6)
-    d.ellipse([c - 8, c - 8, c + 8, c + 8], fill=(190, 24, 36, 255))
-    put(fr, img, cx, cy, 0.6 + 0.4 * cl(q), a)
-    if it.get("text"):
-        put(fr, _v5_txt(str(it["text"]).upper() if str(it["text"]).isascii() else str(it["text"]), 46, (255, 255, 255), stroke=3, max_w=300), cx, cy + R + 52, 1.0, a * cl((u - 0.3) / 0.3))
-
-
-# ---- evidence board: paper tags pinned and joined by a red string (reference 10:20 pinned photos with red string, 18:26 silhouettes)
-def draw_board(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    tags = [str(x) for x in (it.get("tags") or []) if x][:5]
-    n = len(tags)
-    if n < 2:
-        return
-    L = _v5_layer()
-    d = ImageDraw.Draw(L)
-    pa = e_out(cl(u / 0.35))
-    d.rounded_rectangle([int(W * 0.14), int(H * 0.12), int(W * 0.86), int(H * 0.88)], 22, fill=(58, 38, 24, int(225 * pa)), outline=(120, 84, 52, int(255 * pa)), width=5)
-    pos = [(W * (0.24 + 0.52 * i / max(1, n - 1)), H * (0.34 if i % 2 == 0 else 0.64)) for i in range(n)]
-    for i in range(n - 1):
-        g = e_out(cl((u - (0.5 + 0.6 * i)) / 0.6))
-        if g <= 0:
-            continue
-        (x0, y0), (x1, y1) = pos[i], pos[i + 1]
-        mx, my = (x0 + x1) / 2, (y0 + y1) / 2 + 26
-        pts = [((1 - t) ** 2 * x0 + 2 * (1 - t) * t * mx + t * t * x1, (1 - t) ** 2 * y0 + 2 * (1 - t) * t * my + t * t * y1) for t in [k / 24 for k in range(int(24 * g) + 1)]]
-        if len(pts) > 1:
-            d.line(pts, fill=(205, 28, 36, 255), width=4)
-    tx = []
-    for i, (x_, y_) in enumerate(pos):
-        q = e_back(cl((u - (0.2 + 0.3 * i)) / 0.35))
-        if q <= 0.02:
-            continue
-        spr = _v5_txt(tags[i], 30, (40, 30, 24), stroke=0, shadow=False, max_w=210)
-        pw, ph = (spr.width + 40) * q, (spr.height + 34) * q
-        d.rounded_rectangle([x_ - pw / 2, y_ - ph / 2, x_ + pw / 2, y_ + ph / 2], 6, fill=(245, 238, 214, 255), outline=(180, 160, 120, 255), width=2)
-        d.ellipse([x_ - 8, y_ - ph / 2 - 8, x_ + 8, y_ - ph / 2 + 8], fill=(200, 30, 36, 255), outline=(255, 255, 255, 255), width=2)
-        tx.append((spr, x_, y_, q))
-    _v5_paste(fr, L, a)
-    for spr, x_, y_, q in tx:
-        put(fr, spr, x_, y_, 1.0, a * cl(q))
-
-
-# ---- dossier card: a file whose fields are typed in, then stamped (reference 18:04 BANKER / DOCUMENT COD 03 / RECOMMENDED)
-def draw_dossier(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    u = tl - t0
-    rows = [(str(r.get("k") or ""), str(r.get("v") or "")) for r in (it.get("rows") or []) if isinstance(r, dict) and r.get("v")][:4]
-    if not rows:
-        return
-    q = e_out(cl(u / 0.4))
-    cw, ch = 520, 70 + 74 * len(rows) + 36
-    card = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    d = ImageDraw.Draw(card)
-    d.rounded_rectangle([0, 0, cw - 1, ch - 1], 14, fill=(236, 230, 208, 255), outline=(150, 130, 96, 255), width=3)
-    d.rounded_rectangle([0, 0, cw - 1, 52], 14, fill=(36, 44, 52, 255))
-    d.rectangle([0, 30, cw - 1, 52], fill=(36, 44, 52, 255))
-    head = _v5_txt(str(it.get("title") or "CONFIDENTIAL").upper(), 28, (240, 220, 140), stroke=0, shadow=False, role="cond")
-    card.paste(head, (20, int(26 - head.height / 2)), head)
-    char_t = 0.45 + 0.35
-    typed_total = 0
-    for i, (k_, v_) in enumerate(rows):
-        y = 70 + 74 * i
-        if k_:
-            kt = _v5_txt(k_.upper(), 20, (110, 100, 80), stroke=0, shadow=False, role="cond")
-            card.paste(kt, (24, y), kt)
-        start = 0.5 + 0.75 * i
-        nchar = int(max(0.0, u - start) / 0.045)
-        part = v_[:nchar]
-        if part:
-            vt = _v5_txt(part, 34, (30, 28, 24), stroke=0, shadow=False, max_w=460)
-            card.paste(vt, (24, y + 24), vt)
-    put(fr, card, W * 0.27, H * 0.5 + (1 - q) * 60, 0.85 + 0.15 * q, a * q)
-    if it.get("stamp") and u > 0.5 + 0.75 * len(rows) + 0.4:
-        st = _v5_stamp_sprite(str(it["stamp"]).upper()[:14], str(it.get("tone") or "red"))
-        uu = u - (0.5 + 0.75 * len(rows) + 0.4)
-        put(fr, st, W * 0.27 + 150, H * 0.5 + ch * 0.85 / 2 - 34, (1 + 1.4 * (1 - e_out(cl(uu / 0.16)))) * 0.62, a * cl(uu / 0.07))
-
-
-# ---------------------------------------------------------------------------- V5 transitions (reference: mosaic tiles 24:16, glitch tear 9:53, clock/iris 33:42, bands/flag wipe 30:31, smoke 18:32, diagonal panels 24:00, newspaper frame 12:20)
-V5_TRANS = ("mosaic", "dipwhite", "glitchtear", "clockwipe", "bands", "smoke", "diagpanels", "newsframe")
-
-
-def _v5_arr(im):
-    return _np().asarray(im, dtype=_np().float32)
-
-
-def _v5_img(a):
-    np = _np()
-    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
-
-
-def v5_mosaic(prev, cur, p):
-    np = _np()
-    cols, rows = 16, 9
-    thr = np.random.RandomState(7).rand(rows, cols)
-    t = np.clip((e_io(p) * 1.4 - 0.4 - thr) / 0.22, 0, 1)
-    cell = np.kron(t, np.ones((H // rows, W // cols), np.float32))
-    a = cell[..., None]
-    out = _v5_arr(prev) * (1 - a) + _v5_arr(cur) * a
-    out *= 1 - 0.38 * np.sin(np.pi * cell)[..., None]
-    edge = ((cell > 0.02) & (cell < 0.98))
-    gy = (np.arange(H)[:, None] % (H // rows) < 3)
-    gx = (np.arange(W)[None, :] % (W // cols) < 3)
-    out[edge & (gy | gx)] = 235
-    return _v5_img(out)
-
-
-def v5_dipwhite(prev, cur, p):
-    k = e_io(1 - abs(2 * p - 1))
-    return Image.blend(prev if p < 0.5 else cur, Image.new("RGB", prev.size, (255, 255, 255)), min(0.96, k))
-
-
-def v5_glitchtear(prev, cur, p):
-    np = _np()
-    amp = 1 - abs(2 * p - 1)
-    out = _v5_arr(prev if p < 0.5 else cur).copy()
-    rng = np.random.RandomState(int(p * 40) + 3)
-    for _ in range(int(4 + 16 * amp)):
-        y0 = rng.randint(0, H - 12)
-        hh = rng.randint(6, 50 + int(90 * amp))
-        off = int((rng.rand() - 0.5) * 2 * 160 * amp)
-        out[y0:y0 + hh] = np.roll(out[y0:y0 + hh], off, axis=1)
-    s = int(16 * amp)
-    if s:
-        out[..., 0] = np.roll(out[..., 0], s, axis=1)
-        out[..., 2] = np.roll(out[..., 2], -s, axis=1)
-    out[::4] *= 1 - 0.18 * amp
-    return _v5_img(out)
-
-
-def v5_clockwipe(prev, cur, p):
-    np = _np()
-    if "v5ang" not in _VX:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _VX["v5ang"] = (np.arctan2(xx - W / 2, -(yy - H / 2)) % (2 * np.pi)) / (2 * np.pi)
-    ang = _VX["v5ang"]
-    e = e_io(p) * 1.03
-    m = np.clip((e - ang) / 0.02, 0, 1)[..., None]
-    out = _v5_arr(prev) * (1 - m) + _v5_arr(cur) * m
-    edge = np.exp(-((ang - e) / 0.004) ** 2)[..., None] * 0.85
-    out = out * (1 - edge) + 255 * edge
-    return _v5_img(out)
-
-
-def v5_bands(prev, cur, p, cols=((196, 28, 40), (244, 244, 244), (22, 22, 28))):
-    np = _np()
-    if "v5grad" not in _VX:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _VX["v5grad"] = (xx / W) * 0.85 + (yy / H) * 0.15
-    g = _VX["v5grad"]
-    e = lerp(-0.26, 1.16, e_io(p))
-    bw = 0.24
-    A, B = _v5_arr(prev), _v5_arr(cur)
-    out = A.copy()
-    done = g < e - bw
-    out[done] = B[done]
-    band = (g >= e - bw) & (g < e)
-    idx = np.clip(((g - (e - bw)) / bw * len(cols)).astype(int), 0, len(cols) - 1)
-    for k, c in enumerate(cols):
-        out[band & (idx == k)] = c
-    return _v5_img(out)
-
-
-def v5_smoke(prev, cur, p):
-    np = _np()
-    if "v5noise" not in _VX:
-        rng = np.random.RandomState(11)
-        acc = np.zeros((H, W), np.float32)
-        for sc_, wt_ in ((4, 0.45), (8, 0.3), (16, 0.15), (32, 0.1)):
-            g = (rng.rand(sc_ * 9 // 16 + 2, sc_ + 2) * 255).astype(np.uint8)
-            acc += np.asarray(Image.fromarray(g).resize((W, H), Image.BICUBIC), np.float32) / 255.0 * wt_
-        _VX["v5noise"] = (acc - acc.min()) / (acc.max() - acc.min() + 1e-6)
-    n = _VX["v5noise"]
-    e = e_io(p) * 1.3 - 0.15
-    m = np.clip((e - n) / 0.2, 0, 1)
-    haze = (1 - np.abs(2 * m - 1))[..., None] * 0.55
-    mm = m[..., None]
-    out = _v5_arr(prev) * (1 - mm) + _v5_arr(cur) * mm
-    out = out * (1 - haze) + np.array([88, 90, 98], np.float32) * haze
-    return _v5_img(out)
-
-
-def v5_diagpanels(prev, cur, p):
-    np = _np()
-    if "v5diag" not in _VX:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _VX["v5diag"] = (xx + yy * 0.35) / (W + 0.35 * H)
-    s = _VX["v5diag"]
-    idx = np.minimum((s * 3).astype(int), 2)
-    A, B = _v5_arr(prev), _v5_arr(cur)
-    out = A.copy()
-    for i in range(3):
-        pi = e_out(cl((p - 0.10 * i) / 0.62))
-        if pi <= 0:
-            continue
-        shift = int((1 - pi) * H * (1 if i % 2 == 0 else -1))
-        Bi = np.roll(B, shift, axis=0)
-        m = idx == i
-        out[m] = Bi[m]
-    frac = (s * 3) % 1.0
-    line = ((frac < 0.006) | (frac > 0.994)) & (s > 0.01) & (s < 0.99)
-    if p < 0.96:
-        out[line] = 245
-    return _v5_img(out)
-
-
-def _v5_paper():
-    if "v5paper" not in _VX:
-        np = _np()
-        rng = np.random.RandomState(5)
-        im = Image.new("RGB", (W, H), (226, 219, 201))
-        d = ImageDraw.Draw(im)
-        for c in range(7):
-            x0 = 40 + c * 178
-            d.rectangle([x0, 34, x0 + 150, 58 + (c % 2) * 70], fill=(70, 66, 58))
-            for r in range(26):
-                y = 150 + r * 21
-                d.rectangle([x0, y, x0 + int(80 + rng.rand() * 70), y + 6], fill=(150, 144, 132))
-        a = np.asarray(im, np.float32) + rng.randn(H, W, 1).astype(np.float32) * 5
-        _VX["v5paper"] = _v5_img(a)
-    return _VX["v5paper"]
-
-
-def v5_newsframe(prev, cur, p):
-    s_end = 0.6
-    if p < 0.35:
-        k = e_io(p / 0.35)
-        content, s, mix_p = prev, lerp(1.0, s_end, k), 0.0
-    elif p < 0.62:
-        content, s, mix_p = Image.blend(prev, cur, e_io((p - 0.35) / 0.27)), s_end, 0.0
-        k = 1.0
-    else:
-        k = 1 - e_io((p - 0.62) / 0.38)
-        content, s = cur, lerp(1.0, s_end, k)
-    if s > 0.995:
-        return content if p >= 0.5 else prev
-    paper = _v5_paper()
-    base = Image.blend(prev if p < 0.5 else cur, paper, cl(k * 1.6)) if k < 1 else paper
-    fw, fh = int(W * s), int(H * s)
-    fr_im = content.resize((fw, fh), Image.BILINEAR)
-    card = Image.new("RGBA", (fw + 28, fh + 28), (0, 0, 0, 0))
-    d = ImageDraw.Draw(card)
-    d.rectangle([0, 0, fw + 27, fh + 27], fill=(248, 246, 238, 255))
-    card.paste(fr_im, (14, 14))
-    card = card.rotate(-2.2 * k, expand=True, resample=Image.BICUBIC)
-    shadow = Image.new("RGBA", card.size, (0, 0, 0, 0))
-    shadow.putalpha(card.getchannel("A").point(lambda v: int(v * 0.45)))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(10))
-    out = base.convert("RGBA")
-    pos = ((W - card.width) // 2, (H - card.height) // 2)
-    out.alpha_composite(shadow, (pos[0] + 10, pos[1] + 14))
-    out.alpha_composite(card, pos)
-    return out.convert("RGB")
-
-
-_blend_trans_v4 = blend_trans
-
-
-def blend_trans(prev, cur, p, kind):  # noqa  (adds the V5 transitions, everything else goes to the old function untouched)
-    if kind in V5_TRANS:
-        p = cl(p)
-        return {"mosaic": v5_mosaic, "dipwhite": v5_dipwhite, "glitchtear": v5_glitchtear, "clockwipe": v5_clockwipe, "bands": v5_bands,
-                "smoke": v5_smoke, "diagpanels": v5_diagpanels, "newsframe": v5_newsframe}[kind](prev, cur, p)
-    return _blend_trans_v4(prev, cur, p, kind)
-
-
-TRANS_DUR.update({"mosaic": 0.9, "dipwhite": 0.8, "glitchtear": 0.6, "clockwipe": 0.9, "bands": 0.7, "smoke": 1.0, "diagpanels": 0.8, "newsframe": 1.2})
-TRANS_SFX.update({"mosaic": ("whoosh", 0.6), "dipwhite": ("whoosh_soft", 0.5), "glitchtear": ("glitch", 0.9), "clockwipe": ("whoosh_soft", 0.7), "bands": ("whoosh", 0.6),
-                  "smoke": ("whoosh_soft", 0.8), "diagpanels": ("whoosh", 0.6), "newsframe": ("whoosh_soft", 0.8)})
-TRANS_NAMES = type(TRANS_NAMES)(list(TRANS_NAMES) + [t for t in V5_TRANS if t not in TRANS_NAMES])
-
-# which of the new transitions suits the WORDS at the start of a scene (the old, random choice stays for everything else)
-_V5_TRANS_WORDS = (
-    ("clockwipe", ("अगले दिन", "अगली सुबह", "कुछ दिन बाद", "कुछ महीने", "साल बाद", "सालों बाद", "महीने बाद", "दिन बाद", "उसी रात", "उस रात", "कुछ घंटे", "अगले हफ्ते", "तब तक", "इसी बीच")),
-    ("newsframe", ("अखबार", "खबर", "रिपोर्ट", "दस्तावेज", "किताब", "लिखा", "छपा", "सुर्खी", "पन्ने", "रिकॉर्ड")),
-    ("glitchtear", ("पकड़", "गिरफ्तार", "धोखा", "खतरा", "धमकी", "डर", "खौफ", "मौत", "हमला", "विस्फोट", "बम", "गोली", "चीख", "भागा", "भाग")),
-    ("smoke", ("गुप्त", "रात", "अंधेर", "छिप", "खुफिया", "जासूस", "रहस्य", "राज", "चुपके", "साया")),
-    ("diagpanels", ("लेकिन", "मगर", "दूसरी तरफ", "दूसरी ओर", "वहीं", "जबकि", "उधर", "इधर")),
-    ("mosaic", ("सैकड़ों", "हजारों", "लाखों", "अनगिनत", "तस्वीरें", "भीड़", "तमाम", "बहुत सारे")),
-    ("dipwhite", ("बचपन", "याद", "सपना", "सपने", "बीते", "पुरानी", "यादें", "अतीत")),
-    ("bands", ("देश", "सरकार", "सेना", "राष्ट्र", "झंडा", "राजदूत", "पहुंच", "पहुँच", "उड़ान", "जहाज", "सफर")),
-)
-
-
-def _v5_has(tokens, head, keys):
-    for k in keys:
-        if " " in k:
-            if k in head:
-                return True
-        elif len(k) >= 4:
-            if any(t.startswith(k) for t in tokens):
-                return True
-        elif k in tokens:
-            return True
-    return False
-
-
-def _v5_trans_for(sc, rnd):
-    tokens = [re.sub(r"[^\w\u0900-\u097F]", "", w_) for w_ in (sc.get("narration_hi") or "").split()[:14]]
-    head = " ".join(tokens)
-    for name, keys in _V5_TRANS_WORDS:
-        if _v5_has(tokens, head, keys):
-            return name
-    return None
-
-
-_pick_transition_v4 = pick_transition
-V5_TRANS_SHARE = float(os.environ.get("V5_TRANS_SHARE", "0.45"))
-
-
-def pick_transition(i, sc, prev_sc, ctx):  # noqa
-    k, d = _pick_transition_v4(i, sc, prev_sc, ctx)
-    if not V5_ON or i <= 1 or sc.get("transition"):  # an explicit choice of the director is kept
-        return k, d
-    if sc["type"] in EXPLAINERS or (prev_sc and prev_sc["type"] in EXPLAINERS):
-        return k, d
-    rnd = ctx["rnd"]
-    want = _v5_trans_for(sc, rnd)
-    if want and rnd.random() < 0.85:
-        return want, TRANS_DUR.get(want, 0.8)
-    if rnd.random() < V5_TRANS_SHARE * 0.5:  # a few of the new ones also where no word asks for them, so the video does not repeat the same 20 looks
-        pool = {"suspense": ["glitchtear", "smoke", "diagpanels"], "serious": ["smoke", "dipwhite", "mosaic"], "excited": ["bands", "mosaic", "diagpanels"],
-                "wonder": ["dipwhite", "smoke", "bands"], "calm": ["dipwhite", "mosaic", "clockwipe"]}.get(sc.get("tone"), ["mosaic", "smoke"])
-        k2 = rnd.choice(pool)
-        return k2, TRANS_DUR.get(k2, 0.8)
-    return k, d
-
-
-# ---------------------------------------------------------------------------- V5 colour grades (reference: yellow / teal / sepia duotone over black & white, rim-lit subjects)
-V5_GRADES = ("sepia", "duoyellow", "duoteal", "duoorange")
-GRADES = type(GRADES)(list(GRADES) + [g_ for g_ in V5_GRADES if g_ not in GRADES])
-_apply_grade_v4 = apply_grade
-
-
-def apply_grade(im, grade):  # noqa
-    if grade not in V5_GRADES:
-        return _apply_grade_v4(im, grade)
-    np = _np()
-    a = np.asarray(ImageEnhance.Contrast(im).enhance(1.12), dtype=np.float32)
-    lum = (a[..., 0] * 0.3 + a[..., 1] * 0.59 + a[..., 2] * 0.11)[..., None] / 255.0
-    dark, light, keep = {"sepia": ((30, 19, 10), (242, 216, 172), 0.10), "duoyellow": ((28, 22, 4), (255, 228, 120), 0.12),
-                         "duoteal": ((4, 22, 30), (170, 226, 228), 0.12), "duoorange": ((22, 7, 2), (255, 150, 60), 0.05)}[grade]
-    d_, l_ = np.array(dark, np.float32), np.array(light, np.float32)
-    duo = d_ + (l_ - d_) * lum
-    out = duo * (1 - keep) + a * keep
-    return _v5_img(out)
-
-
-# scene grade chosen from the words of the scene (the director's own choice is kept when it asked for something special)
-_V5_GRADE_WORDS = (
-    ("sepia", ("बचपन", "साल पहले", "पुराने", "पुरानी", "पहले के दिन", "यादें", "उन दिनों")),
-    ("duoteal", ("रात", "खुफिया", "जासूसी", "निगरानी", "रेडियो", "गुप्त", "अंधेर", "सन्नाटा", "चुपके")),
-    ("duoyellow", ("दस्तावेज", "रिपोर्ट", "फाइल", "रिकॉर्ड", "सरकारी", "दफ्तर", "मीटिंग", "बैठक", "अधिकारी")),
-    ("duoorange", ("युद्ध", "लड़ाई", "सेना", "हमला", "सैनिक", "गोलीबारी", "विस्फोट")),
-)
-
-
-def assign_v5_grades(scenes, rnd=None):
-    """Gives some scenes a duotone / sepia look from their own words (about 1 in 4 scenes, never two in a row)."""
-    if not V5_ON:
-        return 0
-    last, n = -9, 0
-    for i, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or i == 0 or i - last < 2:
-            continue
-        if sc.get("grade") not in ("natural", "warm", "cool", "cinematic", "dark", None, ""):
-            continue
-        tokens = [re.sub(r"[^\w\u0900-\u097F]", "", w_) for w_ in (sc.get("narration_hi") or "").split()]
-        head = " ".join(tokens)
-        for g_, keys in _V5_GRADE_WORDS:
-            hit = _v5_has(tokens, head, keys) or (g_ == "sepia" and re.search(r"\b1[89]\d\d\b", head.translate(str.maketrans("०१२३४५६७८९", "0123456789"))))
-            if hit and (i % 4 != 3):
-                sc["grade"] = g_
-                last = i
-                n += 1
-                break
-    return n
-
-
-# ---------------------------------------------------------------------------- V5 registration: the new kinds join the existing item system (nothing old is touched)
-SOCIAL_BADGES = os.environ.get("SOCIAL_BADGES", "0") == "1"  # 1 = rotating "subscribe / join" badges (set SOCIAL_NAME etc.); off by default
-SOCIAL_NAME = os.environ.get("SOCIAL_NAME", "")
-SOCIAL_HANDLES = {"yt": SOCIAL_NAME, "wa": "WhatsApp", "ig": os.environ.get("SOCIAL_IG", ""), "x": os.environ.get("SOCIAL_X", ""), "fb": os.environ.get("SOCIAL_FB", SOCIAL_NAME)}
-
-_V5_REG = {  # kind: (span, slot, priority, min seconds, draw layer, max seconds, zones)
-    "network": (5.4, "N", 5, 4.6, 0, 5.6, {"FULL"}),
-    "board": (5.4, "N", 5, 4.6, 0, 5.6, {"FULL"}),
-    "dossier": (5.2, "N", 5, 4.4, 1, 5.4, {"M"}),
-    "stamp": (2.6, "N", 4, 2.2, 3, 2.8, {"M"}),
-    "counter": (3.4, "N", 4, 2.6, 3, 3.6, {"BR"}),
-    "thought": (3.6, "N", 3, 2.6, 3, 3.8, {"T"}),
-    "hud": (4.2, "N", 3, 3.2, 0, 4.4, {"HUD"}),
-    "morse": (4.6, "N", 3, 3.6, 3, 4.8, {"T"}),
-    "callout": (4.8, "N", 4, 3.6, 3, 5.0, {"M"}),
-    "xlist": (4.4, "N", 3, 3.4, 3, 4.6, {"SL"}),
-    "social": (5.0, "N", 1, 4.0, 4, 5.2, {"SOC"}),
-    "clock": (3.8, "N", 3, 3.0, 3, 4.0, {"CLK"}),
-}
-NEW_KINDS = tuple(NEW_KINDS) + tuple(k_ for k_ in V5_KINDS if k_ not in NEW_KINDS)
-V2_KINDS = tuple(V2_KINDS) + tuple(k_ for k_ in V5_KINDS if k_ not in V2_KINDS)
-for _k, (_sp, _sl, _pr, _mn, _ly, _mx, _zn) in _V5_REG.items():
-    ITEM_KINDS[_k] = _sp
-    ITEM_SLOT[_k] = _sl
-    ITEM_PRI[_k] = _pr
-    ITEM_MIN[_k] = _mn
-    DRAW_LAYER[_k] = _ly
-    OV_MAXT[_k] = _mx
-
-_item_zones_v4 = item_zones
-
-
-def item_zones(it):  # noqa
-    k = it.get("kind")
-    if k in _V5_REG:
-        return set(_V5_REG[k][6])
-    return _item_zones_v4(it)
-
-
-_V5_DRAW = {"network": draw_network, "stamp": draw_stamp, "counter": draw_counter, "thought": draw_thought, "hud": draw_hud, "morse": draw_morse,
-            "callout": draw_callout, "xlist": draw_xlist, "social": draw_social, "clock": draw_clock, "board": draw_board, "dossier": draw_dossier}
-_draw_new_kind_v4 = draw_new_kind
-
-
-def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa
-    k = ov["kind"]
-    if k in _V5_DRAW:
-        try:
-            _V5_DRAW[k](fr, sh, tl, t0, t1, a, ov)
-        except Exception as e:  # noqa
-            if not _VX.get("err_" + k):
-                _VX["err_" + k] = 1
-                log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:100]}")
-        return
-    return _draw_new_kind_v4(fr, sh, tl, t0, t1, a, ov)
-
-
-# ---- Gemini: the catalogue the model sees (what each device is FOR) and the validation of what it returns
-V5_CATALOG = """
-- network: {"w":i,"kind":"network","text_hi":"centre label (optional)","title":"SMALL TITLE (optional)","nodes":[{"label":"name 1-2 words","icon":"person|doc|money|box"},...2 to 5 nodes]} - the narrator explains WHO IS CONNECTED TO WHOM: a spy ring, contacts, a cover business with its buyers, a chain of people or money. Use the real names / roles from the narration.
-- board: {"w":i,"kind":"board","tags":["clue 1","clue 2","clue 3"]} - the narrator collects CLUES or evidence and joins them (investigation, "the pieces fit"): 3 to 5 short paper tags joined by a red string.
-- dossier: {"w":i,"kind":"dossier","title":"FILE / PASSPORT / ID (optional)","rows":[{"k":"NAME","v":"..."},{"k":"ROLE","v":"..."}],"stamp":"SECRET|APPROVED|REJECTED (optional)","tone":"red|green|blue"} - an identity, a file or a passport is shown: 2 to 4 typed rows, then a stamp. Only facts that the narration states.
-- stamp: {"w":i,"kind":"stamp","text_hi":"REJECTED|SELECTED|APPROVED|TOP SECRET|CAUGHT|GUILTY|FAKE|CONFIDENTIAL (1-2 words, capitals)","tone":"red|green|blue","sub":"date or note (optional)"} - a verdict or status is declared at that word (turned down, chosen, caught, secret, forged).
-- counter: {"w":i,"kind":"counter","n":31,"start":23,"text_hi":"TELEGRAMS"} - a COUNT of repeated events or people is spoken ("31 messages", "3 times", "9 agents"): the number counts up with its label.
-- thought: {"w":i,"kind":"thought","text_hi":"what the person thinks, max 8 words"} - a character THINKS, plans or remembers (not the narrator): a thought cloud.
-- hud: {"w":i,"kind":"hud"} - SURVEILLANCE: a camera, recorder, tracking, bugging or being watched: a camera view with REC, timecode and frame corners over the picture.
-- morse: {"w":i,"kind":"morse","text_hi":"DECODED MESSAGE IN CAPITALS (optional, max 22 letters)"} - a radio / telegraph / secret signal is sent: dots and dashes that turn into the message.
-- callout: {"w":i,"kind":"callout","items":[{"label":"object","fx":0.3,"fy":0.5},...2 to 4]} - the narrator LISTS objects, parts or tools that are visible in the picture: each gets a box, an arrow and a name (fx, fy = where it is in the picture, 0-1).
-- xlist: {"w":i,"kind":"xlist","items":["not this","not that"]} - the narrator says what a person did NOT do / avoided (a list of 2 to 4 "not"s): each is crossed with a red X.
-- clock: {"w":i,"kind":"clock","h":8,"m":30,"text_hi":"8:30 AM (optional)"} - a clock time, a deadline or time running out is spoken: the hands spin to that time (leave h and m out for "time is passing").
-"""
-V5_PLAYBOOK = """HOW TO EXPLAIN (choose the device that explains THAT sentence, never decoration): connections -> network; clues -> board; an ID / file -> dossier; a verdict or status -> stamp; a repeated count -> counter; a character's thought -> thought; being watched or recorded -> hud; a secret signal -> morse; a list of visible objects -> callout; things avoided -> xlist; time pressure -> clock. At most ONE of these per 8 seconds, and only when the sentence really says it."""
-
-_techniques_prompt_v4 = techniques_prompt
-
-
-def techniques_prompt(*a, **k):  # noqa
-    p = _techniques_prompt_v4(*a, **k)
-    if not V5_ON:
-        return p
-    mark = "Never invent facts or numbers."
-    add = "NEW DEVICES (same JSON item format, same rules: the item sits on the word index w where the narrator says it):\n" + V5_CATALOG + "\n" + V5_PLAYBOOK + "\n"
-    return p.replace(mark, add + mark, 1) if mark in p else p + "\n" + add
-
-
-def _v5_s(v, n=22):
-    return clean_short(v, n) if v else ""
-
-
-_parse_new_item_v4 = parse_new_item
-
-
-def parse_new_item(kind, it, w):  # noqa
-    if kind not in V5_KINDS:
-        return _parse_new_item_v4(kind, it, w)
-    txt = _v5_s(it.get("text_hi") or it.get("text"), 30)
-    base = {"w": w, "kind": kind, "text": txt}
-    if kind == "network":
-        nodes = []
-        for n_ in (it.get("nodes") or [])[:5]:
-            if isinstance(n_, dict):
-                ic = str(n_.get("icon") or "person")
-                nodes.append({"label": _v5_s(n_.get("label") or n_.get("label_hi"), 18), "icon": ic if ic in ("person", "doc", "money", "box") else "person"})
-        if len(nodes) < 2:
-            return None
-        base.update({"nodes": nodes, "title": _v5_s(it.get("title"), 24)})
-        return base
-    if kind == "board":
-        tags = [_v5_s(t_, 20) for t_ in (it.get("tags") or []) if t_][:5]
-        if len(tags) < 3:
-            return None
-        base["tags"] = tags
-        return base
-    if kind == "dossier":
-        rows = [{"k": _v5_s(r.get("k"), 12), "v": _v5_s(r.get("v"), 30)} for r in (it.get("rows") or []) if isinstance(r, dict) and r.get("v")][:4]
-        if len(rows) < 2:
-            return None
-        base.update({"rows": rows, "title": _v5_s(it.get("title"), 24), "stamp": _v5_s(it.get("stamp"), 14), "tone": str(it.get("tone") or "red") if str(it.get("tone")) in _STAMP_COL else "red"})
-        return base
-    if kind == "stamp":
-        if not txt:
-            return None
-        base.update({"tone": str(it.get("tone") or "red") if str(it.get("tone")) in _STAMP_COL else "red", "sub": _v5_s(it.get("sub"), 22)})
-        return base
-    if kind == "counter":
-        try:
-            n1 = float(it.get("n"))
-        except Exception:  # noqa
-            return None
-        if n1 < 2 or n1 > 100000000:
-            return None
-        base["n"] = n1
-        try:
-            base["start"] = float(it.get("start") or 0)
-        except Exception:  # noqa
-            base["start"] = 0.0
-        return base
-    if kind == "thought":
-        base["text"] = _v5_s(it.get("text_hi") or it.get("text"), 48)
-        return base
-    if kind in ("hud", "clock"):
-        if kind == "clock":
-            try:
-                base["h"] = float(it["h"])
-                base["m"] = float(it.get("m") or 0)
-            except Exception:  # noqa
-                base["h"] = None
-        return base
-    if kind == "morse":
-        base["text"] = re.sub(r"[^A-Z0-9 ]", "", str(it.get("text_hi") or it.get("text") or "").upper())[:22]
-        return base
-    if kind == "callout":
-        items = []
-        for c_ in (it.get("items") or [])[:4]:
-            if isinstance(c_, dict) and c_.get("label"):
-                rec = {"label": _v5_s(c_.get("label") or c_.get("label_hi"), 22)}
-                for k_ in ("fx", "fy"):
-                    try:
-                        rec[k_] = min(0.92, max(0.08, float(c_.get(k_))))
-                    except Exception:  # noqa
-                        pass
-                items.append(rec)
-        if len(items) < 2:
-            return None
-        base["items"] = items
-        return base
-    if kind == "xlist":
-        items = [_v5_s(x_, 26) for x_ in (it.get("items") or []) if x_][:4]
-        if len(items) < 2:
-            return None
-        base["items"] = items
-        return base
-    return None
-
-
-# ---------------------------------------------------------------------------- V5 playbook: the words of the story choose the technique (works without Gemini, runs before and with it)
-_V5_NUMV = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12, "तेरह": 13, "चौदह": 14,
-            "पंद्रह": 15, "पन्द्रह": 15, "सोलह": 16, "सत्रह": 17, "अठारह": 18, "उन्नीस": 19, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50}
-_V5_STAMPS = (
-    ("REJECTED", "red", {"ठुकरा", "ठुकराया", "ठुकराई", "खारिज", "रिजेक्ट", "नामंजूर", "नामंज़ूर", "अस्वीकार"}),
-    ("SELECTED", "green", {"चुना", "चुनी", "चुने", "सिलेक्ट", "चयनित", "स्वीकृत", "मंजूर", "मंज़ूर"}),
-    ("TOP SECRET", "red", {"गुप्त", "सीक्रेट", "टॉप"}),
-    ("CAUGHT", "red", {"गिरफ्तार", "गिरफ्तारी", "पकड़ा", "पकड़ी", "पकड़े"}),
-    ("GUILTY", "red", {"दोषी", "मुजरिम"}),
-    ("FAKE", "blue", {"नकली", "फर्जी", "फ़र्ज़ी", "जाली"}),
-)
-_V5_HUD = {"कैमरा", "कैमरे", "कैमरों", "रिकॉर्डर", "रिकॉर्डिंग", "निगरानी", "माइक्रोफोन", "माइक्रोफ़ोन", "सीसीटीवी", "ट्रैकिंग"}
-_V5_MORSE = {"मोर्स", "सिग्नल", "ट्रांसमिशन", "ट्रांसमीटर", "ट्रांसमिट", "टेलीग्राम"}
-_V5_THINK = {"सोचा", "सोचने", "सोचते", "सोचता", "सोचती", "योजना", "प्लान", "तरकीब"}
-_V5_NETW = {"नेटवर्क": "NETWORK", "गिरोह": "RING", "संपर्कों": "CONTACTS", "संपर्क": "CONTACTS"}
-_V5_COUNT_NOUNS = {"संदेश", "संदेशों", "टेलीग्राम", "बार", "जासूस", "जासूसों", "एजेंट", "एजेंटों", "सैनिक", "सैनिकों", "हमले", "हमलों", "मुलाकातें", "मुलाकातों", "पत्र", "चिट्ठियां",
-                   "चिट्ठियाँ", "गिरफ्तारियां", "गिरफ्तारियाँ", "बैठकें", "बैठकों", "कैदी", "जवान", "अधिकारी", "अधिकारियों", "देशों", "कंपनियां", "कंपनियाँ", "ट्रांसमिशन", "जगहों", "बम"}
-_V5_GAP = {"stamp": 150, "hud": 260, "morse": 300, "clock": 220, "counter": 170, "thought": 210, "network": 340, "social": 0}  # minimum words between two uses of the same technique
-
-
-def _v5_numval(t):
-    t = (t or "").translate(str.maketrans("०१२३४५६७८९", "0123456789")).replace(",", "")
-    if t.isdigit():
-        return int(t)
-    if re.fullmatch(r"\d+[.:]\d+", t):
-        return float(t.replace(":", "."))
-    return _V5_NUMV.get(t)
-
-
-def det_techniques_v5(scenes):
-    """Reads every sentence word by word and puts the technique that EXPLAINS that word on it (stamp on 'rejected', clock on '8:30 बजे', counter on
-    '31 संदेश', camera view on 'कैमरा', ...). Rate-limited per technique so that the video never turns into a showcase."""
-    n = {k: 0 for k in V5_KINDS}
-    last = {k: -10 ** 6 for k in V5_KINDS}
-    gw = 0
-    pos = {}  # (scene index) -> global word start
-    for si, sc in enumerate(scenes):
-        pos[si] = gw
-        gw += len((sc.get("narration_hi") or "").split())
-        for x in sc.get("items") or []:  # already placed (earlier pass / Gemini): their places count for the gaps, so nothing is added twice
-            if isinstance(x, dict) and x.get("kind") in V5_KINDS:
-                last[x["kind"]] = max(last[x["kind"]], pos[si] + int(x.get("w", 0)))
-    for si, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or not sc.get("wt") or si == 0:
-            continue
-        wds = sc["narration_hi"].split()
-        if len(wds) != len(sc["wt"]):
-            continue
-        have = sc.setdefault("items", [])
-
-        def add(rec, kind):
-            g = pos[si] + rec["w"]
-            if g - last[kind] < _V5_GAP.get(kind, 150) and g >= last[kind]:
-                return False
-            if any(isinstance(x, dict) and abs(x.get("w", -99) - rec["w"]) < 5 and x.get("kind") in NEW_KINDS for x in have):
-                return False
-            if any(isinstance(x, dict) and x.get("kind") in V5_KINDS and abs(x.get("w", -99) - rec["w"]) < 18 for x in have):  # one of the new devices per ~8 s
-                return False
-            have.append(rec)
-            last[kind] = g
-            n[kind] += 1
-            return True
-
-        for i, w_ in enumerate(wds):
-            t_ = _tw(w_)
-            if not t_:
-                continue
-            prev = _tw(wds[i - 1]) if i else ""
-            nxt = [_tw(x) for x in wds[i + 1:i + 6]]
-            for label, tone, keys in _V5_STAMPS:
-                if t_ in keys and not (label == "SELECTED" and t_ == "चुना" and prev in ("को", "ने")):
-                    add({"w": i, "kind": "stamp", "text": label, "tone": tone, "sub": ""}, "stamp")
-                    break
-            if t_ in _V5_HUD:
-                add({"w": i, "kind": "hud", "text": ""}, "hud")
-            if t_ in _V5_MORSE or (t_ == "रेडियो" and any(x in ("संदेश", "प्रसारण", "भेजा", "भेजे", "भेजना") for x in nxt)):
-                add({"w": i, "kind": "morse", "text": ""}, "morse")
-            if t_ in _V5_THINK:
-                add({"w": i, "kind": "thought", "text": ""}, "thought")
-            if t_ in _V5_NETW:
-                add({"w": i, "kind": "network", "text": "", "title": _V5_NETW[t_], "nodes": [{"label": "", "icon": "person"} for _ in range(5)]}, "network")
-            if t_ in ("घड़ी", "घड़ियां", "घड़ियाँ"):
-                add({"w": i, "kind": "clock", "text": "", "h": None}, "clock")
-            if t_.startswith("बजे") and i >= 1:
-                hv = _v5_numval(prev)
-                mm = 0
-                if i >= 2 and _tw(wds[i - 2]) in ("साढ़े", "साढे"):
-                    mm = 30
-                elif i >= 2 and _tw(wds[i - 2]) == "सवा":
-                    mm = 15
-                if isinstance(hv, (int, float)) and 1 <= hv <= 12:
-                    add({"w": i, "kind": "clock", "text": f"{int(hv)}:{mm:02d}", "h": float(hv), "m": float(mm)}, "clock")
-            if t_ in _V5_COUNT_NOUNS and i >= 1:
-                v = _v5_numval(prev)
-                if isinstance(v, (int, float)) and v >= 3:
-                    add({"w": i, "kind": "counter", "text": t_, "n": float(v), "start": 0.0}, "counter")
-    return n
-
-
-_det_techniques_v4 = det_techniques
-
-
-def det_techniques(scenes):  # noqa
-    n = _det_techniques_v4(scenes)
-    if V5_ON:
-        try:
-            n.update(det_techniques_v5(scenes))
-            social_pass(scenes)
-            ng = assign_v5_grades(scenes)
-            if ng:
-                log(f"colour looks from the words: {ng} scenes")
-        except Exception as e:  # noqa
-            log("V5 techniques skipped:", str(e)[:140])
-    return n
-
-
-def social_pass(scenes):
-    """Rotating subscribe / join badges (YouTube, WhatsApp, Instagram, X, Facebook), one every ~55 s on a picture scene, like the reference. Off unless SOCIAL_BADGES=1."""
-    if not (V5_ON and SOCIAL_BADGES):
-        return 0
-    nets = [k for k in ("wa", "ig", "x", "yt", "fb") if SOCIAL_HANDLES.get(k)]
-    if not nets or any(isinstance(x, dict) and x.get("kind") == "social" for sc in scenes for x in (sc.get("items") or [])):
-        return 0
-    t_acc, nxt_t, k, n = 0.0, 40.0, 0, 0
-    for sc in scenes:
-        wt = sc.get("wt") or []
-        if not wt:
-            continue
-        dur = wt[-1][1]
-        if sc.get("type") == "photo" and t_acc + dur * 0.5 >= nxt_t and dur >= 6.0:
-            w = max(0, len(wt) // 2 - 1)
-            net = nets[k % len(nets)]
-            sc.setdefault("items", []).append({"w": w, "kind": "social", "net": net, "text": SOCIAL_HANDLES[net]})
-            k += 1
-            n += 1
-            nxt_t += 55.0
-        t_acc += dur
-    return n
-
-# </V5>
 
 
 if __name__ == "__main__":
