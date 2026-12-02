@@ -902,6 +902,19 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-02T03:26:48+00:00",
+   "topic_en": "The 1984 Bhopal Gas Tragedy: The world's worst industrial disaster",
+   "title_hi": "भोपाल गैस त्रासदी: दुनिया की सबसे भयानक औद्योगिक आपदा",
+   "category": "story",
+   "style": "zoom",
+   "theme": "sunrise",
+   "mood": "tense",
+   "seconds": 120,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
