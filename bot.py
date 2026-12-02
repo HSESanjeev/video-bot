@@ -12086,7 +12086,7 @@ def _news_bg():
     return bg
 
 
-def _torn_mask(w, h, seed):
+def _r3_torn_mask(w, h, seed):
     key = ("torn", w, h, seed)
     m = _R2.get(key)
     if m is None:
@@ -12114,9 +12114,9 @@ def draw_paperframe(fr, sh, tl, t0, t1, a, ov):
     s = lerp(1.0, 0.72, q)
     pw, ph = int(W * s), int(H * s)
     pic = fr.resize((pw, ph), Image.BILINEAR).convert("RGBA")
-    mask = _torn_mask(pw, ph, 11)
+    mask = _r3_torn_mask(pw, ph, 11)
     paper = Image.new("RGBA", (pw + 24, ph + 24), (0, 0, 0, 0))
-    wm = _torn_mask(pw + 24, ph + 24, 12)
+    wm = _r3_torn_mask(pw + 24, ph + 24, 12)
     paper.paste(Image.new("RGBA", (pw + 24, ph + 24), (246, 242, 232, 255)), (0, 0), wm)
     paper.paste(pic, (12, 12), mask)
     paper = paper.rotate(-1.6, resample=Image.BICUBIC, expand=True)
@@ -12683,6 +12683,43 @@ def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (always on: the old
                 log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
         return
     return _r4_dnk_orig(fr, sh, tl, t0, t1, a, ov)
+
+
+# =========================================================================== V8d: safety nets - one failing overlay must never stop the whole video
+_SAFE_KINDS = set(ITEM_KINDS) - set(REF_BLOCK) - set(R2_KINDS) - set(_OLD_DRAW)   # kinds that always ran before the new techniques existed
+_r5_draw_ov_orig = draw_ov
+
+
+def draw_ov(fr, sh, tl, pal):  # noqa: F811
+    try:
+        return _r5_draw_ov_orig(fr, sh, tl, pal)
+    except Exception as e:  # noqa
+        k = str(((sh or {}).get("ov") or {}).get("kind") if isinstance(sh, dict) else "?")
+        if not _R2ERR.get("ov_" + k):
+            _R2ERR["ov_" + k] = 1
+            log(f"overlay {k} failed once and was skipped (video continues): {type(e).__name__} {str(e)[:160]}")
+        return None
+
+
+_r5_mpd_orig = make_photo_draw
+
+
+def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):  # noqa: F811
+    try:
+        return _r5_mpd_orig(sc, dur, speech_dur, ctx, events, pal)
+    except Exception as e:  # noqa
+        log(f"scene overlays failed ({type(e).__name__}: {str(e)[:160]}): retrying with the long-standing overlays only")
+    base = dict(sc)
+    items = [it for it in (sc.get("items") or []) if isinstance(it, dict) and it.get("kind") in _SAFE_KINDS and isinstance(it.get("w"), int)]
+    last = None
+    for attempt in (items, []):
+        try:
+            base["items"] = attempt
+            return _r5_mpd_orig(base, dur, speech_dur, ctx, events, pal)
+        except Exception as e2:  # noqa
+            last = e2
+            log(f"scene retry failed ({len(attempt)} overlays): {type(e2).__name__}: {str(e2)[:160]}")
+    raise last
 
 
 def pipeline():
