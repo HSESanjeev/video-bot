@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Hindi nature & science explainer video bot (v2).
+Hindi true-story video bot: every video is made on a story that is trending in India right now (real, documented cases).
 
 Flow:  topic -> research -> script (with visual plan) -> Hindi voice -> images
        -> animated explainer scenes + photo scenes -> subtitles -> thumbnail -> Telegram / YouTube
@@ -157,28 +157,13 @@ PALETTES = [
     {"name": "lavender", "top": (186, 166, 255), "bottom": (246, 240, 255), "accent": (255, 190, 10), "ink": (44, 22, 96)},
 ]
 
-CATEGORIES = [
-    ("earth_formation", "How the Earth, Moon, oceans and atmosphere formed"),
-    ("solar_system", "Sun, planets, moons, asteroids, comets and how they formed"),
-    ("stars_universe", "Stars, galaxies, black holes and the universe in simple terms"),
-    ("insects", "Ants, bees, termites, butterflies and other insects and how they live"),
-    ("wild_animals", "Behaviour and survival of wild animals (big cats, elephants, wolves, birds)"),
-    ("ocean_life", "Oceans, coral reefs, whales, sharks, deep-sea creatures"),
-    ("forests_plants", "Forests, trees, plants, fungi and how they survive and communicate"),
-    ("human_evolution", "How humans evolved, early humans, fire, tools, language, migration"),
-    ("natural_phenomena", "Volcanoes, earthquakes, aurora, lightning, monsoon, rainbows, tides"),
-    ("extinct_life", "Dinosaurs, mammoths, mass extinctions and ancient life"),
-    ("ecosystems", "Food chains, ecosystems, deserts, rivers, glaciers, seasons"),
-    ("animal_senses", "Amazing senses and abilities of animals (migration, echolocation, camouflage)"),
-]
-
-STYLES = [
-    ("sawaal", "Open with a mind-bending question and answer it step by step."),
+STYLES = [  # how the story is told (true-story channel)
+    ("shock", "Open inside the most shocking real moment of the story, then go back and tell how it began, step by step, and come back to that moment."),
     ("kahani", "Tell it as one flowing story along a timeline, from beginning to end."),
-    ("myth", "Start from a very common misconception, then reveal what science actually says."),
-    ("imagine", "Take the viewer on an 'imagine you are there' journey through the topic."),
-    ("countdown", "Present five surprising facts that build up to the most amazing one."),
-    ("zoom", "Start from the biggest scale and zoom in step by step to the smallest detail."),
+    ("investigation", "Tell it as an investigation: a question or a mystery first, then the real clues one by one, then what the records finally show."),
+    ("sawaal", "Open with a gripping question and answer it step by step with what the sources report."),
+    ("twist", "Build towards one surprising documented twist that changes how the viewer sees the whole story, and keep it for the end."),
+    ("person", "Follow one real person (hero or villain) through the story, scene by scene, and end with what happened to them."),
 ]
 
 VOICE_USED = ["edge"]
@@ -421,7 +406,7 @@ ITEM_KINDS = {"quote": 3.6, "bubble": 3.4, "note": 6.6, "place": 3.8, "year": 16
 ITEM_SLOT = {"quote": "N", "bubble": "A", "note": "N", "place": "N", "year": "N", "title": "N", "popup": "P", "person": "N", "stat": "N", "verdict": "P", "explain": "P", "srclist": "N", "action": "P", "name": "N", "feature": "P",
              "measure": "N", "qmark": "N", "lens": "N", "beforeafter": "N", "compare": "N", "mark": "N", "chart": "N", "tline": "N", "hl": "N", "sidelabel": "N", "bigtext": "N", "tab": "N", "glow": "N", "desk": "N"}
 
-DIRECTOR_RULES = """You are the DIRECTOR and senior film editor of a Hindi nature/science documentary (the polished "AI documentary explainer" style). The narration is ALREADY recorded. For each scene you get the narration words as index:word(second spoken). You decide what the viewer SEES and which editing technique is used at which exact word, so that even on mute the video explains everything.
+DIRECTOR_RULES = """You are the DIRECTOR and senior film editor of a Hindi true-story documentary (the polished "AI documentary explainer" style). The narration is ALREADY recorded. For each scene you get the narration words as index:word(second spoken). You decide what the viewer SEES and which editing technique is used at which exact word, so that even on mute the video explains everything.
 
 === STEP 1: READ THE MOMENT (do this silently for every scene) ===
 - WHAT is said: a subject (animal / place / object / phenomenon), a part of a subject, a movement, a number, a date, a quote, a real source or evidence, a comparison, a process, a mystery, a reveal.
@@ -570,13 +555,13 @@ def story_context(topic, story, script):
 {(story or script or '')[:2500]}
 Does this story happen among PEOPLE of a specific country / culture (a family, a village, a case, a historical event)? Answer with JSON only:
 {{"people": true or false, "country": "India", "adjective": "Indian", "region": "e.g. rural Uttar Pradesh village", "era": "e.g. 1980s", "look": "10-18 English words describing how every picture must look: architecture, clothes, objects, light, e.g. 'rural Indian village, mud-brick houses, hand pump, charpai, women in sarees, warm cinematic light, 1980s'"}}
-people=false for pure science / nature / space / animal topics.""", 0.1)
+people=false only when no person is involved in the story (a place, an animal, an object or a natural event).""", 0.1)
         if out.get("people") and str(out.get("adjective") or "").isascii() and out.get("adjective"):
             STORY_CTX.update({"on": True, "adj": str(out["adjective"])[:20], "look": str(out.get("look") or "")[:160],
                               "text": f"{out.get('country', '')} / {out.get('region', '')} / {out.get('era', '')}: {out.get('look', '')}"[:260]})
     except Exception as e:  # noqa
         log("story context failed:", str(e)[:100])
-    log("story context:", STORY_CTX["text"] or "none (science / nature topic)")
+    log("story context:", STORY_CTX["text"] or "none (no people in this story)")
     return STORY_CTX
 
 
@@ -1037,7 +1022,7 @@ SCENES:
                         rows_.append(f'S{i}.{k}: {sh["text_hi"]}')
             if not rows_:
                 continue
-            prompt = f"""Hindi narration phrases of a nature documentary (topic: {topic}). For every phrase in which the narrator describes a visible ACTION or MOVEMENT (walking, running, hunting, eating, drinking, flying, swimming, roaring, resting, flowing water, fire, spinning...), give the English stock-footage search "subject + exact action" (1-4 words) that shows EXACTLY that action by that subject: chalna = "lion walking", daudna = "lion running", pani peena = "lion drinking water". Skip phrases that describe no visible action (facts, numbers, places, ideas).
+            prompt = f"""Hindi narration phrases of a true-story documentary (topic: {topic}). For every phrase in which the narrator describes a visible ACTION or MOVEMENT (walking, running, hunting, eating, drinking, flying, swimming, roaring, resting, flowing water, fire, spinning...), give the English stock-footage search "subject + exact action" (1-4 words) that shows EXACTLY that action by that subject: chalna = "lion walking", daudna = "lion running", pani peena = "lion drinking water". Skip phrases that describe no visible action (facts, numbers, places, ideas).
 Return ONLY JSON: {{"clips":[{{"id":"S0.1","clip_en":"lion walking"}}]}}
 """ + "\n".join(rows_)
             try:
@@ -1727,42 +1712,10 @@ def is_dup(topic_en, done):
     return False
 
 
-def pick_topic(done):
-    cat_key, cat_desc = random.choice(CATEGORIES)
-    covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
-    prompt = f"""You plan videos for a Hindi nature & science documentary YouTube channel for general viewers in India.
-Category: {cat_desc}
-Suggest 8 NEW, specific video topics in this category. Each must be answerable clearly in 3-5 minutes,
-be genuinely interesting, and rest on well-established science (no myths, no unproven claims).
-Do NOT repeat or rephrase any of these already-covered topics: {json.dumps(covered, ensure_ascii=False)}
-Return JSON: [{{"topic_en": "...", "topic_hi": "..."}}]"""
-    try:
-        items = gemini_json(prompt, temperature=1.0)
-        for it in items:
-            t = (it.get("topic_en") or "").strip()
-            if t and not is_dup(t, done):
-                return cat_key, t, (it.get("topic_hi") or t)
-    except Exception as e:
-        log("Topic generation failed, using seed list:", e)
-    seeds = []
-    sp = ROOT / "topics_seed.txt"
-    if sp.exists():
-        for line in sp.read_text(encoding="utf-8").splitlines():
-            if "|" in line:
-                en, hi = [x.strip() for x in line.split("|", 1)]
-                if en and not is_dup(en, done):
-                    seeds.append((en, hi))
-    if not seeds:
-        raise RuntimeError("No new topic available")
-    en, hi = random.choice(seeds)
-    return "seed", en, hi
-
-
 # --------------------------------------------------------------------------- TRUE-STORY topics that really have trusted sources
-TOPIC_MODE = os.environ.get("TOPIC_MODE", "story")  # "story" = real documented stories with trusted sources (default); "science" = the old nature / science categories
-STORY_STYLE = TOPIC_MODE == "story" or bool(os.environ.get("CUSTOM_STORY", "").strip())  # the channel is a TRUE-STORY channel: every prompt below speaks about real documented stories
-CH_DESC = "Hindi true-story documentary (real, documented cases)" if STORY_STYLE else "Hindi nature & science explainer"
-FALLBACK_SCENE = "a dramatic cinematic scene from the story, natural light" if STORY_STYLE else "a dramatic cinematic nature scene"
+STORY_STYLE = True  # this is a TRUE-STORY channel (the old nature / science mode no longer exists): every prompt below speaks about real documented stories
+CH_DESC = "Hindi true-story documentary (real, documented cases)"
+FALLBACK_SCENE = "a dramatic cinematic scene from the story, natural light"
 REF_TECH_NAMES = {
     1: "camera: slow push-in", 2: "camera: pull-out", 3: "camera: pan left", 4: "camera: pan right", 5: "camera: tilt up", 6: "camera: tilt down",
     7: "camera: extreme close-up push", 8: "camera: handheld drift",
@@ -1787,7 +1740,6 @@ REF_CATALOGUE = (
 )
 
 if STORY_STYLE:
-    DIRECTOR_RULES = DIRECTOR_RULES.replace("a Hindi nature/science documentary", "a " + CH_DESC)
     _i0 = DIRECTOR_RULES.index("=== CATALOGUE of the 150 techniques")
     _i1 = DIRECTOR_RULES.index("TRANSITION (136-150):")
     DIRECTOR_RULES = DIRECTOR_RULES[:_i0] + REF_CATALOGUE + DIRECTOR_RULES[_i1:].replace("TRANSITION (136-150):", "TRANSITIONS (9-25), details:", 1)
@@ -1882,20 +1834,30 @@ def trusted_domains_wiki(topic_en):
         return set()
 
 
-TREND_SHARE = float(os.environ.get("TREND_SHARE", "0.6"))  # chance that a run first looks at what is trending in India (then falls back to the evergreen list)
+TREND_SHARE = float(os.environ.get("TREND_SHARE", "1"))  # share of the videos that are made on a topic trending in India RIGHT NOW (1 = every video)
+TREND_STRICT = os.environ.get("TREND_STRICT", "1") != "0"  # 1 = an old / evergreen story is NEVER used instead: when nothing trending can be verified the run stops with a message
 TREND_FEEDS = [
     "https://trends.google.com/trending/rss?geo=IN",
     "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/NATION?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/WORLD?hl=hi&gl=IN&ceid=IN:hi",
 ]
+TREND_FEEDS_MORE = [  # added on the second, wider try
+    "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=hi&gl=IN&ceid=IN:hi",
+    "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=hi&gl=IN&ceid=IN:hi",
+    "https://news.google.com/rss/headlines/section/topic/HEALTH?hl=hi&gl=IN&ceid=IN:hi",
+    "https://news.google.com/rss/search?q=when:2d&hl=hi&gl=IN&ceid=IN:hi",
+]
+TREND_KINDS = """a shocking real incident, an officer / pilot / journalist who stopped or exposed something, a crime or terror plot that was busted, a honey-trap / espionage / big scam / fraud,
+a strange or paranormal case with an explanation, a place or monument suddenly in the news, a disaster or rescue, a big business or technology collapse, scandal or breakthrough with real people behind it. It needs a clear beginning, middle and end, real names, dates and places, and must be documented by news agencies."""
+TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence."""
 
 
-def trending_headlines(limit=70):
+def trending_headlines(limit=70, more=False):
     """What India is searching / reading right now (Google Trends daily feed + Google News top stories): plain headlines, no Gemini needed."""
     import xml.etree.ElementTree as ET
     out = []
-    for url in TREND_FEEDS:
+    for url in TREND_FEEDS + (TREND_FEEDS_MORE if more else []):
         try:
             r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; story-video-bot/1.0)"}, timeout=20)
             if not r.ok:
@@ -1936,20 +1898,36 @@ def news_trusted_domains(topic):
     return found
 
 
-def pick_trending_topic(done):
-    """A topic that is trending now AND is a story of the channel's kind (shocking real incident, investigation, scam / honey-trap / espionage, paranormal case, a place in the news...)."""
-    heads = trending_headlines()
+def _verify_trending(items, done, min_orgs):
+    """Keep the candidate that is covered by the most DIFFERENT trusted organisations (news agencies first, Wikipedia as the second check)."""
+    best = None
+    for it in items if isinstance(items, list) else []:
+        t = (it.get("topic_en") or "").strip()
+        if not t or is_dup(t, done):
+            continue
+        orgs = news_trusted_domains(t)
+        if len(orgs) < min_orgs:
+            orgs = orgs | trusted_domains_wiki(t)
+        log(f"  trending candidate: {t[:70]} | trusted organisations found: {len(orgs)} {sorted(orgs)[:4]}")
+        if len(orgs) >= min_orgs and (best is None or len(orgs) > best[0]):
+            best = (len(orgs), t, it.get("topic_hi") or t)
+    return best
+
+
+def pick_trending_topic(done, relaxed=False):
+    """A topic that is trending now AND is a story of the channel's kind. relaxed=True is the second, wider try: more news sections, up to 8 picks, one trusted organisation is enough."""
+    heads = trending_headlines(110 if relaxed else 70, more=relaxed)
     if len(heads) < 3:
         log("trending: no headlines (feeds not reachable)")
         return None
+    log("TRENDING NOW in India (sample):", " | ".join(h[:55] for h in heads[:6]))
     covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
     prompt = f"""You choose topics for a Hindi true-story YouTube channel (gripping real stories told in simple spoken Hindi, 5-10 minutes).
 These are the headlines trending in India right now:
 {chr(10).join('- ' + h for h in heads)}
 
-Pick up to 5 that can become a STORY of this kind: a shocking real incident, an officer / pilot / journalist who stopped or exposed something, a crime or terror plot that was busted, a honey-trap / espionage / big scam,
-a strange or paranormal case with a scientific explanation, a place or monument suddenly in the news, a disaster or rescue. It needs a clear beginning, middle and end, real names, dates and places, and must be documented by news agencies.
-DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence.
+Pick up to {8 if relaxed else 5} that can become a STORY of this kind: {TREND_KINDS}
+{TREND_AVOID}
 Do not repeat or rephrase these already-covered topics: {json.dumps(covered, ensure_ascii=False)}
 Return ONLY JSON: [{{"topic_en": "specific English title with the name / place / year", "topic_hi": "the same in Hindi", "why": "one short line"}}]. Return [] if nothing fits."""
     try:
@@ -1957,31 +1935,64 @@ Return ONLY JSON: [{{"topic_en": "specific English title with the name / place /
     except Exception as e:  # noqa
         log("trending: Gemini could not choose (limit?):", str(e)[:90])
         return None
-    best = None
-    for it in items if isinstance(items, list) else []:
-        t = (it.get("topic_en") or "").strip()
-        if not t or is_dup(t, done):
-            continue
-        orgs = news_trusted_domains(t)
-        if len(orgs) < 2:
-            orgs = orgs | trusted_domains_wiki(t)
-        log(f"  trending candidate: {t[:70]} | trusted organisations found: {len(orgs)} {sorted(orgs)[:4]}")
-        if len(orgs) >= 2 and (best is None or len(orgs) > best[0]):
-            best = (len(orgs), t, it.get("topic_hi") or t)
+    best = _verify_trending(items, done, 1 if relaxed else 2)
     if best:
         log(f"trending topic chosen: {best[1]}")
         return "trending", best[1], best[2]
     return None
 
 
+def pick_trending_by_search(done):
+    """Third try (feeds unreachable or nothing fitted): Gemini with Google Search itself finds what India is talking about today."""
+    if not GEMINI_KEY or _GEM_LIMITED[0]:
+        return None
+    covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
+    prompt = f"""Use Google Search. Today is {time.strftime('%d %B %Y')}. Which news stories are people in India searching for and talking about RIGHT NOW (the last 48 hours)?
+From them pick up to 6 that can become a gripping true story of this kind: {TREND_KINDS}
+{TREND_AVOID}
+Do not repeat these already-covered topics: {json.dumps(covered, ensure_ascii=False)}
+Answer with exactly one line per story and nothing else, in this form:
+English title with name / place / year | Hindi title"""
+    try:
+        txt = gemini(prompt, search=True, temperature=0.3)[0]
+    except Exception as e:  # noqa
+        log("trending (search): Gemini could not answer:", str(e)[:90])
+        return None
+    items = []
+    for line in (txt or "").splitlines():
+        line = re.sub(r"^[\s\-\*\d\.\)]+", "", line).strip()
+        if "|" in line:
+            en, hi = [x.strip() for x in line.split("|", 1)]
+            if 8 <= len(en) <= 160:
+                items.append({"topic_en": en, "topic_hi": hi or en})
+    best = _verify_trending(items, done, 1)
+    if best:
+        log(f"trending topic chosen (web search): {best[1]}")
+        return "trending", best[1], best[2]
+    return None
+
+
 def pick_story_topic(done):
     if random.random() < TREND_SHARE:
-        try:
-            tr = pick_trending_topic(done)
+        for relaxed in (False, True):  # normal try, then a wider one
+            try:
+                tr = pick_trending_topic(done, relaxed)
+            except Exception as e:  # noqa
+                log("trending failed:", type(e).__name__, str(e)[:90])
+                tr = None
             if tr:
                 return tr
+        try:
+            tr = pick_trending_by_search(done)
         except Exception as e:  # noqa
-            log("trending failed:", type(e).__name__, str(e)[:90])
+            log("trending (search) failed:", type(e).__name__, str(e)[:90])
+            tr = None
+        if tr:
+            return tr
+        if TREND_STRICT:
+            log("trending: nothing could be verified right now. TREND_STRICT=1, so no old / evergreen story is used instead.")
+            return None
+        log("trending: nothing could be verified; an evergreen documented story is used (TREND_STRICT=0)")
     cat = random.choice(STORY_CATEGORIES)
     covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
     prompt = f"""You plan videos for a Hindi true-story YouTube channel for general viewers in India. The videos open inside the most shocking moment and are told in very simple spoken Hindi.
@@ -2023,12 +2034,13 @@ Return JSON: [{{"topic_en": "...", "topic_hi": "...", "organisations": ["names o
 
 
 def pick_topic_any(done):
-    if TOPIC_MODE == "story" and GEMINI_KEY:
-        r = pick_story_topic(done)
-        if r:
-            return r
-        log("No story with trusted sources was found: the normal science topic is used")
-    return pick_topic(done)
+    """The topic of a run = a story that is trending in India right now (Google Trends + Google News, checked against trusted sources)."""
+    if not GEMINI_KEY:
+        raise RuntimeError("GEMINI_API_KEY is missing: the bot needs it to choose a trending story")
+    r = pick_story_topic(done)
+    if r:
+        return r
+    raise RuntimeError("Abhi koi trending topic nahi mila jisse bharosemand sources (news agencies / Wikipedia) jude hon, ya Gemini ki limit lag gayi. Bot agle schedule par dobara koshish karega.")
 
 
 # --------------------------------------------------------------------------- research + script
@@ -2186,7 +2198,7 @@ def collect_sources(max_src=14, topic="", story=""):
         if len(SRC_LIST) >= max_src:
             break
         try:
-            r = requests.get(g["uri"], headers={"User-Agent": "Mozilla/5.0 (compatible; nature-video-bot/1.0)"}, timeout=25, allow_redirects=True)
+            r = requests.get(g["uri"], headers={"User-Agent": "Mozilla/5.0 (compatible; story-video-bot/1.0)"}, timeout=25, allow_redirects=True)
             if not r.ok or "html" not in r.headers.get("content-type", "html"):
                 continue
             h = r.text[:1_500_000]
@@ -2250,10 +2262,6 @@ def research(topic):
     """ARTICLE FIRST: three differently-angled web searches so that several REAL articles (NASA, Britannica, Smithsonian, universities, news) are found.
     The pages themselves are opened afterwards (collect_sources) and the story is written FROM their passages."""
     angles = [
-        "the key well-established scientific facts (origins, mechanisms, widely accepted figures with rounded numbers, the most surprising true facts)",
-        "the best explanatory articles (NASA, Smithsonian, National Geographic, Britannica, BBC, university pages) - what they say step by step",
-        "dates, numbers, places, named scientists / studies and any recent discovery that changed what we know",
-    ] if not STORY_STYLE else [
         "the verified facts of this real story: who, where, exactly when, and what happened step by step according to official records, investigators or researchers",
         "the best reports from trusted organisations (universities, Britannica, Wikipedia, BBC, Reuters, AP, national newspapers, government and museum pages) - what each one reports",
         "exact names, dates, places, numbers, quoted findings, what investigators concluded and which parts are still debated or unexplained",
@@ -2312,8 +2320,8 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT
 - Around 55% of the video add a short re-hook line ("लेकिन असली राज़ अभी बाक़ी है...") that is true to what follows.
 - NO recap, NO summary, NO call to subscribe/like/comment. The story simply ends on its last strong fact or an open, thought-provoking line; the video then fades out.
 - The viewer must truly UNDERSTAND the topic by the end: define every new term when first used, use one simple everyday analogy, go in a logical order.
-- Facts: only well-established science, rounded widely-accepted numbers. If something is debated say "वैज्ञानिकों का मानना है". Never invent names, dates, statistics or quotes. If unsure, leave it out.
-- Neutral on religion and politics; never mention or mock any belief. Say "वैज्ञानिक मान्यता के अनुसार" for origin topics.
+- Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
+- Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
 - Every scene has a "tone" for the narrator's voice: suspense, wonder, serious, excited or calm. Vary it with the content.
 
 VISUAL PLAN: the picture must TEACH and must match the exact words being spoken at that moment. Every scene has a "type":
@@ -2332,7 +2340,7 @@ VISUAL PLAN: the picture must TEACH and must match the exact words being spoken 
 STYLE TARGET = a real documentary: use type "photo" for at least 60% of ALL scenes and "sketch" for the explaining scenes, because every photo scene is edited word by word with real pictures, camera keyframes, maps, dates and source cards by the director. Cartoon-style explainer cards (merge, split, steps, compare, bars) look cheap: use "sketch" scenes instead whenever a point is a mechanism or process. STORYTELLING RULES (documentary craft, obey always): open IN THE MIDDLE OF A REAL MOMENT (a specific place, date and person or animal, one concrete image) before explaining anything; never start with "आज हम जानेंगे"/greetings/definitions. Build like a true-story film: a clear subject we care about -> what they wanted or faced -> rising tension with concrete facts -> one turning point (the surprising reveal, placed late) -> consequence -> a quiet, resonant last line (no recap, no moral lecture, no subscribe). Use concrete sensory details and numbers from the sources, short sentences (8-16 words), one idea per sentence, vary the rhythm (a very short sentence after a long one for impact). Calm, restrained, factual tone; no hype words (अद्भुत, ज़बरदस्त, शॉकिंग); never invent anything. PERMANENT TECHNIQUE RULES (never drop): the engine draws these on the spoken words, so WRITE narration that gives them something to show: (1) say real sizes / lengths / heights / depths / weights with a number and unit (measuring screen); (2) ask the viewer 2-4 real questions during the video ("आखिर ऐसा क्यों?") (question marks); (3) say a 'then vs now' or 'before vs after' of the same thing at least once; (4) compare two things with numbers at least once (comparison panel / chart); (5) tell 3-5 dated events in order at least once (timeline); (6) name two subjects together at least once (split screen, use one "multi" scene) and a journey or distance between two real places at least once (use one "map" scene); (7) say what is a myth and what is a fact at least once (cross / tick); (8) point at a tiny detail ('ध्यान से देखिए') at least once (magnifier); (9) end each scene on a short, clear sentence. Numbers must always be real, taken from the sources. Use "counter" only for one really striking number, "map" whenever places/routes are named (this is the preferred explainer), "kinetic" at most once (the re-hook). Photo scenes should have 22-40 words of narration (several different subjects/details per scene give the director more to show).
 Explainer, counter, bars and kinetic scenes need short narration (14-22 words). Explainer scenes also need "headline_hi" of 2-5 Hindi words shown on screen (e.g. "टक्कर से चाँद बना").
 Each explainer item has "label_hi" (1-3 Hindi words under the picture) and "prompt_en": a concrete, simple description of ONE clear subject on a plain background (e.g. "a young glowing blue-green Earth", "a Mars-sized rocky planet", "the grey cratered Moon"). No text or letters in any picture, no real people.
-Every scene also has "grade" (colour grading that fits the scene: warm for fire/desert/sunrise/early Earth, cool for ocean/ice/night/space, cinematic for dramatic reveals, vivid for lively nature and animals, dark for danger and mystery, dread for creepy/scary/dangerous night scenes (cold teal), bwred for shock, fear, anger or a dramatic turning point (black and white with red glow), redwash for violence or emergency, natural for calm facts) and "transition" (how the scene begins: fade = time passes or calm change, zoom = go closer into a detail, whip = fast energetic jump, wipe = new chapter or place, flash = big reveal or impact, cut = continuous action).
+Every scene also has "grade" (colour grading that fits the scene: warm for fire/desert/sunrise/memories, cool for ocean/ice/night, cinematic for dramatic reveals, vivid for lively scenes, dark for danger and mystery, dread for creepy/scary/dangerous night scenes (cold teal), bwred for shock, fear, anger or a dramatic turning point (black and white with red glow), redwash for violence or emergency, natural for calm facts) and "transition" (how the scene begins: fade = time passes or calm change, zoom = go closer into a detail, whip = fast energetic jump, wipe = new chapter or place, flash = big reveal or impact, cut = continuous action).
 "mood" of the whole video's background music: one of mystery, epic, wonder, calm, tense, life, space.
 """
 
@@ -2360,8 +2368,6 @@ if STORY_STYLE:  # true-story version of the rules (the reference channel: gripp
     SCRIPT_RULES = SCRIPT_RULES.replace("like an engaging documentary narrator. Short sentences. One idea per scene.", "like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.")
     SCRIPT_RULES = SCRIPT_RULES.replace("built on a TRUE surprising fact or question, does NOT reveal the answer, ends by promising it", "built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends, ends by promising it")
     SCRIPT_RULES = SCRIPT_RULES.replace("- The viewer must truly UNDERSTAND the topic by the end: define every new term when first used, use one simple everyday analogy, go in a logical order.", "- Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. \"वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार\").")
-    SCRIPT_RULES = SCRIPT_RULES.replace('- Facts: only well-established science, rounded widely-accepted numbers. If something is debated say "वैज्ञानिकों का मानना है". Never invent names, dates, statistics or quotes. If unsure, leave it out.', '- Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so (\"जांचकर्ताओं के अनुसार\", \"रिपोर्ट्स के मुताबिक\", \"गाँववालों का दावा था\"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.')
-    SCRIPT_RULES = SCRIPT_RULES.replace('- Neutral on religion and politics; never mention or mock any belief. Say "वैज्ञानिक मान्यता के अनुसार" for origin topics.', "- Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.")
     SCRIPT_RULES = SCRIPT_RULES + STORY_VOICE
 
 
@@ -2749,9 +2755,9 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
                 raise
     if FIXED_SEC:
         script = ensure_length(script, words, facts)
-    review = f"""You are (1) a careful {"fact-checking editor" if STORY_STYLE else "science editor"}, (2) a Hindi school teacher and (3) a documentary film editor.
-Improve this {"true-story" if STORY_STYLE else "explainer-video"} script JSON:
-- {"Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue." if STORY_STYLE else "Remove or soften any claim that is not widely accepted science; fix any factual doubt."}
+    review = f"""You are (1) a careful fact-checking editor, (2) a Hindi school teacher and (3) a documentary film editor.
+Improve this true-story script JSON:
+- Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
 - Keep scene 1 a truthful suspense hook (25-30 words, type "photo") that does not reveal the answer.
 - Check that every picture matches the words spoken at that moment (each shot's prompt_en must show exactly what its text_hi says; a merge scene must really show A and B combining into the result named in the narration; counter/bars numbers must be correct and round). Fix types/items/labels/headlines/shots where they do not teach.
@@ -3822,7 +3828,7 @@ STYLE_OBJ = ("single isolated object, centered, whole object visible, plain pure
 
 # --------------------------------------------------------------------------- REAL photo of the exact named thing (Wikipedia / Wikimedia Commons)
 IMG_CREDITS = []
-WIKI_UA = {"User-Agent": "nature-video-bot/1.0 (educational video project; https://github.com)"}
+WIKI_UA = {"User-Agent": "story-video-bot/1.0 (educational video project; https://github.com)"}
 BAD_TITLE = ("map", "diagram", "logo", "flag", "stamp", "drawing", "svg", "icon", "chart", "graph", "coat of arms", "poster", "cover", "screenshot",
              "illustration", "painting", "skeleton", "locator", "location", "plan of", "scheme", "emblem", "signature", "portrait of",
              "engraving", "woodcut", "lithograph", "etching", "sketch", "print ", "illustrated", "cartoon", "clipart", "caricature", "drawn", "manuscript", "newspaper", "book ")
@@ -8310,7 +8316,7 @@ def real_terrain_ground(pts, regs, CW, CH, to_px, lon_lat_of):
     names = []
     try:  # borders
         cc = requests.get(f"https://nominatim.openstreetmap.org/reverse?format=json&zoom=3&lat={pts[0][0]}&lon={pts[0][1]}",
-                          headers={"User-Agent": "nature-video-bot/1.0"}, timeout=25).json().get("address", {}).get("country_code", "").upper()
+                          headers={"User-Agent": "story-video-bot/1.0"}, timeout=25).json().get("address", {}).get("country_code", "").upper()
         iso = ISO3.get(cc)
         feats = None
         for lvl in ("ADM2", "ADM1"):
@@ -9455,7 +9461,7 @@ The same picture will be used in the style that fits the story best. The four st
  hero_right  = huge subject on the LEFT, 2-3 big Hindi words stacked on the RIGHT (first line yellow, others white) and a small caption line under them (e.g. "66 MILLION YEARS AGO...") - for dramatic / danger / extinction / disaster stories.
  top_title   = one clean white title across the TOP, a spectacular subject below - for origin / space / planet / big-picture stories.
  banner_zoom = a full-width yellow banner on top with a 5-8 word curiosity sentence (key words red), and a round magnified inset of one creepy / surprising DETAIL joined by a line - for mystery / hidden / shocking-detail stories.
- doc_tag     = small white tag + two huge words (yellow + white) at the right and a green corner banner - for calm nature / wildlife / documentary stories.
+ doc_tag     = small white tag + two huge words (yellow + white) at the right and a green corner banner - for calm documentary stories.
 Return ONLY JSON:
 {{"subject_en": "the single real subject the story is about (e.g. Tyrannosaurus rex, Earth, Amazon anaconda)",
  "photo_prompt_en": "ONE clear ultra-detailed photorealistic image of that subject: a single large sharp subject, dramatic cinematic lighting, a vivid colour scene around it; subject large on the left-centre of the frame with calmer darker space on the right and a little space above; no text, no letters, no watermark, no logo, no person's face",
@@ -9977,7 +9983,7 @@ def cast_build(topic, story, script):
     """One Gemini call: the visual bible of the story. Does nothing unless the story is about people (STORY_CTX) and a Gemini key exists."""
     CAST.update({"on": False, "style": "", "chars": {}, "locs": {}, "refs": {}, "gem_dead": False, "gem_fail": 0, "gem_ok": 0})
     if not (CAST_ON and GEMINI_KEY and (STORY_CTX.get("on") or STORY_STYLE)):
-        log("cast: off (science / nature topic, or CAST=0)")
+        log("cast: off (CAST=0, or no people in this story)")
         return CAST
     text = (story or "").strip() or " ".join(sc["narration_hi"] for sc in script["scenes"])
     prompt = f"""A true-story documentary will be illustrated with AI pictures. To keep EVERY picture consistent (same people, same village), write the VISUAL BIBLE once.
