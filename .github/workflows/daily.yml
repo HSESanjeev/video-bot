@@ -112,8 +112,9 @@ jobs:
           LOCAL_SD_EMERGENCY: ${{ vars.LOCAL_SD_EMERGENCY || '90' }}   # pictures the runner paints itself once the cloud picture quota is used up
           IMAGE_ABORT_PCT: ${{ vars.IMAGE_ABORT_PCT || '0' }}            # 0 = the video is ALWAYS made, even if many pictures are missing; 35 = the old rule (cancel)
           # TRUE-STORY channel (reference-video look). Change a Variable only if you want to go back:
-          #   TOPIC_MODE = story (real documented stories with trusted sources) | science (the old nature / science topics)
-          TOPIC_MODE: ${{ vars.TOPIC_MODE || 'story' }}
+          #   Every video is a TRUE STORY on a topic that is trending in India right now (Google Trends + Google News, checked against trusted sources)
+          TREND_SHARE: ${{ vars.TREND_SHARE || '1' }}           # 1 = every video is made on a trending topic (0.5 = half of them)
+          TREND_STRICT: ${{ vars.TREND_STRICT || '1' }}         # 1 = never fall back to an old / evergreen story: if nothing trending can be verified, the run stops with a Telegram message
           CAST: ${{ vars.CAST || '1' }}                         # 1 = same people / same village in every picture (AI-only pictures for stories)
           TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = source cards only from trusted organisations
           STRICT_SOURCES: ${{ vars.STRICT_SOURCES || '1' }}     # 1 = a source card only when its text supports what the narrator says
