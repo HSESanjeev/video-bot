@@ -1,7 +1,4 @@
 {
- "layout": "bottom",
- "accent": 2,
- "styles": [
-  "doc_tag"
- ]
+ "layout": "side",
+ "accent": 0
 }
