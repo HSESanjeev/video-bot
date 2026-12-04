@@ -941,6 +941,19 @@
    "voice": "edge (Gemini voice f",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-04T03:29:20+00:00",
+   "topic_en": "The Rise and Crisis of SpiceJet: How India's Budget Airline Crashed Into Turmoil",
+   "title_hi": "स्पाइसजेट की उड़ान और संकट: एक भारतीय एयरलाइन का सच",
+   "category": "trending",
+   "style": "twist",
+   "theme": "sunrise",
+   "mood": "tense",
+   "seconds": 52,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
