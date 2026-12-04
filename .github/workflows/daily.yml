@@ -125,6 +125,9 @@ jobs:
           SOCIAL_PLATFORMS: ${{ vars.SOCIAL_PLATFORMS || 'whatsapp,instagram,youtube,facebook,x' }}
           SOCIAL_EVERY: ${{ vars.SOCIAL_EVERY || '75' }}        # seconds between two social badges
           TEASER_TEXT: ${{ vars.TEASER_TEXT || 'आगे देखिए' }}    # tiny 'coming up next' tag during the first minute ('-' = off)
+          R2_DENSE: ${{ vars.R2_DENSE || '2.6' }}               # longest pause (seconds) without an overlay animation: a longer pause gets a filler animation on a spoken word (0 = off)
+          R2_LEAD: ${{ vars.R2_LEAD || '0.28' }}                # an overlay starts this many seconds before its word so it is fully there when the word is spoken
+          R2_TAIL: ${{ vars.R2_TAIL || '1.5' }}                 # a short overlay may stay this many seconds after its word has ended
         run: |
           if [ "${{ github.event.inputs.mode }}" = "check" ]; then
             python bot.py --check
