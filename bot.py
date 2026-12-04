@@ -8008,7 +8008,7 @@ def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):
             if (REF_ONLY and it["kind"] in REF_BLOCK) or (REF_ONLY and it["kind"] == "name" and not name_ok(it.get("text"))) or it["kind"] not in ITEM_KINDS or (it["kind"] in ("explain", "action", "feature") and it.get("png_img") is None) or (it["kind"] == "beforeafter" and it.get("img2") is None):
                 continue
             w_ = min(it["w"], len(wt_) - 1)
-            t0_ = max(0.1, wt_[w_][0] - 0.08)
+            t0_ = max(0.1, wt_[w_][0] - (R2_LEAD if REF2 else 0.08))
             if it.get("at_end"):
                 t0_ = max(0.1, dur - ITEM_KINDS[it["kind"]] - 0.3)
             items.append({"t0": t0_, "t1": min(dur - 0.1, t0_ + (it.get("span") or ITEM_KINDS[it["kind"]])), "span": it.get("span") or ITEM_KINDS[it["kind"]], "slot": ITEM_SLOT[it["kind"]], "it": it,
@@ -8019,7 +8019,7 @@ def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):
         for x_ in items:
             x_["ps"]["dur"] = max(0.4, x_["t1"] - x_["t0"])
             if x_["it"]["kind"] in ("verdict", "explain", "person", "stat", "action", "feature", "name", "qmark", "compare", "chart", "hl"):
-                events.append((x_["t0"], "pop", 0.6))
+                events.append((x_["t0"] + (0.22 if REF2 else 0.0), "pop", 0.6))
 
     def draw(t):
         idx = 0
@@ -11813,7 +11813,7 @@ def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):  # noqa: F811
                     if isinstance(it, dict) and it.get("kind") in R2_SFX:
                         w = min(int(it.get("w", 0)), len(wt) - 1)
                         nm, g = R2_SFX[it["kind"]]
-                        events.append((max(0.1, wt[w][0] - 0.08), nm, g))
+                        events.append((max(0.1, wt[w][0]), nm, g))
         except Exception:  # noqa
             pass
     return d
@@ -12689,6 +12689,205 @@ def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (always on: the old
                 log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
         return
     return _r4_dnk_orig(fr, sh, tl, t0, t1, a, ov)
+
+
+# =========================================================================== V8e: something moves every 3-4 seconds, and every animation starts ON its word
+# - R2_LEAD : an overlay starts this much before its word, so it is fully visible-in exactly when the word is spoken
+# - R2_TAIL : a short helper may stay about 1-2 s after its word has ended and then goes (never much longer)
+# - R2_DENSE: longest allowed pause without any overlay animation; a gap longer than this gets a filler animation placed on a real word of that moment
+#             (red brush tag on the spoken noun / big kinetic word / highlight bar with the spoken phrase)
+R2_LEAD = float(os.environ.get("R2_LEAD", "0.28"))
+R2_TAIL = float(os.environ.get("R2_TAIL", "1.5"))
+R2_DENSE = float(os.environ.get("R2_DENSE", "2.6"))
+if REF2:
+    ITEM_KINDS["kword"] = 2.8
+    ITEM_SLOT["kword"] = "N"
+    ITEM_PRI["kword"] = 3
+    ITEM_MIN["kword"] = 1.8
+    OV_MAXT["kword"] = 3.8
+    DRAW_LAYER["kword"] = 3
+    R2_KINDS = tuple(R2_KINDS) + ("kword",)
+    V2_KINDS = tuple(V2_KINDS) + ("kword",)
+    NEW_KINDS = tuple(NEW_KINDS) + ("kword",)
+    ON_PHOTO = set(ON_PHOTO) | {"kword"}
+    QUICK_KINDS = set(QUICK_KINDS) | {"kword"}
+    R2_SFX["kword"] = ("pop", 0.5)
+    for _k, _v in {"tag": 1.8, "stamp": 1.8, "icon": 1.8, "count": 2.2, "thought": 2.2, "tbubble": 2.2, "clock": 2.0}.items():
+        ITEM_MIN[_k] = min(ITEM_MIN.get(_k, _v), _v)  # short helpers may leave 1-2 s after their word
+
+
+def draw_kword(fr, sh, tl, t0, t1, a, ov):
+    """The spoken key word slams onto the picture in big letters with a yellow underline that sweeps under it (reference: SPY, CRACKDOWN, FAILURE, RESIGNED)."""
+    text = str((ov.get("it") or {}).get("text") or "").strip()
+    if not text:
+        return
+    q = _rp(tl, t0, 0.32)
+    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
+    lab = _r2txt(text, int(H * 0.12), (255, 255, 255), stroke=6, stroke_fill=(190, 20, 34), max_w=int(W * 0.46))
+    cx, cy = ov_spot(sh, lab, [(W * 0.27, H * 0.21), (W * 0.73, H * 0.21)])
+    s = 1.0 + 0.9 * (1 - e_out(q))
+    r = lab.rotate(-3, resample=Image.BICUBIC, expand=True)
+    put(fr, r, cx, cy, s, min(1.0, q * 2) * out)
+    u = e_out(_rp(tl, t0 + 0.25, 0.4))
+    if u > 0.02:
+        d = ImageDraw.Draw(fr, "RGBA")
+        y = cy + lab.height * 0.50
+        d.line([(cx - lab.width * 0.5, y), (cx - lab.width * 0.5 + lab.width * u, y - 4)], fill=(255, 214, 64, int(255 * out)), width=9)
+
+
+_R2_DRAW["kword"] = draw_kword
+_r6_zones_orig = item_zones
+
+
+def item_zones(it):  # noqa: F811
+    if REF2 and it.get("kind") == "kword":
+        return {"KW"}
+    return _r6_zones_orig(it)
+
+
+HI_STOP = set("""है हैं था थी थे हो हुआ हुई हुए गया गई गए और या कि की का के को से में पर ने तो भी ही यह वह इस उस जो जब तब कर कहा एक दो तीन लेकिन फिर अब कुछ सब बहुत उन उनके उसके उसकी अपने अपनी साथ लिए
+बाद पहले रहा रही रहे वाला वाली वाले कोई किसी जिसे जिस जहाँ वहाँ यहाँ वहां यहां क्या क्यों कैसे बस तक इन इनके उनकी उनका अगर मगर""".split())
+_VERB_END = re.compile(r"(ता|ती|ते|या|ये|ना|गा|गी|गे|कर|रहा|रही|रहे|ाया|ाए)$")
+
+
+def _salient(tok):
+    t = _nk(_tw(tok))
+    if not t or t in HI_STOP or len(t) < 3 or re.fullmatch(r"[०-९0-9.,]+", t) or _VERB_END.search(t):
+        return 0
+    return len(t)
+
+
+R2_TAIL_KINDS = {"tag": 1, "stamp": 1, "icon": 1, "count": 2, "thought": None, "tbubble": None, "clock": 1, "kword": 1, "hl": None, "qmark": 1, "mark": 1, "measure": 2, "bigtext": 2}
+
+
+def ref2_sync(scenes):
+    """Every short helper lasts from its word until about R2_TAIL seconds after the word (or the phrase) has ended."""
+    n = 0
+    for sc in scenes:
+        wt = sc.get("wt")
+        if not wt or not isinstance(sc.get("items"), list):
+            continue
+        for it in sc["items"]:
+            k = it.get("kind") if isinstance(it, dict) else None
+            if k not in R2_TAIL_KINDS or it.get("span") or it.get("at_end"):
+                continue
+            w0 = min(int(it.get("w", 0)), len(wt) - 1)
+            nw = R2_TAIL_KINDS[k] or max(1, len(str(it.get("text") or "").split()))
+            w1 = min(w0 + nw - 1, len(wt) - 1)
+            span = (float(wt[w1][1]) - float(wt[w0][0])) + R2_TAIL + R2_LEAD
+            lo = max(2.2, ITEM_MIN.get(k, 2.0))
+            hi = ITEM_KINDS.get(k, 4.0) + 0.4
+            it["span"] = round(max(lo, min(hi, span)), 2)
+            n += 1
+    return n
+
+
+def _intervals(sc, t0):
+    """Overlay animations of a scene as absolute (start, end) intervals (the teaser is only a background tag and does not count)."""
+    out = []
+    wt = sc.get("wt") or []
+    for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
+        if not isinstance(it, dict) or it.get("kind") in ("teaser",) or it.get("kind") not in ITEM_KINDS or not wt:
+            continue
+        a = t0 + float(wt[min(int(it.get("w", 0)), len(wt) - 1)][0])
+        b = a + min(float(it.get("span") or ITEM_KINDS[it["kind"]]), OV_MAXT.get(it["kind"], 4.2)) - R2_LEAD
+        out.append((a, b))
+    return out
+
+
+def ref2_density(scenes):
+    """Reference rhythm: something is always moving. Any pause longer than R2_DENSE seconds gets one filler animation on a word that is spoken right then."""
+    if R2_DENSE <= 0:
+        return {}
+    n = {"tag": 0, "kword": 0, "hl": 0}
+    t0s = _scene_t0s(scenes)
+    rot = ["tag", "kword", "hl", "tag", "kword", "tag"]
+    ri = [0]
+    slot = [0]
+    cover_end = 0.0
+    for si, sc in enumerate(scenes):
+        dur = float(sc.get("dur") or 8.0)
+        t0 = t0s[si]
+        if sc.get("type") != "photo" or not sc.get("wt") or len(sc["wt"]) != len(sc["narration_hi"].split()):
+            cover_end = t0 + dur  # maps, counters, split screens move by themselves
+            continue
+        wt = sc["wt"]
+        wds = sc["narration_hi"].split()
+        have = sc.setdefault("items", [])
+        used = {x.get("w") for x in have if isinstance(x, dict)}
+        iv = sorted(_intervals(sc, t0))
+        end_scene = t0 + dur - 0.6
+
+        def fill(target):
+            """one filler at the first spoken word at/after `target` (absolute seconds); returns the time it covers up to, or None"""
+            loc = target - t0
+            cand = []
+            for reach in (1.3, 2.6, 4.0):  # look a little further ahead when no word fits (long words, pauses)
+                cand = [i for i in range(len(wt)) if loc <= float(wt[i][0]) <= loc + reach and i not in used and float(wt[i][0]) + 0.9 <= dur - 0.1]
+                if cand:
+                    break
+            if not cand:
+                return None
+            kind = rot[ri[0] % len(rot)]
+            best = max(cand, key=lambda i: (_salient(wds[i]), -i))
+            if _salient(wds[best]) == 0:
+                kind = "hl" if kind != "hl" else "kword"
+                best = cand[0]
+            rec = None
+            if kind == "hl":
+                ph = [x.strip(" ,.।;:-—?!\"'“”") for x in wds[best:best + 4]]
+                text = " ".join(x for x in ph if x)
+                if len(text.split()) >= 2:
+                    rec = {"w": best, "kind": "hl", "text": text, "ci": ri[0] % 3}
+                else:
+                    kind = "tag"
+            if rec is None:
+                word = wds[best].strip(" ,.।;:-—?!\"'“”")
+                if not word:
+                    return None
+                kind = kind if kind in ("tag", "kword") else "tag"
+                rec = {"w": best, "kind": kind, "text": word}
+                if kind == "tag":
+                    rec["slot"] = slot[0] % 4
+                    slot[0] += 1
+            ri[0] += 1
+            have.append(rec)
+            used.add(best)
+            n[rec["kind"]] += 1
+            return min(t0 + float(wt[best][0]) + 2.0, t0 + dur - 0.1)
+
+        cur = cover_end
+        for (a, b) in iv:
+            while a - cur > R2_DENSE:
+                e = fill(max(cur, t0) + (0.15 if cur < t0 else 0.6))
+                if e is None:
+                    break
+                cur = e
+            cur = max(cur, b)
+        while end_scene - cur > 1.8:  # the pause is measured across scene borders, so the end of a scene is filled earlier
+            e = fill(max(cur, t0) + (0.15 if cur < t0 else 0.6))
+            if e is None:
+                break
+            cur = e
+        cover_end = max(cur, cover_end)
+        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
+    return n
+
+
+_r6_pass_orig = ref2_pass
+
+
+def ref2_pass(scenes, topic=""):  # noqa: F811
+    st = _r6_pass_orig(scenes, topic)
+    if not REF2:
+        return st
+    for name, fn in (("density", lambda: ref2_density(scenes)), ("sync", lambda: ref2_sync(scenes))):
+        try:
+            st[name] = fn()
+        except Exception as e:  # noqa
+            log(f"ref2 {name} failed:", type(e).__name__, str(e)[:100])
+    log("reference-2 rhythm: filler animations", st.get("density"), "| timed to their words:", st.get("sync"))
+    return st
 
 
 # =========================================================================== V8d: safety nets - one failing overlay must never stop the whole video
