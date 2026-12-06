@@ -58,8 +58,6 @@ jobs:
             curl -fsSL --retry 2 -o "fonts/$(basename $f)" "$B/$f" || echo "font $f not downloaded"
           done
           ls -la fonts
-          # real world-map coastlines for map scenes (if this fails the bot uses simple built-in outlines)
-          curl -fsSL --retry 2 -o land.json https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson || echo "map data not downloaded"
 
       - name: Local AI pictures (free, no quota) - only used when Cloudflare is out of quota
         if: github.event.inputs.mode != 'voices'
@@ -98,7 +96,9 @@ jobs:
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'auto' }}
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
-          VOICE_SPEED: ${{ vars.VOICE_SPEED || '1.12' }}   # voice speed: 1.12 = reference narrator (220 words/min); higher = faster, lower = slower
+          # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
+          VOICE_SPEED: ${{ vars.VOICE_SPEED || '1.0' }}
+          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '0.9' }}   # length (seconds) of the camera-move transition between two pictures; 0 = plain cut
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
           UPLOAD_MODE: ${{ vars.UPLOAD_MODE || 'telegram' }}
@@ -106,7 +106,7 @@ jobs:
           VIDEO_SECONDS: ${{ github.event.inputs.video_seconds || vars.VIDEO_SECONDS || vars.TEST_SECONDS || '600' }}
           # your own topic or full story (Variable CUSTOM_STORY). Value 0 or empty = automatic topic as usual
           CUSTOM_STORY: ${{ github.event.inputs.custom_story || vars.CUSTOM_STORY }}
-          # speed guards (the job is cancelled after 240 min): optional Gemini calls pause when Gemini is slow, picture work stops early
+          # speed guards (the job is cancelled after 350 min): optional Gemini calls pause when Gemini is slow, picture work stops early
           OPTIONAL_LLM_MAX: ${{ vars.OPTIONAL_LLM_MAX || '150' }}
           LOCAL_SD_MAX: ${{ vars.LOCAL_SD_MAX || '30' }}
           LOCAL_SD_EMERGENCY: ${{ vars.LOCAL_SD_EMERGENCY || '90' }}   # pictures the runner paints itself once the cloud picture quota is used up
@@ -116,18 +116,7 @@ jobs:
           TREND_SHARE: ${{ vars.TREND_SHARE || '1' }}           # 1 = every video is made on a trending topic (0.5 = half of them)
           TREND_STRICT: ${{ vars.TREND_STRICT || '1' }}         # 1 = never fall back to an old / evergreen story: if nothing trending can be verified, the run stops with a Telegram message
           CAST: ${{ vars.CAST || '1' }}                         # 1 = same people / same village in every picture (AI-only pictures for stories)
-          TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = source cards only from trusted organisations
-          STRICT_SOURCES: ${{ vars.STRICT_SOURCES || '1' }}     # 1 = a source card only when its text supports what the narrator says
-          # reference-2 techniques (stamps, tags, REC view, icons, counters, thought clouds, typing bubbles, network / pinboard / radar / clock, 7 new transitions, 3 new grades)
-          REF_ONLY: ${{ vars.REF_ONLY || '0' }}                  # 0 = every earlier technique (mark, hl, srclist, stat, measure, chart, qmark, compare, tline ...) runs together with the new ones; 1 = the old restricted mode
-          REF2: ${{ vars.REF2 || '1' }}                         # 1 = on (chosen from the words of the story); 0 = off, the video is then exactly as before
-          SOCIAL_HANDLE: ${{ vars.SOCIAL_HANDLE }}              # e.g. @mychannel : switches on the 'JOIN US ON ...' badges (empty = no badges)
-          SOCIAL_PLATFORMS: ${{ vars.SOCIAL_PLATFORMS || 'whatsapp,instagram,youtube,facebook,x' }}
-          SOCIAL_EVERY: ${{ vars.SOCIAL_EVERY || '75' }}        # seconds between two social badges
-          TEASER_TEXT: ${{ vars.TEASER_TEXT || 'आगे देखिए' }}    # tiny 'coming up next' tag during the first minute ('-' = off)
-          R2_DENSE: ${{ vars.R2_DENSE || '2.6' }}               # longest pause (seconds) without an overlay animation: a longer pause gets a filler animation on a spoken word (0 = off)
-          R2_LEAD: ${{ vars.R2_LEAD || '0.28' }}                # an overlay starts this many seconds before its word so it is fully there when the word is spoken
-          R2_TAIL: ${{ vars.R2_TAIL || '1.5' }}                 # a short overlay may stay this many seconds after its word has ended
+          TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = facts only from trusted organisations
         run: |
           if [ "${{ github.event.inputs.mode }}" = "check" ]; then
             python bot.py --check
