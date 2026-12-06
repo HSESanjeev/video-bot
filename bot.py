@@ -2,20 +2,18 @@
 """
 Hindi true-story video bot: every video is made on a story that is trending in India right now (real, documented cases).
 
-Flow:  topic -> research -> script (with visual plan) -> Hindi voice -> images
-       -> animated explainer scenes + photo scenes -> subtitles -> thumbnail -> Telegram / YouTube
+Flow:  topic -> research -> script -> Hindi voice (natural, no effects) -> one picture / clip per spoken sentence
+       -> plain video (the camera keeps moving from one picture into the next) + music -> thumbnail -> Telegram / YouTube
 
 Modes:
   python bot.py              full run (one video)
   python bot.py --check      health check of all keys / services (sends result to Telegram)
-  python bot.py --selftest   offline build test (no internet, fake art)
+  python bot.py --voices     send short samples of the available voices to Telegram
+  python bot.py --selftest   offline build test (no internet, fake art, fake voice)
 
-Scene types in the script:
-  photo    one full-screen image with slow camera move
-  merge    A + B slide together, collide, and C is born
-  split    one thing breaks into two parts
-  steps    3-4 stages appear one by one with arrows (timeline, life cycle, evolution)
-  compare  A vs B side by side
+The video has only ONE editing technique: the seamless camera-move transition between two pictures (push-in / whip-pan / tilt with motion blur).
+No overlays, labels, source cards, maps, colour grades, film effects, sound effects or burned-in subtitles. Only pictures / stock clips that match the spoken sentence, the voice and quiet music.
+The voice is the plain TTS voice: no equaliser, compressor, echo, loudness processing. Only its SPEED is set (variable VOICE_SPEED).
 """
 import asyncio
 import base64
@@ -27,7 +25,7 @@ import math
 import os
 import random
 
-BOT_VERSION = "round-13 reference-only true-story bot + reference-2 techniques"
+BOT_VERSION = "round-14 plain video: no editing techniques, natural voice with speed variable"
 import re
 import shutil
 import subprocess
@@ -46,31 +44,36 @@ ROOT = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("WORK_DIR", str(ROOT / "work")))
 STATE = ROOT / "state"
 DONE_FILE = STATE / "done.json"
-LICENSE_FILE = STATE / "license_log.json"
 WPM_FILE = STATE / "wpm.json"
 
 W, H, FPS = 1280, 720, 30
+
+# ------------------------------------------------------------------ voice (natural, no effects; only the speed is set)
 VOICE = os.environ.get("TTS_VOICE", "hi-IN-MadhurNeural")
-TTS_RATE = os.environ.get("TTS_RATE", "+8%")
-# SPEED ONLY: the whole narration is brought to the speaking speed of the 10-minute reference narrator (Hindi words per minute, pauses included).
-# The voice is spoken in ONE request (one voice) and only its speed is corrected - no pitch change, no extra effect.
-VOICE_SPEED = min(1.35, max(0.9, float(os.environ.get("VOICE_SPEED") or "1.12")))  # your Variable VOICE_SPEED: 1.12 = the reference narrator's speed (220 words/min); higher = faster, lower = slower
-VOICE_WPM = float(os.environ.get("VOICE_WPM") or (220.0 * VOICE_SPEED / 1.12))  # optional: a speed in words/min instead (then VOICE_SPEED is ignored)
-VOICE_FX_ON = os.environ.get("VOICE_FX_ON", "1") != "0"  # 0 = no equaliser/compressor/echo at all (dry voice)
+# VOICE_SPEED comes from the GitHub Variable VOICE_SPEED: 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower.
+VOICE_SPEED = min(1.6, max(0.7, float(os.environ.get("VOICE_SPEED") or "1.0")))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
     "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
-    "telling a gripping true story to a friend late at night, like a top Hindi YouTube mystery narrator: warm, natural, conversational and full of real emotion. "
-    "Let the feeling follow the story: curious and calm at the start, quieter and slower with a hint of dread at eerie moments, a short pause before a shocking reveal, "
-    "tension and intensity at the climax, soft sadness or wonder where it fits. Natural rise and fall of intonation in every sentence, never flat or robotic, "
+    "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
+    "Natural rise and fall of intonation in every sentence, never flat or robotic, "
     "never shouting, never acting out different characters, no sudden change of voice"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Charon")
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
     "GEMINI_TTS_MODELS", "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
-WPM = float(os.environ.get("WPM_ESTIMATE", "220"))  # spoken Hindi words per minute: about 220 words are one minute of video (measured by the owner)
-WPM_MIN, WPM_MAX = 190.0, 250.0  # a saved value outside this range comes from a odd short test video and is ignored
+GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "110")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
+EDGE_CHUNK_WORDS = int(os.environ.get("EDGE_CHUNK_WORDS") or "60")
+VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.35")  # silence between two spoken pieces (seconds)
+# used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
+BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
+WPM = float(os.environ.get("WPM_ESTIMATE") or (BASE_WPM * VOICE_SPEED))
+WPM_MIN, WPM_MAX = 90.0, 330.0
+MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.06")
+
 MIN_SEC, MAX_SEC = 180, 300
+
+
 def _fixed_sec():
     v = (os.environ.get("VIDEO_SECONDS") or os.environ.get("TEST_SECONDS") or "0").strip().lower()
     return int(v) if v.isdigit() else 0  # 0 / off / no / full / empty = normal 3-5 minute video
@@ -79,10 +82,8 @@ def _fixed_sec():
 FIXED_SEC = _fixed_sec()  # >0 = the video is made about this many seconds long, whatever the length of the story
 TEST_SEC = FIXED_SEC if 0 < FIXED_SEC < 120 else 0  # only really short videos use the cheap "test" limits
 UPLOAD_MODE = os.environ.get("UPLOAD_MODE", "telegram").strip().lower()
-SCENE_GAP = 0.18
-HOOK_GAP = 0.70
-SFX_ON = os.environ.get("SFX", "0") == "1"  # sound effects are off by default
 ALLOW_POLLI = os.environ.get("ALLOW_POLLINATIONS", "") == "1"  # watermarked + very slow, off by default
+
 
 def _load_keys():
     """GEMINI_API_KEY plus backups GEMINI_API_KEY_2 / _3 / _4 (or GEMINI_API_KEYS = "k1,k2,k3"). Duplicates and empty ones are ignored."""
@@ -96,7 +97,11 @@ def _load_keys():
 
 
 GEMINI_KEYS = _load_keys()
+
+
 GEMINI_KEY = GEMINI_KEYS[0] if GEMINI_KEYS else ""
+
+
 _KEYS = {"cur": 0, "dead": {}}  # which key is in use / until when a limited key rests
 
 
@@ -127,35 +132,48 @@ def rotate_key(status, text=""):
     _KEYS["cur"] = ok[0]
     log(f"Gemini key {old + 1} is {'refused' if refused else 'limited'} (HTTP {status}): switched to backup key {ok[0] + 1} of {len(GEMINI_KEYS)}")
     return True
+
+
 PEXELS_KEY = os.environ.get("PEXELS_API_KEY", "")
+
+
 PIXABAY_KEY = os.environ.get("PIXABAY_API_KEY", "")
+
+
 POLLI_KEY = os.environ.get("POLLINATIONS_KEY", "")
+
+
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "")
+
+
 CF_TOKEN = os.environ.get("CF_API_TOKEN", "")
-# backup Cloudflare accounts (optional): when the first account hits its daily free limit the bot continues with the next one
+
+
 CF_ACCOUNTS = [(a_, t_) for a_, t_ in ((CF_ACCOUNT, CF_TOKEN),
                                        (os.environ.get("CF_ACCOUNT_ID_2", ""), os.environ.get("CF_API_TOKEN_2", "")),
                                        (os.environ.get("CF_ACCOUNT_ID_3", ""), os.environ.get("CF_API_TOKEN_3", ""))) if a_ and t_]
+
+
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+
+
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
+
 
 STYLE_PHOTO = ("cinematic film still, photorealistic, dramatic moody lighting, rich contrast, shallow depth of field, "
                "35mm lens, highly detailed, high quality documentary look, one clear main subject, "
                "no text, no letters, no watermark, no logo, no real person's face")
+
+
 STYLE_CARD = ("vibrant detailed digital illustration, one clear centered subject, clean simple soft-colored background, "
               "bright saturated colors, soft studio lighting, polished game-art quality, "
               "no text, no letters, no watermark, no logo")
+
+
 STYLE_THUMB = ("ultra dramatic hero shot, one single main subject large and centered (close-up), bright rim light, vivid saturated colors, "
                "shallow depth of field, simple uncluttered background, high contrast, professional youtube thumbnail background, "
                "no text, no letters, no watermark")
 
-# bright themes (one is picked per video so the whole video looks consistent)
-PALETTES = [
-    {"name": "sky", "top": (110, 190, 255), "bottom": (236, 248, 255), "accent": (255, 160, 0), "ink": (14, 40, 96)},
-    {"name": "sunrise", "top": (255, 190, 120), "bottom": (255, 243, 220), "accent": (230, 70, 60), "ink": (70, 24, 48)},
-    {"name": "mint", "top": (120, 222, 186), "bottom": (234, 253, 244), "accent": (255, 110, 64), "ink": (8, 62, 74)},
-    {"name": "lavender", "top": (186, 166, 255), "bottom": (246, 240, 255), "accent": (255, 190, 10), "ink": (44, 22, 96)},
-]
 
 STYLES = [  # how the story is told (true-story channel)
     ("shock", "Open inside the most shocking real moment of the story, then go back and tell how it began, step by step, and come back to that moment."),
@@ -166,8 +184,8 @@ STYLES = [  # how the story is told (true-story channel)
     ("person", "Follow one real person (hero or villain) through the story, scene by scene, and end with what happened to them."),
 ]
 
+
 VOICE_USED = ["edge"]
-EXPLAINERS = {"merge", "split", "steps", "compare", "counter", "bars", "map"}
 
 
 def log(*a):
@@ -186,7 +204,6 @@ def ffprobe_dur(path):
     return float(r.stdout.strip())
 
 
-# --------------------------------------------------------------------------- state
 def load_json(path, default):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -199,8 +216,9 @@ def save_json(path, data):
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-# --------------------------------------------------------------------------- Gemini (text)
 GBASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
 _models_cache = []
 
 
@@ -238,7 +256,11 @@ GROUND_SRC = []
 
 
 GOV = {"t0": time.time(), "opt": 0, "skipped": 0, "slow": 0, "cool": 0.0}
+
+
 RUN_BUDGET_MIN = float(os.environ.get("RUN_BUDGET_MIN", "200"))  # the workflow is cancelled after 240 min: everything optional stops long before
+
+
 OPT_MAX = int(os.environ.get("OPTIONAL_LLM_MAX", "150"))
 
 
@@ -283,7 +305,11 @@ class GeminiQuotaError(RuntimeError):
 
 
 _DAYLIM = set()  # (key number, model) pairs whose DAILY quota is used up in this run
+
+
 RUN_START = time.time()
+
+
 RUN_BUDGET_SEC = int(os.environ.get("RUN_BUDGET_MIN", "200")) * 60  # Gemini work must end by then: the workflow is cancelled at 350 minutes and the picture / video rendering still needs ~1 hour
 
 
@@ -399,149 +425,9 @@ def gemini_json(prompt, temperature=0.8, optional=False):
     raise RuntimeError("Gemini did not return valid JSON")
 
 
-
-# --------------------------------------------------------------------------- director pass (voice first, then visuals on exact words)
-ITEM_KINDS = {"quote": 3.6, "bubble": 3.4, "note": 6.6, "place": 3.8, "year": 16.0, "title": 3.4, "person": 4.4, "stat": 3.6, "verdict": 5.0, "explain": 4.6, "srclist": 4.6, "action": 3.6, "name": 3.8, "feature": 6.8,
-              "measure": 4.0, "qmark": 2.8, "lens": 4.2, "beforeafter": 5.0, "compare": 5.6, "mark": 3.4, "chart": 5.6, "tline": 6.0, "hl": 3.6, "sidelabel": 5.0, "bigtext": 4.0, "tab": 3.6, "glow": 5.0, "desk": 5.5}
-ITEM_SLOT = {"quote": "N", "bubble": "A", "note": "N", "place": "N", "year": "N", "title": "N", "popup": "P", "person": "N", "stat": "N", "verdict": "P", "explain": "P", "srclist": "N", "action": "P", "name": "N", "feature": "P",
-             "measure": "N", "qmark": "N", "lens": "N", "beforeafter": "N", "compare": "N", "mark": "N", "chart": "N", "tline": "N", "hl": "N", "sidelabel": "N", "bigtext": "N", "tab": "N", "glow": "N", "desk": "N"}
-
-DIRECTOR_RULES = """You are the DIRECTOR and senior film editor of a Hindi true-story documentary (the polished "AI documentary explainer" style). The narration is ALREADY recorded. For each scene you get the narration words as index:word(second spoken). You decide what the viewer SEES and which editing technique is used at which exact word, so that even on mute the video explains everything.
-
-=== STEP 1: READ THE MOMENT (do this silently for every scene) ===
-- WHAT is said: a subject (animal / place / object / phenomenon), a part of a subject, a movement, a number, a date, a quote, a real source or evidence, a comparison, a process, a mystery, a reveal.
-- TO WHOM / HOW it is said (use the scene's tone): suspense = slow dark push-ins, dark grade, flash/glitch only at the reveal; wonder = wide reveals, pull-outs, cinematic/warm grade; serious = steady push, cool grade, no flashy transitions; excited = faster cuts, whip/zoom transitions, vivid grade; calm = gentle drifts, natural grade, plain fades. A question to the viewer = camera slowly pushes in. A shocking fact = a hard cut or flash exactly on that word. A list = one picture per item. Reflection/ending = slow pull-out and fade.
-- Then pick the technique(s) from the CATALOGUE that fit the moment. Never use a technique just because it exists.
-
-=== STEP 2: THE 10 GOLDEN RULES (obey always) ===
-1 Story first: understand the narration, then choose techniques.  2 Timing: every change happens ON the word that causes it (cut ~0.1 s before, never after).  3 Smooth movement: camera moves ease in/out, never jerk.  4 Consistency: same look/grade/overlay style through the whole film.  5 Sound effects only very quiet (the engine handles it).  6 Always a high-quality REAL picture, so zooming stays sharp.  7 Avoid over-editing: at most one special transition per ~15 seconds, plain fade/cut otherwise; no effect for decoration.  8 Visual hierarchy: the subject being spoken about is the biggest thing; everything else secondary.  9 Fact accuracy: never invent dates, names, numbers or quotes; use only what the narration says.  10 One colour grade for the film (leave "grade" empty unless the mood really changes).
-
-=== CATALOGUE of the 150 techniques (what exists, and what the engine can do) ===
-MAP (1-20): map zoom, pins, route line, distance counter, globe, borders, expansion, army arrows, GPS, compass, scale, comparison -> the engine has a MAP scene type (script decides); inside photo scenes use "place" items for locations.
-DATA (21-40): counters, %, year counter, bars, pie, line graphs, ranking, odometer -> engine scene types counter / bars; inside photo scenes use "year" for dates/periods.
-HISTORY/DOCUMENT (41-60): timeline, old photo, Ken Burns, document reveal, newspaper, manuscript, evidence highlight -> use ONLY "note" (source card) when a real document / paper / report / study / book / inscription is mentioned; archival look = "grade":"bwred" or "dark".
-CAMERA (61-80): push in, pull out, pan, tilt, orbit, parallax, drone reveal, rack/focus pull, handheld, whip pan, match move, tracking, cinematic reveal -> "cam": push, pull, pan_lr, pan_rl, tilt_up, tilt_down, orbit, handheld, push_tl, push_br; "kf" keyframes (below) for focus-follow, rack/focus pull and tracking.
-TEXT (81-100): kinetic type, text reveal, word highlight, lower third, chapter title, date & location title, callout -> items "title", "place" (location title), "year" (date title), "bubble" (quote), "note" (highlighted words).
-DIAGRAM (101-115): flowchart, steps, compare, layers, labels -> engine scene types steps / compare / merge / split / layers; not in photo scenes.
-VFX (116-135): grain, dust, fog, vignette, glitch, light leak, flash, split screen -> already added by the engine lightly; you only choose grade and transitions.
-TRANSITION (136-150): "trans" = slide_l, slide_r, slide_u, slide_d, pandark, blurin, tint_red, tint_blue, blurzoom, dipblack, slash, tear, curl, shred, ink, fade, zoom, whip, wipe, circle, flash, glitch, cut.
-THE REFERENCE GRAMMAR (choose by what the story does, never at random): the next picture normally SLIDES in as ONE continuous move: slide_l = the camera drifts right, the next place comes in from the right; slide_r = the opposite; slide_u / slide_d only when someone looks up or down or something rises or falls. "pandark" = we step into a dark place, evening, fear. "blurin" = waking up, a memory, focus returning, a realisation. "tint_red" = shock, a scream, violence, a possession / supernatural moment. "tint_blue" = cold, death, hospital, night, sadness. "blurzoom" = a sudden event, panic, a fast jump forward. "dipblack" = months or years pass, a chapter ends, a death, the story turns. "split" = two things happen at the same time or are contrasted ("meanwhile", "she was cooking ... elsewhere"): the next picture pushes in as a slanted panel beside the first. "slash" = two things compared or two places at once. "tear" / "curl" / "shred" = a document, newspaper, record or piece of evidence is revealed or put away. "ink" = darkness spreading: a curse, a rumour, a secret. "cut" = same scene, next beat. Never the same transition three times in a row. fade is only the last choice.
-
-=== STEP 3: BEAT-BY-BEAT ANALYSIS (mandatory, this is what makes you accurate) ===
-Read the scene sentence by sentence and clause by clause. Split it into BEATS: every smallest separate thing the narrator says (each subject, each part, each action, number, date, place, claim, question, reaction). Return them in "beats": [{"w": word index where the beat starts, "says": "the beat in ~5 words", "tech": "catalogue number + name of the ONE best technique for exactly this beat"}]. Then build "mains", "kf" and "items" so that EVERY beat is visibly handled by its technique. A scene with fewer than 3 beats, or with a main that has no technique and no camera movement, is WRONG. Vary techniques: never the same camera move or transition twice in a row, and match them to the tone as described above.
-
-=== SPECIAL SCENE LAYOUTS (use them whenever the narration calls for them - they are the signature of the polished style) ===
- "split": use it when the narrator names/lists/compares 2 or 3 separate subjects in this scene (e.g. "lion and rabbit", "two universities", "three cities", before/after). The scene becomes a SPLIT SCREEN of real photos with a red brush label card for each, each appearing exactly on its word. Return "split": [{"w": word index where the subject is named (first one w=0 or its own word), "label_hi": "name as spoken (1-5 words)", "query_en": "1-3 English words for a REAL photo", "entity_en": "exact Wikipedia-style name of that subject or empty", "prompt_en": "..."}, ...] (2-3 items). Do not also plan mains for the same words; still return normal mains as a fallback.
- "terrain": use it when the narration names TWO real places (villages, cities, districts, parks, countries within about 1000 km) and says a distance, a journey or "from X to Y". The scene becomes a tilted real-satellite map with the two places tagged, an animated arrow and the distance. Return "terrain": {"pins":[{"label_hi":"first place as spoken","lat":..,"lon":..},{"label_hi":"second place as spoken","lat":..,"lon":..}], "regions":[{"label_hi":"district/state around","lat":..,"lon":..}]} with CORRECT real coordinates (never guess a place you do not know; omit terrain then).
- "note" items (source caption) as described below.
- Aim to use "split" at least once whenever a scene really names two or more subjects together.
-
-=== WHAT TO RETURN FOR EACH SCENE ===
-"mains": FULL-SCREEN pictures in order (this is the main storytelling tool). Each has "w" = index of the word where it appears (the first has w=0).
- RULE A - NEW PICTURE FOR EVERY SUBJECT: whenever the narrator names a new thing (animal, plant, place, object, planet, phenomenon, material, body part, event) the screen shows a NEW full-screen real picture of exactly that thing, starting on that word. Do NOT use small stickers/overlays for objects. Typical main length 1.5-3.5 s; never keep a picture after the narrator moved to another subject.
- RULE B0 - THE REAL THING: when the narration is about a SPECIFIC named subject (a named forest/park/city/river/mountain, a named species such as "Asiatic lion", a named object, building, institution or event), give "entity_en": its exact real English name exactly as Wikipedia would title it (e.g. "Gir Forest National Park", "Asiatic lion", "Sundarbans", "Hubble Space Telescope"). The engine then fetches the REAL photograph of that exact thing from Wikipedia/Wikimedia. Use "" only for generic moments (fog, a path, hands).
- RULE B00 - WORLD/EARTH: when the narrator says duniya, prithvi, dharti, vishwa, world, Earth or planet, the picture is a real photo of planet Earth (entity_en "Earth", query_en "earth from space"), NEVER a map. A map is only for a named country, state, city, forest or route.
- RULE B2 - ONLY REAL: never ask for or describe a cartoon, animation, 3D render, illustration, toy, statue, sculpture, mural or drawing. Every picture and clip is a REAL photograph / real camera footage of the real thing (a statue only if the narration is literally about a statue).
- RULE B3 - MEANING: show what the sentence MEANS. Emotions / states (happy, sad, angry, afraid, lonely, proud, in pain) = a REAL person whose face or body clearly shows that emotion ("sad man crying alone"); professions / personalities (doctor, engineer, scientist, farmer, teacher, soldier, police officer, priest, king, athlete) = a REAL person in that role at work ("doctor in white coat with stethoscope"); abstract words (good, bad, success, failure, danger, peace, time, money) = one concrete symbolic real scene. Never an unrelated animal or object.
- RULE B - REAL FIRST: every new main MUST have "query_en": 1-3 plain English words that find a REAL stock photo of that exact thing (e.g. "african lion", "volcano eruption", "milky way", "coral reef"). Use the most common, concrete, photographable name; no adjectives like "powerful", no people, no text, no cut-outs, no green-screen. Also give "prompt_en": a cinematic realistic description of the same single subject (only used if no real photo exists).
- RULE C - VIDEO CLIP FOR EVERY ACTION: whenever the narrator describes something being DONE or MOVING (walking, running, hunting, eating, drinking, flying, swimming, roaring, flowing, erupting, burning, spinning, growing), that main is a real VIDEO CLIP of exactly that action: "motion": true and "clip_en" = subject + the exact action in English, e.g. "lion walking" for chalna, "lion running" for daudna, "elephant drinking water", "eagle flying", "waterfall". The clip must show what is said and nothing else. Use clips on every such moment (up to about half of the mains); still pictures only for things that are still (a place, an object, a fact). Never ask for green-screen/isolated footage.
- RULE D - PARTS OF A SUBJECT = CAMERA KEYFRAMES ON THE SAME PICTURE: when the narrator talks about a part/detail of the subject already on screen (eyes, claws, wings, crater, tail, skin), do NOT make a new picture: use {"w":..,"same":true} with "kf", or put "kf" on the main itself.
- "kf": list of up to 4 camera keyframes [{"w": word index where the camera must ARRIVE, "fx": 0.1-0.9 horizontal position of the detail in the picture, "fy": 0.1-0.9 vertical position, "z": zoom 1.3-2.0}]. You cannot see the picture, so use typical composition: main subject near the centre, head/face upper-centre (fy~0.35), sky/top (fy~0.2), ground/bottom (fy~0.75), left/right side by the narrator's words. The camera glides (ease in/out) from keyframe to keyframe, following the narration. Use keyframes on most mains longer than 2 s and for every "look at this part" sentence; a wide establishing main may have none.
- Optional per main: "cam" (a camera move name from the catalogue, only when kf is not used), "trans" (transition INTO this main), "grade" (only if the mood truly changes), "tech": REQUIRED on every main: the catalogue number(s) you applied, e.g. "61,86". EVERY main must also move: give "kf" (preferred) or "cam"; every main except the first of the scene also needs "trans".
-"items": things drawn ON TOP of the current main, exactly on the word that names them:
-   - "place": "text_hi" = place name, "sub_hi" = small line (region/country). Only for a real, named place.
-   - "year": "text_hi" = date/year/period exactly as spoken.
-   - "bubble": "text_hi" (max 6 words) when someone's words are quoted.
-   - "note": SOURCE CAPTION shown on the empty side of the picture while the narrator tells a fact that one of the REAL SOURCES (listed below the rules) supports. Return {"w": word where the fact starts, "kind": "note", "src": "<paragraph id exactly as listed, e.g. 2.1>", "mark_en": "1-4 consecutive English words copied exactly from that paragraph that contain the fact being told"}. The engine prints the real source title and the real paragraph, with your marked words underlined in red. Whether or not the narrator says the source name, show it when that fact is told. Use a note on EVERY scene that tells an important fact (a number, name, claim, place) that a paragraph supports (at most one note per scene, a different paragraph from the previous scene where possible), only if a listed paragraph really supports what is said; never invent a source, never write the text yourself. If no real sources are listed, use no notes.
-   - "title": "text_hi" (1-3 words): the name of the main character / subject when first introduced, or the biggest reveal (at most 2 per video).
-   - "year": may also carry "year_num" (the calendar year as a number, only when a real year 1000-2100 is spoken) and "month" (1-12 or null): the engine then slides a timeline to it.
-   - "person": a REAL, notable public person (scientist, author, leader) named for the first time: {"w", "kind": "person", "text_hi": "name as spoken", "entity_en": "exact English Wikipedia article title"}. Never for private people, victims, villagers or fictional characters.
-   - "stat": {"w", "kind": "stat", "text_hi": "1-3 words"} a striking short duration / number / count said for emphasis (e.g. "३ महीने", "४५ मिनट"), shown as huge red text.
-   - "verdict": {"w", "kind": "verdict", "text_hi": "", "circles": [{"query_en": "1-3 English words of a REAL photo", "mark": "cross" or "tick", "label_hi": "1-2 words"}]} (2-3 circles) when the narrator says what is false / true, a myth / fact, what did not happen / what did.
-   - "bubble" may carry "side": "left" or "right" = which of the two people on screen speaks (two people talking = two bubbles, first left, second right).
-   - NO "popup" stickers exist any more.
-   Never two items on the same word. No item before its word.
-Return JSON only: {"scenes":[{"i": <scene number>, "read": "<who is addressed + how it is said, 6 words>", "beats":[...], "mains":[...], "items":[...]}]}"""
-
-
-def director_prompt(chunk, topic="", nb=None):
-    parts = []
-    nb = nb or {}
-    for i, sc in chunk:
-        wds = sc["narration_hi"].split()
-        wt = sc["wt"]
-        line = " ".join(f"{k}:{w}({wt[k][0]:.1f})" for k, w in enumerate(wds))
-        prev_ = nb.get(i - 1, "")
-        parts.append(f"SCENE {i} (tone {sc.get('tone')}, {sc['speech_dur']:.0f}s, previous scene ended: \"{prev_}\"):\n{line}")
-    return DIRECTOR_RULES + f"\n\nVIDEO TOPIC: {topic}\n\n" + sources_block() + "\n\n" + "\n\n".join(parts)
-
-
-def parse_kf(kf, w0, w1, fx=None, fy=None):
-    """Keyframe list [{w, fx, fy, z}] -> validated dicts with word index inside this main's word range."""
-    out = []
-    if isinstance(kf, list):
-        for k in kf:
-            try:
-                w = int(k.get("w"))
-                if not (w0 <= w < w1):
-                    continue
-                out.append({"w": w, "fx": min(0.9, max(0.1, float(k.get("fx")))), "fy": min(0.9, max(0.1, float(k.get("fy")))),
-                            "z": min(2.1, max(1.15, float(k.get("z", 1.5))))})
-            except Exception:  # noqa
-                continue
-    out.sort(key=lambda x: x["w"])
-    ded = []
-    for k in out:
-        if not ded or k["w"] > ded[-1]["w"]:
-            ded.append(k)
-    return ded[:5] or None
-
-
-def apply_special(sc, d):
-    """Director may turn a photo scene into a split-screen list ('split') or a 3D distance map ('terrain')."""
-    wds, wt = sc["narration_hi"].split(), sc.get("wt") or []
-    if len(wt) != len(wds):
-        return False
-    sp = d.get("split")
-    if isinstance(sp, dict):
-        sp = sp.get("items")
-    if isinstance(sp, list) and 2 <= len([x for x in sp if isinstance(x, dict)]) <= 3:
-        items, lastw = [], -1
-        for x in sorted([x for x in sp if isinstance(x, dict)], key=lambda x: int(x.get("w", 0) or 0)):
-            try:
-                w = int(x.get("w", 0))
-            except Exception:  # noqa
-                continue
-            q_ = clean_short(x.get("query_en"), 50)
-            if w <= lastw or w >= len(wds) or not q_ or not clean_short(x.get("label_hi"), 40):
-                continue
-            hits_ = [h for h in _label_hits(wds, clean_short(x.get("label_hi"), 40)) if h > lastw]
-            if hits_:  # trust the spoken word itself over the model's word number
-                w = min(hits_, key=lambda h: abs(h - w))
-            items.append({"label_hi": clean_short(x.get("label_hi"), 40), "query_en": q_, "entity_en": clean_short(x.get("entity_en"), 70),
-                          "prompt_en": clean_short(x.get("prompt_en"), 300) or ("a realistic photo of " + q_), "t": max(0.0, wt[w][0] - 0.05)})
-            lastw = w
-        if len(items) >= 2 and not STORY_STYLE:  # a story channel never uses real-photo split screens (stock photos of strangers)
-            items[0]["t"] = 0.0
-            sc["type"], sc["items"] = "multi", items[:3]
-            sc["vs"] = bool(d.get("vs")) and len(items) == 2  # old/new, before/after, myth/fact: red & black comparison with magnifier circles
-            return True
-    tr = d.get("terrain")
-    if isinstance(tr, dict):
-        try:
-            pins = [{"label_hi": clean_short(p_.get("label_hi"), 28), "lat": float(p_["lat"]), "lon": float(p_["lon"])} for p_ in (tr.get("pins") or [])[:5]]
-            regs = [{"label_hi": clean_short(r_.get("label_hi"), 20), "lat": float(r_["lat"]), "lon": float(r_["lon"])} for r_ in (tr.get("regions") or [])[:4]
-                    if clean_short(r_.get("label_hi"), 20)]
-            ok_ = len(pins) >= 2 and all(p_["label_hi"] and -80 <= p_["lat"] <= 80 and -180 <= p_["lon"] <= 180 for p_ in pins)
-            if ok_ and max(hav_km((a_["lat"], a_["lon"]), (b_["lat"], b_["lon"])) for a_ in pins for b_ in pins) < 1500:
-                sc["type"], sc["map"], sc["headline_hi"] = "map", {"pins": pins, "route": True, "mode": "terrain", "regions": regs}, ""
-                return True
-        except Exception:  # noqa
-            pass
-    return False
-
-
 STORY_CTX = {"on": False, "adj": "", "look": "", "text": ""}
+
+
 HUMAN_RE = re.compile(r"\b(man|men|woman|women|girl|boy|child|children|baby|infant|mother|father|family|parents|villager\w*|people|farmer|doctor|teacher|priest|house|home|hut|village|street|kitchen|crowd|wedding|funeral|school|neighbou?r\w*|relative\w*|husband|wife|daughter|son|grandmother|grandfather)\b", re.I)
 
 
@@ -587,168 +473,6 @@ def apply_context(scenes):
     return n
 
 
-def parse_year(it):
-    try:
-        yn = int(float(it.get("year_num")))
-        if not (1000 <= yn <= 2100):
-            return None, None
-        mo = it.get("month")
-        mo = int(mo) if mo not in (None, "", 0, "null") and 1 <= int(mo) <= 12 else None
-        return yn, mo
-    except Exception:  # noqa
-        return None, None
-
-
-def parse_verdict(w, it):
-    cs = []
-    for c in (it.get("circles") or [])[:3]:
-        if not isinstance(c, dict):
-            continue
-        q_ = clean_short(c.get("query_en"), 50)
-        if not q_ or not q_.isascii():
-            continue
-        cs.append({"query_en": q_, "mark": "tick" if str(c.get("mark")) == "tick" else "cross", "label": clean_short(c.get("label_hi"), 24)})
-    if len(cs) < 2:
-        return None
-    return {"w": w, "kind": "verdict", "text": "", "circles": cs}
-
-
-def apply_direction(sc, d):
-    if apply_special(sc, d):
-        return True
-    wds = sc["narration_hi"].split()
-    nw = len(wds)
-    mains, last = [], -1
-    for m in sorted([x for x in (d.get("mains") or []) if isinstance(x, dict)], key=lambda x: int(x.get("w", 0) or 0)):
-        try:
-            w = int(m.get("w", 0))
-        except Exception:  # noqa
-            continue
-        if w <= last or w >= nw:
-            continue
-        if not mains:
-            w = 0
-        if not m.get("same") and not str(m.get("prompt_en") or "").strip() and str(m.get("query_en") or "").strip():
-            m["prompt_en"] = "a realistic cinematic photo of " + str(m["query_en"]).strip()
-        if m.get("same") or not str(m.get("prompt_en") or "").strip():
-            if not mains:
-                continue
-            m = {"same": True, "fx": m.get("fx"), "fy": m.get("fy"), "kf": m.get("kf"), "cam": m.get("cam"),
-                 "trans": m.get("trans"), "grade": m.get("grade")}
-        mains.append((w, m))
-        last = w
-    if mains and mains[0][0] != 0:
-        mains[0] = (0, mains[0][1])
-    if not mains or not str(mains[0][1].get("prompt_en") or "").strip():
-        return False
-    shots = []
-    for k, (w, m) in enumerate(mains):
-        w2 = mains[k + 1][0] if k + 1 < len(mains) else nw
-        def fr_(v):
-            try:
-                return min(0.85, max(0.15, float(v)))
-            except Exception:  # noqa
-                return None
-        shots.append({"text_hi": " ".join(wds[w:w2]), "prompt_en": clean_short(m.get("prompt_en") or "", 400) if not m.get("same") else "",
-                      "query_en": clean_short(m.get("query_en") or "", 50), "entity_en": clean_short(m.get("entity_en") or "", 70) if not m.get("same") else "",
-                      "motion": bool(m.get("motion")) and not m.get("same"),
-                      "clip_en": clean_short(m.get("clip_en") or "", 40), "label_hi": "", "ov": None, "popup_en": "",
-                      "fx": fr_(m.get("fx")), "fy": fr_(m.get("fy")),
-                      "kf": parse_kf(m.get("kf"), w, w2, m.get("fx"), m.get("fy")),
-                      "cam": str(m.get("cam") or ""), "trans": str(m.get("trans") or ""), "grade": str(m.get("grade") or ""),
-                      "tech": str(m.get("tech") or "")})
-    items, used = [], set()
-    for it in sorted([x for x in (d.get("items") or []) if isinstance(x, dict)], key=lambda x: int(x.get("w", 0) or 0)):
-        try:
-            w = int(it.get("w"))
-        except Exception:  # noqa
-            continue
-        kind = str(it.get("kind") or "")
-        if kind not in ITEM_KINDS or not (0 <= w < nw) or (w, kind) in used:
-            continue
-        txt = clean_short(it.get("text_hi"), 260 if kind == "note" else 40)
-        if kind == "note":
-            sp_ = SRC_PARAS.get(str(it.get("src") or "").strip())
-            if not sp_:
-                continue
-            mk_ = clean_short(it.get("mark_en"), 50)
-            if mk_ and mk_.lower() not in sp_["text"].lower():
-                mk_ = ""
-            if TRUSTED_ONLY and not is_trusted(sp_.get("url", "")):
-                continue
-            if not note_supports(" ".join(wds[max(0, w - 10):w + 16]), sp_["text"]):
-                continue
-            rec = {"w": w, "kind": "note", "text": sp_["text"], "mark": mk_, "sub": sp_["title"].replace("|", "-")[:70], "dom": _dom(sp_.get("url", ""))}
-            used.add((w, kind))
-            items.append(rec)
-            continue
-        if kind == "verdict":
-            rec = parse_verdict(w, it)
-            if rec:
-                used.add((w, kind))
-                items.append(rec)
-            continue
-        if kind == "person":
-            ent_ = clean_short(it.get("entity_en"), 70)
-            if txt and ent_ and ent_.isascii():
-                used.add((w, kind))
-                items.append({"w": w, "kind": "person", "text": txt, "entity_en": ent_, "sub": ""})
-            continue
-        if kind == "popup":
-            if not str(it.get("popup_en") or "").strip():
-                continue
-            rec = {"w": w, "kind": kind, "popup_en": clean_short(it["popup_en"], 120)}
-        elif txt:
-            rec = {"w": w, "kind": kind, "text": txt, "mark": clean_short(it.get("mark_hi"), 30), "sub": clean_short(it.get("sub_hi"), 40)}
-            if kind == "year":
-                yn, mo = parse_year(it)
-                if yn:
-                    rec["year_num"], rec["month"] = yn, mo
-            if kind == "bubble" and str(it.get("side") or "") in ("left", "right"):
-                rec["side"] = str(it["side"])
-        else:
-            continue
-        used.add((w, kind))
-        items.append(rec)
-    sc["shots"] = shots
-    sc["items"] = items[:12]
-    return True
-
-
-DIRECTOR_REPORT = [""]
-DIR_CAMS = {"suspense": ["push", "push_br", "tilt_down", "push_tl"], "wonder": ["pull", "tilt_up", "pan_lr", "orbit"],
-             "serious": ["push", "pan_rl", "push_tl", "pull"], "excited": ["handheld", "push_br", "pan_lr", "push"],
-             "calm": ["pan_lr", "pull", "pan_rl", "tilt_up"]}
-SLIDE_MIX = ["slide_l", "slide_r", "slide_l", "slide_u", "slide_d", "pandark"]  # reference look: the next picture slides in from any side, one continuous move
-DIR_TRANS = {"suspense": ["slide_l", "pandark", "slide_r", "flash"], "wonder": ["slide_l", "slide_u", "slide_r", "pandark"],
-              "serious": ["slide_l", "pandark", "slide_d", "cut"], "excited": ["slide_l", "slide_r", "slide_u", "slide_d"], "calm": ["slide_r", "pandark", "slide_l", "slide_u"]}
-
-
-def ensure_techniques(sc, k0=0):
-    """Safety net: the director's choice is kept; any main it left without movement/transition/technique gets one that fits the scene tone."""
-    tone = sc.get("tone") if sc.get("tone") in DIR_CAMS else "calm"
-    last_cam = last_tr = None
-    for n, sh in enumerate(sc.get("shots", [])):
-        if sh.get("clip"):
-            continue
-        if not sh.get("kf") and sh.get("cam") not in CAMS:
-            opts = [c for c in DIR_CAMS[tone] if c != last_cam] or DIR_CAMS[tone]
-            sh["cam"] = opts[(k0 + n) % len(opts)]
-            sh["tech"] = (sh.get("tech") or "") + ("," if sh.get("tech") else "") + "cam:" + sh["cam"]
-        last_cam = sh.get("cam")
-        if n > 0 and sh.get("trans") not in TRANS_NAMES and sh.get("prompt_en"):
-            opts = [t for t in DIR_TRANS[tone] if t != last_tr] or DIR_TRANS[tone]
-            sh["trans"] = opts[(k0 + n) % len(opts)]
-        last_tr = sh.get("trans") or last_tr
-        if not sh.get("tech"):
-            sh["tech"] = "auto"
-
-
-def _numbered(sc):
-    wds, wt = sc["narration_hi"].split(), sc.get("wt") or []
-    return " ".join(f"{k}:{w}" for k, w in enumerate(wds))
-
-
 def sentence_ranges(wds):
     """[(first word, end word)] per spoken sentence (very short ones are joined to a neighbour)."""
     rs, a = [], 0
@@ -792,12 +516,9 @@ def snap_to_sentences(scenes, topic=""):
                 src, fresh = sc["shots"][cov], True
             sh = dict(src)
             sh["text_hi"] = " ".join(wds[a:b])
-            sh["kf"] = parse_kf([k_ for k_ in (src.get("kf") or []) if isinstance(k_, dict)], a, b, src.get("fx"), src.get("fy")) if not fresh else []
             if fresh:
                 sh["prompt_en"] = ""  # filled below: this sentence needs its own picture
                 sh["motion"], sh["clip_en"] = False, ""
-                if new and new[-1].get("prompt_en") is not None:
-                    sh["trans"] = ""
                 need.append((i, len(new)))
             new.append(sh)
         sc["shots"] = new
@@ -832,867 +553,9 @@ Return ONLY JSON: {{"shots":[{{"id":"S0.1","query_en":"","entity_en":"","prompt_
     return len(need)
 
 
-def _sent_of_word(sc, w):
-    for k, (a, b, _t0, _t1) in enumerate(sc["sent"]):
-        if a <= w < b:
-            return k
-    return len(sc["sent"]) - 1 if w >= 0 else 0
-
-
-def _word_of_label(words, label):
-    toks = [t.strip("।,?!\"'") for t in (label or "").split() if len(t.strip("।,?!\"'")) > 1]
-    for k, w in enumerate(words):
-        w_ = w.strip("।,?!\"'")
-        if any(t in w_ or (len(w_) > 2 and w_ in t) for t in toks):
-            return k
-    return None
-
-
-def split_scene(scenes, sc, j0, j1):
-    """Cut a scene into up to three scenes at sentence borders: [sentences before] [sentences j0..j1] [sentences after].
-    Returns the middle one. Time slots, word times and shots are cut with it, so nothing runs past its sentence."""
-    sent, words = sc["sent"], sc["narration_hi"].split()
-    shots_ok = len(sc.get("shots") or []) == len(sent)
-    parts = []
-    for ja, jb in ((0, j0 - 1), (j0, j1), (j1 + 1, len(sent) - 1)):
-        if jb < ja:
-            continue
-        aw, bw, ta, tb = sent[ja][0], sent[jb][1], sent[ja][2], sent[jb][3]
-        pt = dict(sc)
-        pt["narration_hi"] = " ".join(words[aw:bw])
-        pt["wt"] = [(x - ta, y - ta) for x, y in sc["wt"][aw:bw]] if sc.get("wt") else None
-        pt["sent"] = [(a - aw, b - aw, x - ta, y - ta) for a, b, x, y in sent[ja:jb + 1]]
-        pt["dur"] = tb - ta
-        pt["speech_dur"] = max(0.5, pt["dur"] - (sc["dur"] - sc["speech_dur"] if jb == len(sent) - 1 else 0.1))
-        pt["shots"] = [dict(x) for x in sc["shots"][ja:jb + 1]] if shots_ok else []
-        pt["items"] = [dict(it, w=it["w"] - aw) for it in sc.get("items", []) if isinstance(it, dict) and "w" in it and aw <= it["w"] < bw]
-        parts.append((ja, pt))
-    i = scenes.index(sc)
-    scenes[i:i + 1] = [pt for _, pt in parts]
-    return next(pt for ja, pt in parts if ja == j0)
-
-
-def director_extras(scenes, topic=""):
-    """Second, narrow passes that GUARANTEE the signature techniques are tried on every scene that can use them
-    (the big director prompt alone was skipping them): split-screen lists, 3D distance maps, real-source captions, camera keyframes."""
-    ph = [(i, sc) for i, sc in enumerate(scenes) if sc["type"] == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    stat = {"split": 0, "terrain": 0, "map": 0, "notes": 0, "clips": 0, "kf": 0}
-    try:
-        stat["sentence_pics"] = snap_to_sentences(scenes, topic)
-    except Exception as e:  # noqa
-        log("snap_to_sentences failed:", type(e).__name__, str(e)[:100])
-    # 1) split-screen / terrain: one short focused question per batch of scenes
-    decisions = []
-    for a in range(0, len(ph), 4):
-        batch = ph[a:a + 4]
-        listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
-        story_map = (" For this TRUE-STORY video: use \"terrain\" every time the narrator names TWO real places (villages, towns, districts) or a distance / a journey between them, "
-                     "and use \"map\" when ONE real place of the story is named for the first time. Never use \"split\" (no real-photo split screens).") if STORY_STYLE else ""
-        prompt = f"""Film editor task. Hindi narration, every word numbered (index:word). Video topic: {topic}
-For EACH scene decide ONLY these two things:
-(1) "split": the narrator names or lists 2 or 3 SEPARATE subjects in this scene (two animals, two cities, two universities, before/after...). Add "vs": true next to "split" when it is exactly TWO subjects that are an explicit contrast (old vs new, before vs after, then vs now, myth vs fact, wrong vs right): the screen then becomes a bright-vs-red-black comparison. Return a list of 2-3 {{"w": word index where that subject is first spoken (the first item's w may be its own word), "label_hi": "name as spoken", "query_en": "1-3 English words for a real photo of exactly it", "entity_en": "exact Wikipedia article title or empty", "prompt_en": "realistic photo of it"}}.
-(2) "terrain": the narrator names EXACTLY TWO real places (a start and an end: villages, cities, districts, parks, less than ~1000 km apart) as a journey, distance or 'from X to Y'. Return {{"pins":[{{"label_hi":"start place as spoken","lat":..,"lon":..}},{{"label_hi":"end place as spoken","lat":..,"lon":..}}],"regions":[{{"label_hi":"district/state around","lat":..,"lon":..}}]}} with CORRECT coordinates; never guess unknown places. (If the scene names THREE or more places use "map" below instead.)
-(3) "map": the narrator names 1-5 real places (a named country/state/city/forest only: NOT "the world", "Earth", "planet" or "universe", which show a photo of Earth instead) (country, state, forest, city) where the story happens and no split/terrain applies. Return {{"pins":[{{"label_hi":"place as spoken","lat":..,"lon":..}}]}} with correct coordinates (never guess).
-Use null when it does not apply. Do not force it.{story_map} Return ONLY JSON: {{"scenes":[{{"i":0,"split":null,"vs":false,"terrain":null,"map":null}}]}}
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.2)
-        except Exception as e:  # noqa
-            log("extras (split/terrain) failed:", str(e)[:100])
-            continue
-        for r in (out.get("scenes") or []):
-            try:
-                i = int(r.get("i"))
-            except Exception:  # noqa
-                continue
-            if 0 <= i < len(scenes) and any(i == j for j, _ in batch) and scenes[i]["type"] == "photo":
-                decisions.append((scenes[i], r))
-    # the special layout (split-screen / map) takes ONLY the sentence(s) that talk about it, and must finish inside that sentence's time slot
-    for sc, r in decisions:
-        if sc not in scenes or sc["type"] != "photo":
-            continue
-        idx = scenes.index(sc)
-        if idx > 0 and scenes[idx - 1]["type"] in ("multi", "map"):  # keep a rhythm: not two special layouts in a row
-            continue
-        kind = "split" if r.get("split") else "terrain" if r.get("terrain") else "map" if (r.get("map") and stat["map"] < max(1, len(ph) // 3)) else ""
-        if not kind:
-            continue
-        words = sc["narration_hi"].split()
-        ws = []
-        if kind == "split":
-            for x in (r["split"] if isinstance(r["split"], list) else (r["split"].get("items") or [])):
-                try:
-                    w_ = int(x.get("w", 0))
-                    hs_ = _label_hits(words, clean_short(x.get("label_hi"), 40))
-                    if hs_:
-                        w_ = min(hs_, key=lambda h: abs(h - w_))
-                    ws.append(w_)
-                except Exception:  # noqa
-                    pass
-        else:
-            pl = (r[kind].get("pins") or []) if isinstance(r.get(kind), dict) else []
-            ws = [w_ for w_ in (_word_of_label(words, q_.get("label_hi", "")) for q_ in pl if isinstance(q_, dict)) if w_ is not None]
-        part, off = sc, 0
-        if sc.get("sent") and ws:
-            wf_ = min(ws)
-            j0_ = _sent_of_word(sc, wf_)
-            if wf_ - sc["sent"][j0_][0] >= 3:  # the words before the first named subject stay with the earlier picture
-                cut_sentence_at(sc, wf_)
-            j0, j1 = _sent_of_word(sc, wf_), _sent_of_word(sc, max(ws))
-            if j1 - j0 > 2:
-                j1 = j0 + 2
-            if sc["sent"][j1][3] - sc["sent"][j0][2] < 1.6:  # too short to show an animation: leave the pictures
-                continue
-            part, off = split_scene(scenes, sc, j0, j1), sc["sent"][j0][0]
-        if kind == "split":
-            lst_ = [dict(x, w=int(x.get("w", 0)) - off) for x in (r["split"] if isinstance(r["split"], list) else (r["split"].get("items") or [])) if isinstance(x, dict)]
-            ok_ = apply_special(part, {"split": lst_, "vs": bool(r.get("vs"))})
-        elif kind == "terrain":
-            ok_ = apply_special(part, {"terrain": r["terrain"]})
-        else:
-            ok_ = False
-            try:
-                pins = [{"label_hi": clean_short(p_.get("label_hi"), 28), "lat": float(p_["lat"]), "lon": float(p_["lon"])} for p_ in (r["map"].get("pins") or [])[:5]]
-                if pins and not any(re.search(r"दुनिया|पृथ्वी|धरती|विश्व|संसार|ग्रह|brahm|ब्रह्मांड|world|earth|planet|universe", p_["label_hi"], re.I) for p_ in pins) and all(p_["label_hi"] and -80 <= p_["lat"] <= 80 and -180 <= p_["lon"] <= 180 for p_ in pins):
-                    spread = max([hav_km((a_["lat"], a_["lon"]), (b_["lat"], b_["lon"])) for a_ in pins for b_ in pins] + [0])
-                    if len(pins) == 2 and spread < 1500:  # exactly two places: the terrain map with the distance
-                        mp_ = {"pins": pins, "route": True, "mode": "terrain", "regions": []}
-                    elif len(pins) >= 3 and spread < 1500:  # several places close together: terrain background, pins in the order named, an arrow from each to the next
-                        mp_ = {"pins": pins, "route": True, "mode": "terrain", "regions": []}
-                    elif len(pins) >= 2:
-                        mp_ = {"pins": pins, "route": True, "mode": "globe" if spread > 2500 else "flat"}
-                    else:
-                        mp_ = {"pins": pins, "route": False, "mode": "flat"}
-                    part["type"], part["map"], part["headline_hi"] = "map", mp_, ""
-                    ok_ = True
-                    kind = "map"
-            except Exception:  # noqa
-                pass
-        if ok_:
-            part["directed"] = True
-            stat["split" if part["type"] == "multi" else "map" if kind == "map" else "terrain"] += 1
-    # 2) real source captions: match each scene to a REAL paragraph that supports a fact in it
-    if SRC_PARAS:
-        ph = [(i, sc) for i, sc in enumerate(scenes) if sc["type"] == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-        paras = "\n".join(f'[{k}] {v["title"][:60]}: "{v["text"]}"' for k, v in SRC_PARAS.items())
-        for a in range(0, len(ph), 6):
-            batch = ph[a:a + 6]
-            listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
-            prompt = f"""Hindi narration scenes (index:word) and REAL source paragraphs. Pick EVERY scene that tells an important fact (a number, a name, a claim, a place) where a paragraph REALLY states the same fact (same place/animal/number/claim). Never force a match: a paragraph about something else must not be used; an invented or fictional part of the story has no source.
-Return ONLY JSON: {{"matches":[{{"i": scene, "w": word index in the scene where the fact is spoken, "src": "paragraph id like 1.2", "mark_en": "the 1-6 words copied EXACTLY from that paragraph that state the fact"}}]}} (empty list if none).
-PARAGRAPHS:
-{paras}
-SCENES:
-{listing}"""
-            try:
-                out = gemini_json_opt(prompt, 0.1)
-            except Exception as e:  # noqa
-                log("extras (sources) failed:", str(e)[:100])
-                continue
-            for m in (out.get("matches") or []):
-                try:
-                    i, w = int(m.get("i")), int(m.get("w"))
-                except Exception:  # noqa
-                    continue
-                sc = scenes[i] if 0 <= i < len(scenes) else None
-                sp_ = SRC_PARAS.get(str(m.get("src") or "").strip())
-                if sc is None or not sp_ or sc["type"] != "photo" or not (0 <= w < len(sc["narration_hi"].split())):
-                    continue
-                if any(isinstance(it, dict) and it.get("kind") == "note" for it in sc.get("items", [])):
-                    continue
-                mk = clean_short(m.get("mark_en"), 50)
-                if mk and mk.lower() not in sp_["text"].lower():
-                    mk = ""
-                if TRUSTED_ONLY and not is_trusted(sp_.get("url", "")):
-                    continue
-                if not note_supports(" ".join(sc["narration_hi"].split()[max(0, w - 10):w + 16]), sp_["text"]):
-                    continue
-                sc.setdefault("items", []).append({"w": w, "kind": "note", "text": window_text(sp_["text"], mk), "mark": mk, "sub": sp_["title"].replace("|", "-")[:70], "dom": _dom(sp_.get("url", ""))})
-                stat["notes"] += 1
-    # 2b) action clips: wherever the narrator describes a visible ACTION, that moment becomes a real video clip of exactly that action
-    if (PIXABAY_KEY or PEXELS_KEY):
-        for a in range(0, len(scenes), 4):
-            rows_ = []
-            for i in range(a, min(len(scenes), a + 4)):
-                sc = scenes[i]
-                if sc["type"] != "photo":
-                    continue
-                for k, sh in enumerate(sc.get("shots", [])):
-                    if str(sh.get("text_hi") or "").strip():
-                        rows_.append(f'S{i}.{k}: {sh["text_hi"]}')
-            if not rows_:
-                continue
-            prompt = f"""Hindi narration phrases of a true-story documentary (topic: {topic}). For every phrase in which the narrator describes a visible ACTION or MOVEMENT (walking, running, hunting, eating, drinking, flying, swimming, roaring, resting, flowing water, fire, spinning...), give the English stock-footage search "subject + exact action" (1-4 words) that shows EXACTLY that action by that subject: chalna = "lion walking", daudna = "lion running", pani peena = "lion drinking water". Skip phrases that describe no visible action (facts, numbers, places, ideas).
-Return ONLY JSON: {{"clips":[{{"id":"S0.1","clip_en":"lion walking"}}]}}
-""" + "\n".join(rows_)
-            try:
-                out = gemini_json_opt(prompt, 0.1)
-            except Exception as e:  # noqa
-                log("extras (clips) failed:", str(e)[:100])
-                continue
-            for c in (out.get("clips") or []):
-                m_ = re.match(r"S(\d+)\.(\d+)$", str(c.get("id") or ""))
-                q_ = clean_short(c.get("clip_en"), 40)
-                if not m_ or not q_ or not q_.isascii():
-                    continue
-                i, k = int(m_.group(1)), int(m_.group(2))
-                if 0 <= i < len(scenes) and scenes[i]["type"] == "photo" and 0 <= k < len(scenes[i].get("shots", [])):
-                    sh = scenes[i]["shots"][k]
-                    if not sh.get("clip"):
-                        sh["motion"], sh["clip_en"] = True, q_
-                        stat["clips"] += 1
-    # 3) camera keyframes: every main that stays on screen for a while gets a visible camera glide on the part being spoken
-    for i, sc in enumerate(scenes):
-        if sc["type"] != "photo" or not sc.get("shots"):
-            continue
-        w0 = 0
-        for sh in sc["shots"]:
-            n = len(str(sh.get("text_hi") or "").split())
-            w1 = w0 + n
-            if not sh.get("kf") and not sh.get("clip") and n >= 5:
-                fx = sh.get("fx") or (0.5 + (0.12 if (i + w0) % 2 else -0.12))
-                fy = sh.get("fy") or 0.42
-                kf = parse_kf([{"w": min(w1 - 1, w0 + n // 2), "fx": fx, "fy": fy, "z": 1.5}], w0, w1, fx, fy)
-                if kf:
-                    sh["kf"] = kf
-                    sh["tech"] = (sh.get("tech") or "") + ("," if sh.get("tech") else "") + "kf"
-                    stat["kf"] += 1
-            w0 = w1
-    log("extras:", stat)
-    return stat
-
-
-# =========================================================================== techniques_pass: puts every technique at the moment the narrator calls for it, then guarantees coverage
-# REFERENCE ONLY: when REF_ONLY=1 the overlays that never appear in the 10-minute reference video are switched off.
-# Default is now 0: EVERY earlier technique runs again, together with the reference-2 techniques (REF_ONLY=1 restores the old restricted behaviour).
-REF_ONLY = os.environ.get("REF_ONLY", "0") == "1"
-REF_BLOCK = {"mark", "hl", "srclist", "stat", "measure", "chart", "feature", "explain", "action", "qmark", "compare", "beforeafter", "tline"}  # red circle / red-line text, pink caption bar, SOURCES list, big red stat, ruler, chart, pop-up cards
-CALM_MAX_ITEMS = 999  # no limit: an animation appears every time the narration calls for it
-CALM_GAP = 1.0  # only the SAME kind of animation twice within one second is treated as a duplicate
-CALM_PRI = {"note": 10, "srclist": 10, "person": 9, "name": 9, "place": 9, "title": 9, "year": 8, "stat": 8, "verdict": 8, "explain": 7, "action": 7, "feature": 7, "compare": 7, "chart": 7, "tline": 7,
-            "measure": 6, "beforeafter": 6, "lens": 5, "mark": 4, "quote": 4, "bubble": 3, "qmark": 3, "hl": 2}
-PERMANENT_TECHNIQUES = {
-    "split": "split screen (multi scene) - two/three subjects named together",
-    "terrain": "terrain map - a journey / distance between two places",
-    "verdict": "cross and tick marks - myth / fact, false / true",
-    "roll": "paper roll / source cards",
-    "measure": "measuring screen - size, length, height, depth, weight, distance",
-    "qmark": "question marks - the narrator asks a question or a mystery",
-    "lens": "magnifier lens - tiny detail, 'look closely'",
-    "beforeafter": "before / after slider - then vs now, change over time",
-    "compare": "comparison panel - A vs B with numbers",
-    "mark": "Vox marker - circle / underline / arrow with a short label on the important thing",
-    "chart": "Vox animated chart - numbers said by the narrator",
-    "tline": "Vox multi-event timeline - 3-5 dated events in order",
-    "hl": "Vox highlight bar - the key claim in big text",
-}
-TECH_PER_MIN = {"qmark": 0.0, "lens": 0.0, "mark": 0.5, "hl": 0.0, "measure": 0.6, "compare": 0.4, "beforeafter": 0.3, "chart": 0.4, "tline": 0.3}
-TECH_MIN_ABS = {"qmark": 0, "lens": 0, "mark": 1, "hl": 0, "measure": 1, "compare": 1, "beforeafter": 1, "chart": 1, "tline": 1}
-TECH_MAX = {"beforeafter": 3}
-UNIT_RE = re.compile(r"(मीटर|किलोमीटर|सेंटीमीटर|सेमी|मिमी|फीट|फुट|इंच|किलोग्राम|किलो|टन|मील|लीटर|घंटे|साल|वर्ष|डिग्री|मीटर्स)")
-NUM_RE = re.compile(r"^[0-9०-९][0-9०-९,.]*$")
-Q_WORDS = ("क्यों", "कैसे", "आखिर", "रहस्य", "सवाल", "पहेली", "क्या")
-LENS_WORDS = ("ध्यान", "करीब", "बारीकी", "सूक्ष्म", "माइक्रोस्कोप", "गौर", "बारीक", "नज़दीक", "नजदीक")
-MARK_WORDS = ("यहीं", "यही", "इसी", "सबसे", "खास", "ख़ास", "असली", "मुख्य")
-_TECH_SEQ = [0]
-
-
-HI_NUMS = set("एक दो तीन चार पांच पाँच छह छः सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह पन्द्रह सोलह सत्रह अठारह उन्नीस बीस तीस चालीस पचास साठ सत्तर अस्सी नब्बे सौ हज़ार हजार लाख करोड़ अरब डेढ़ ढाई साढ़े सवा".split())
-
-
-def _tw(w):
-    return re.sub(r"[।,.!?\"'“”‘’:;()\-–—…]", "", w)
-
-
-STRICT_SOURCES = os.environ.get("STRICT_SOURCES", "1") != "0"
-_SUPPORT = {}
 _GEM_LIMITED = [False]
-NOTE_CHECK_MAX = int(os.environ.get("NOTE_CHECK_MAX", "12"))  # at most this many verification calls per video (Gemini limits)
 
 
-def note_supports(narr_hi, para_en):
-    """A source card is shown only when its REAL page text itself states what the narrator says at that moment (same person / event / claim),
-    not when the page is merely about the same topic. If the check cannot run (no key / error) the card is kept."""
-    if not (STRICT_SOURCES and GEMINI_KEY and narr_hi and para_en):
-        return True
-    key = (narr_hi[:240], para_en[:240])
-    if key in _SUPPORT:
-        return _SUPPORT[key]
-    if len(_SUPPORT) >= NOTE_CHECK_MAX:  # budget used up: the director's own "direct" match decides
-        return True
-    prompt = f"""Narration (Hindi - what the narrator says right now):
-{narr_hi}
-
-Source paragraph (English, copied from a real web page):
-{para_en[:900]}
-
-Does this paragraph itself state or directly support the specific fact the narration says here (same person, same event, same claim)? A paragraph that is only about the same general topic does NOT count.
-Return ONLY JSON: {{"supports": true}} or {{"supports": false}}"""
-    ok = True
-    try:
-        out = gemini_json(prompt, 0.0)
-        if isinstance(out, dict) and "supports" in out:
-            ok = bool(out.get("supports"))
-    except Exception:  # noqa
-        ok = True
-    _SUPPORT[key] = ok
-    return ok
-
-
-def parse_new_item(kind, it, w):
-    """Validates / normalises one new-technique item from Gemini; None when it is unusable."""
-    txt = clean_short(it.get("text_hi"), 40)
-    base = {"w": w, "kind": kind, "text": txt or ""}
-    if kind == "measure":
-        if not txt:
-            return None
-        base.update({"orient": "v" if str(it.get("orient")) == "v" else "h", "sub": clean_short(it.get("sub_hi"), 30)})
-        return base
-    if kind == "qmark":
-        return base
-    if kind == "lens":
-        for k_ in ("fx", "fy"):
-            try:
-                v = float(it.get(k_))
-                if 0.1 <= v <= 0.9:
-                    base[k_] = v
-            except Exception:  # noqa
-                pass
-        return base
-    if kind == "mark":
-        base["shape"] = str(it.get("shape")) if str(it.get("shape")) in ("circle", "underline", "arrow") else "circle"
-        for k_ in ("fx", "fy"):
-            try:
-                v = float(it.get(k_))
-                if 0.1 <= v <= 0.9:
-                    base[k_] = v
-            except Exception:  # noqa
-                pass
-        return base
-    if kind == "hl":
-        if not txt or len(txt.split()) > 9:
-            return None
-        base["ci"] = _TECH_SEQ[0] % len(HL_COLS)
-        _TECH_SEQ[0] += 1
-        return base
-    if kind == "sidelabel":
-        a_, b_ = clean_short(it.get("a_hi"), 16), clean_short(it.get("b_hi"), 16)
-        if not a_ or not b_:
-            return None
-        base.update({"a_hi": a_, "b_hi": b_})
-        return base
-    if kind == "bigtext":
-        if not txt or len(txt.split()) > 3:
-            return None
-        base["sub"] = clean_short(it.get("sub_hi"), 40)
-        return base
-    if kind == "tab":
-        base["text"] = clean_short(it.get("text_hi"), 18) or "BREAKING NEWS"
-        return base
-    if kind == "glow":
-        base["tone"] = str(it.get("tone") or "holy") if str(it.get("tone") or "holy") in ("holy", "danger", "cold", "rim") else "holy"
-        return base
-    if kind == "desk":
-        return base
-    if kind == "beforeafter":
-        a_ = clean_short(it.get("after_en"), 60)
-        if not a_ or not a_.isascii():
-            return None
-        base.update({"after_en": a_, "label_a": clean_short(it.get("label_a_hi"), 12) or "पहले", "label_b": clean_short(it.get("label_b_hi"), 12) or "बाद में", "span": 5.0})
-        return base
-    if kind == "compare":
-        A, B = clean_short(it.get("a_hi"), 18), clean_short(it.get("b_hi"), 18)
-        rows = []
-        for r in (it.get("rows") or [])[:3]:
-            if not isinstance(r, dict):
-                continue
-            try:
-                na, nb = float(r.get("na")), float(r.get("nb"))
-            except Exception:  # noqa
-                na = nb = 0.0
-            rows.append({"label_hi": clean_short(r.get("label_hi"), 22), "a_hi": clean_short(r.get("a_hi"), 18), "b_hi": clean_short(r.get("b_hi"), 18), "na": na, "nb": nb})
-        if not A or not B or not rows:
-            return None
-        base.update({"a_hi": A, "b_hi": B, "rows": rows, "span": 5.6})
-        return base
-    if kind == "chart":
-        pts = []
-        for p_ in (it.get("pts") or [])[:6]:
-            if not isinstance(p_, dict):
-                continue
-            try:
-                v = float(p_.get("v"))
-            except Exception:  # noqa
-                continue
-            pts.append({"label": clean_short(p_.get("label_hi"), 14), "v": v, "show": clean_short(p_.get("show_hi"), 14) or str(p_.get("v"))})
-        if len(pts) < 2:
-            return None
-        base.update({"title": clean_short(it.get("title_hi"), 32), "type": "line" if str(it.get("type")) == "line" else "bar", "pts": pts, "span": 5.6, "ci": _TECH_SEQ[0] % len(VOX_BG)})
-        _TECH_SEQ[0] += 1
-        return base
-    if kind == "tline":
-        ev = []
-        for e in (it.get("events") or [])[:5]:
-            if isinstance(e, dict) and clean_short(e.get("when_hi"), 14) and clean_short(e.get("what_hi"), 22):
-                ev.append({"when": clean_short(e["when_hi"], 14), "what": clean_short(e["what_hi"], 22)})
-        if len(ev) < 3:
-            return None
-        base.update({"events": ev, "span": 6.2, "ci": _TECH_SEQ[0] % len(VOX_BG)})
-        _TECH_SEQ[0] += 1
-        return base
-    return None
-
-
-def _free_word(have, w, kind, gap=3):
-    return not any(isinstance(x, dict) and (x.get("w") == w or (abs(x.get("w", -99) - w) < gap and x.get("kind") == kind)) for x in have)
-
-
-STOP_HI = set("और या कि की के का को में से पर तक ने भी ही तो यह वह ये वो इस उस इन उन एक कुछ सब जो जब तब अब यहाँ वहाँ क्योंकि लेकिन मगर फिर बहुत बस हर कोई किसी अपने अपना अपनी उसके उसकी उनके उनकी इसके इसकी इनके तरह साथ बाद पहले बीच लिए वाला वाली वाले कर करके करना होता होती होते हुआ हुई हुए गया गई गए था थी थे है हैं हो सकता सकती सकते रहा रही रहे जाता जाती जाते आया आई आए लगा लगी लगे दिया दी दिए लिया ली लिए कहा कहते कहती बोला बोली जैसे ऐसे ऐसा ऐसी कैसे क्यों क्या कौन कहाँ कब तभी जहाँ वही यही सिर्फ़ सिर्फ केवल जैसा तक भर ज़रा जरा और्".split())
-VERB_END = ("ता", "ती", "ते", "या", "ये", "ना", "कर", "गा", "गी", "गे", "ेगा", "ेगी", "ेंगे", "ूँ", "ें", "ाओ", "ाई", "ाए", "ाया", "ाते", "ाती", "ाता", "ाना")
-HOLY_WORDS = ("संत", "साधु", "महात्मा", "महाराज", "पुजारी", "तांत्रिक", "बाबा", "देवी", "पवित्र", "चमत्कार")
-DANGER_WORDS = ("भूत", "प्रेत", "शैतान", "आत्मा", "चुड़ैल", "बुरी", "खौफ़", "ख़ौफ़")
-RESEARCH_WORDS = ("शोधकर्ता", "शोधकर्ताओं", "प्रोफेसर", "जांचकर्ता", "जांचकर्ताओं", "विश्वविद्यालय", "यूनिवर्सिटी")
-_DESK_DONE = [False]  # the desk collage appears once, at the first mention of the research (as in the reference)
-NEWS_WORDS = ("अख़बार", "अखबार", "अख़बारों", "अखबारों", "समाचार", "खबर", "ख़बर", "ख़बरें", "खबरें", "सुर्ख़ियाँ", "सुर्खियां", "सुर्खियाँ")
-TIME_UNITS = ("महीने", "महीना", "महीनों", "सालों", "साल", "दिन", "दिनों", "हफ़्ते", "हफ्ते", "घंटे", "घंटों", "मिनट", "सदी")
-Q_STRICT = ("क्यों", "कैसे", "आखिर", "रहस्य", "पहेली", "सवाल")
-LENS_STRICT = ("माइक्रोस्कोप", "सूक्ष्म", "बारीकी", "बारीक")
-LENS_LOOK = ("ध्यान", "गौर", "नज़दीक", "नजदीक", "करीब")
-Q_ALL = ("क्यों", "कैसे", "आखिर", "रहस्य", "सवाल", "पहेली", "कौन", "कहाँ", "कहां", "कब", "कितना", "कितने", "कितनी", "सोचिए", "सोचिये", "राज़", "राज", "अजीब", "हैरान", "रहस्यमय")
-LENS_ALL = ("ध्यान", "करीब", "बारीकी", "सूक्ष्म", "माइक्रोस्कोप", "गौर", "बारीक", "नज़दीक", "नजदीक", "देखिए", "देखिये", "दिखता", "दिखती", "दिखते", "छोटा", "छोटी", "छोटे", "नन्हा", "नन्हे", "नन्ही", "आँख", "आँखें", "आंख", "आंखें", "दाँत", "दांत", "पंजे", "पंजा", "त्वचा", "पंख", "सींग", "चोंच", "जीभ", "कोशिका", "परत", "सतह")
-MARK_ALL = ("यहीं", "यही", "इसी", "सबसे", "खास", "ख़ास", "असली", "मुख्य", "मुख्यतः", "ज़रूरी", "जरूरी", "अहम", "महत्वपूर्ण", "सबूत", "वजह", "कारण", "नतीजा", "परिणाम", "खतरा", "ख़तरा", "ताक़त", "ताकत")
-MEAS_ALL = ("लंबा", "लम्बा", "लंबी", "ऊँचा", "ऊंचा", "ऊँची", "ऊंची", "गहरा", "गहरी", "चौड़ा", "चौड़ी", "भारी", "दूरी", "वज़न", "वजन", "लंबाई", "ऊँचाई", "गहराई", "चौड़ाई", "आकार")
-CMP_ALL = ("बनाम", "मुक़ाबले", "मुकाबले", "ज़्यादा", "ज्यादा", "बड़ा", "बड़ी", "छोटा", "तेज़", "तेज", "धीमा", "भारी", "हल्का")
-BA_PRE = ("पहले", "पुराने", "पहले-")
-BA_POST = ("अब", "आज", "आजकल", "आज-कल", "बाद", "फिर", "नया", "नई", "अब-")
-
-
-def _num_val(tok):
-    tok = tok.translate(str.maketrans("०१२३४५६७८९", "0123456789")).replace(",", "")
-    try:
-        return float(tok)
-    except Exception:  # noqa
-        return None
-
-
-def det_techniques(scenes):
-    """Rule-based: EVERY spoken cue gets its technique on its own word (needs no Gemini, always runs)."""
-    n = {k: 0 for k in NEW_KINDS}
-    for si, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or not sc.get("wt"):
-            continue
-        wds = sc["narration_hi"].split()
-        if len(wds) != len(sc["wt"]):
-            continue
-        have = sc.setdefault("items", [])
-        cnt = {k: 0 for k in NEW_KINDS}
-
-        def add(rec, gap=6):
-            k = rec["kind"]
-            if any(isinstance(x, dict) and x.get("kind") == k and abs(x.get("w", -99) - rec["w"]) < gap for x in have):
-                return False
-            if any(isinstance(x, dict) and x.get("w") == rec["w"] and x.get("kind") in NEW_KINDS for x in have):
-                return False
-            if cnt[k] >= 999:
-                return False
-            have.append(rec)
-            cnt[k] += 1
-            n[k] += 1
-            return True
-
-        nums = []
-        pre_i = post_i = None
-        for i, w_ in enumerate(wds):
-            t_ = _tw(w_)
-            if not t_:
-                continue
-            prev = _tw(wds[i - 1]) if i else ""
-            has_num = bool(NUM_RE.match(prev or "x")) or prev in HI_NUMS
-            if has_num and (UNIT_RE.fullmatch(t_) or t_ in MEAS_ALL or t_ in ("लोग", "शेर", "बाघ", "हाथी", "जानवर", "प्रजातियाँ", "प्रजातियां", "गुना", "प्रतिशत", "फीसदी", "सदस्य")):
-                add({"w": i, "kind": "measure", "text": f"{prev} {t_}", "orient": "v" if t_ in ("ऊँचा", "ऊंचा", "ऊँची", "ऊंची", "गहरा", "गहरी", "ऊँचाई", "गहराई") else "h", "sub": ""}, 3)
-            elif t_ in MEAS_ALL and i >= 2 and (_tw(wds[i - 2]) in HI_NUMS or NUM_RE.match(_tw(wds[i - 2]) or "x")) and UNIT_RE.fullmatch(prev):
-                add({"w": i, "kind": "measure", "text": f"{_tw(wds[i-2])} {prev}", "orient": "v" if t_ in ("ऊँचा", "ऊंचा", "गहरा") else "h", "sub": t_}, 3)
-            # QUESTION MARK = the narrator asks a real question or opens a mystery (ONE mark each time; as often as the story asks)
-            if t_ in HOLY_WORDS:
-                add({"w": i, "kind": "glow", "tone": "holy", "text": ""}, 25)
-            if t_ in DANGER_WORDS:
-                add({"w": i, "kind": "glow", "tone": "danger", "text": ""}, 25)
-            if t_ in RESEARCH_WORDS and not _DESK_DONE[0]:
-                _DESK_DONE[0] = True
-                add({"w": i, "kind": "desk", "text": ""}, 6)
-            if t_ in NEWS_WORDS:
-                add({"w": i, "kind": "tab", "text": "BREAKING NEWS"}, 6)
-            if has_num and t_ in TIME_UNITS:
-                add({"w": i, "kind": "bigtext", "text": f"{prev} {t_}", "sub": ""}, 6)
-            if "?" in w_ or t_ in Q_STRICT:
-                add({"w": i, "kind": "qmark", "text": ""}, 5)
-            # MAGNIFIER = the narrator tells the viewer to look closely at a small physical detail ("बारीकी से देखें", "गौर से", "माइक्रोस्कोप"), never a random small word
-            nxt_ = _tw(wds[i + 1]) if i + 1 < len(wds) else ""
-            if t_ in LENS_STRICT or (t_ in LENS_LOOK and (nxt_.startswith("से") or nxt_.startswith("देख"))):
-                add({"w": i, "kind": "lens", "text": ""}, 5)
-            if t_ in MARK_ALL:
-                add({"w": i, "kind": "mark", "text": "", "shape": ("circle", "arrow", "underline")[(si + n["mark"]) % 3]}, 8)
-            if t_ in BA_PRE and pre_i is None:
-                pre_i = i
-            if pre_i is not None and post_i is None and i > pre_i + 2 and t_ in BA_POST:
-                post_i = i
-            nv = _num_val(t_)
-            if nv is not None and nv > 0:
-                nums.append((i, nv, t_, _tw(wds[i + 1]) if i + 1 < len(wds) else ""))
-        # before / after: "पहले ... अब/आज" in one scene, two different pictures
-        shots_ = [x for x in (sc.get("shots") or []) if isinstance(x, dict) and x.get("query_en")]
-        if pre_i is not None and post_i is not None and len({x["query_en"] for x in shots_}) >= 2:
-            add({"w": pre_i, "kind": "beforeafter", "text": "", "after_en": shots_[-1]["query_en"], "label_a": "पहले", "label_b": "आज", "span": 5.2}, 99)
-        # numbers said in the scene -> animated chart (>=2 numbers) / highlighted number
-        if len(nums) >= 2:
-            pts = [{"label": clean_short(x[3], 12), "v": x[1], "show": clean_short(x[2] + " " + x[3], 14)} for x in nums[:5]]
-            add({"w": nums[0][0], "kind": "chart", "text": "", "title": clean_short(sc.get("headline_hi") or "", 28), "type": "bar", "pts": pts, "span": 5.4, "ci": si % len(VOX_BG)}, 99)
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-def norm_txt(t):
-    return re.sub(r"[\s।,.!?\"'“”‘’:;()\-–—…]+", "", str(t or ""))
-
-
-TXT_PRI = {"person": 9, "name": 9, "place": 8, "title": 8, "year": 7, "stat": 7, "quote": 7, "note": 6, "bubble": 6, "measure": 5, "compare": 5, "chart": 5, "tline": 5, "hl": 4, "mark": 3, "kw": 1}
-
-
-def calm_pass(scenes):
-    """No frequency limits: every animation the narration asks for stays; only the same kind twice within CALM_GAP seconds (a duplicate) is removed."""
-    dropped = 0
-    for sc in scenes:
-        its = sc.get("items")
-        if sc.get("type") != "photo" or not isinstance(its, list) or not sc.get("wt"):
-            continue
-        wt = sc["wt"]
-
-        def t_of(x):
-            try:
-                return float(wt[min(max(0, int(x.get("w", 0))), len(wt) - 1)][0])
-            except Exception:  # noqa
-                return 0.0
-        cand = sorted([x for x in its if isinstance(x, dict)], key=lambda x: -CALM_PRI.get(x.get("kind"), 5))
-        keep = []
-        for x in cand:
-            if len(keep) >= CALM_MAX_ITEMS:
-                break
-            if any(k.get("kind") == x.get("kind") and abs(t_of(x) - t_of(k)) < CALM_GAP for k in keep):
-                continue
-            keep.append(x)
-        dropped += len(its) - len(keep)
-        sc["items"] = sorted(keep, key=lambda x: x.get("w", 0))
-    log("calm mode: overlays removed to keep the screen clean:", dropped)
-    return dropped
-
-
-def dedupe_texts(scenes):
-    """No scene shows the same (or a contained) text twice: the lower-priority copy is removed (sticker first, then marker label, highlight bar...)."""
-    removed = 0
-    for sc in scenes:
-        if sc.get("type") != "photo":
-            continue
-        ents = []  # (pri, norm, setter)
-        items = [x for x in sc.get("items", []) if isinstance(x, dict)]
-        for x in items:
-            t_ = norm_txt(x.get("text"))
-            if len(t_) >= 2 and x.get("kind") in TXT_PRI:
-                ents.append((TXT_PRI[x["kind"]], t_, x))
-        for k in sc.get("kw", []):
-            ents.append((1, norm_txt(k["text"]), k))
-        for sh in sc.get("shots", []) or []:
-            if isinstance(sh, dict) and norm_txt(sh.get("label_hi")):
-                ents.append((8, norm_txt(sh["label_hi"]), sh))
-        ents.sort(key=lambda e: -e[0])
-        kept = []
-        for pri, t_, obj in ents:
-            if obj in kept:
-                continue
-            dup = any(t_ == e[1] or (min(pri, e[0]) <= 3 and min(len(t_), len(e[1])) >= 3 and (t_ in e[1] or e[1] in t_)) for e in ents if e[2] in kept)
-            if dup:
-                removed += 1
-                if "t" in obj and "ci" in obj and "w" not in obj:
-                    sc["kw"].remove(obj)
-                elif obj.get("kind") == "mark":
-                    obj["text"] = ""
-                elif "kind" in obj:
-                    items.remove(obj)
-                    sc["items"].remove(obj)
-                else:
-                    obj["label_hi"] = ""
-            else:
-                kept.append(obj)
-    log("duplicate texts removed:", removed)
-    return removed
-
-
-def techniques_prompt(topic, listing):
-    return f"""Film editor task for a Hindi documentary in the VOX explainer style. Hindi narration, every word numbered (index:word). Video topic: {topic}
-REFERENCE OVERLAY GRAMMAR (every overlay says WHY it appears; there is NO limit on how often an overlay may appear, use it EVERY time its reason happens):
-- note (source card): every time the narrator reports what a study, investigator, newspaper, record or witness says. It appears on the first word of that claim and shows the real text that states it. One card per claim.
-- tline (year slider): every time a year or date is spoken; it appears just before the year word and slides to it.
-- name: the first time a person is named or introduced; it types the name next to that person.
-- bubble: when a person's own spoken words are retold in the first person; the bubble shows exactly those words.
-- quote: one striking sentence someone said or wrote, in big brush letters beside the face.
-- verdict: a myth against a fact, true against false, wrong against right.
-- sidelabel: two states are contrasted (old / new, before / after).
-- bigtext: a time span or count that is the point (three months, seven days).
-- tab: a newspaper, report or news item is mentioned.
-- lens: only when the narrator asks the viewer to look closely at one small physical detail.
-- qmark: only when the narrator raises a real question or a mystery.
-- place / map: when a village, city or journey is named for the first time.
-Find every moment where one of these on-screen techniques fits what is REALLY being said (each exactly on its word, never two on one word, up to 5 per scene, use them generously):
-- "measure": a size / length / height / depth / weight / distance / duration is said. {{"w":..,"kind":"measure","text_hi":"value + unit as spoken, e.g. ३० मीटर","orient":"h" or "v" (v for height / depth),"sub_hi":"what is measured, 1-2 words"}}
-- "qmark": ONE question mark, only when the narrator really asks an open question or opens a mystery the viewer should wonder about (क्यों, कैसे, आखिर...). Every time it happens (no limit), never on a plain statement. {{"w":..,"kind":"qmark"}}
-- "lens": magnifier, ONLY when the narrator tells the viewer to look closely at a small physical detail or a line of a document (बारीकी से देखें, गौर से, ध्यान से). Never on an ordinary word like small / near / eye. Every time the narrator says it (no limit). {{"w":..,"kind":"lens","fx":0.1-0.9,"fy":0.1-0.9}} (position of the detail on the picture)
-- "beforeafter": then vs now, a change, a before and an after of the SAME thing. {{"w":..,"kind":"beforeafter","after_en":"1-4 English words naming the REAL photo that shows the AFTER state","label_a_hi":"पहले","label_b_hi":"बाद में"}} (the picture already on screen is the before)
-- "compare": two things compared with numbers or qualities. {{"w":..,"kind":"compare","a_hi":"first","b_hi":"second","rows":[{{"label_hi":"what is compared","a_hi":"value of A as spoken","b_hi":"value of B as spoken","na":number or 0,"nb":number or 0}}]}} 1-3 rows, values only as the narrator says them.
-- "mark": the important thing on screen that the narrator points at. {{"w":..,"kind":"mark","shape":"circle"|"underline"|"arrow","text_hi":"1-3 word label or empty"}}
-- "chart": 2-6 numbers the narrator says that can be compared or that change. {{"w":..,"kind":"chart","type":"bar"|"line","title_hi":"short title","pts":[{{"label_hi":"short label","v":number,"show_hi":"as spoken"}}]}} Numbers ONLY as spoken, never invented.
-- "tline": 3-5 dated events told in order. {{"w":..,"kind":"tline","events":[{{"when_hi":"year / date as spoken","what_hi":"2-4 words"}}]}}
-- "hl": THE key claim / conclusion of the scene in at most 8 words, exactly as said. {{"w":..,"kind":"hl","text_hi":"the claim"}}
-- "sidelabel": the narrator contrasts two states (old/new, before/after, then/now): two short labels (1-2 words each) in the lower corners. {{"w":..,"kind":"sidelabel","a_hi":"new / after state","b_hi":"old / before state"}}
-- "bigtext": a time span or key number that is the point of the sentence (तीन महीने, 7 दिन, 1985). Big text in the lower left. {{"w":..,"kind":"bigtext","text_hi":"number + unit, max 3 words","sub_hi":"optional short caption"}}
-- "tab": the narrator talks about a newspaper / news report / headline: a news tab. {{"w":..,"kind":"tab","text_hi":"BREAKING NEWS or a short Hindi tag"}}
-- "glow": a coloured rim of light around the main person while the narrator speaks of a revered, holy, dangerous or possessed person. {{"w":..,"kind":"glow","tone":"holy (yellow-green aura) | danger (red aura) | cold (teal aura) | rim (thin red outline of the person)"}}
-- "desk": the narrator introduces the investigation / the researcher / the study as a whole: a wooden research desk with pages and photos. Use it ONCE for the first mention of the research. {{"w":..,"kind":"desk"}}
-Never invent facts or numbers. If nothing fits a scene return an empty list.
-Return ONLY JSON: {{"scenes":[{{"i":0,"items":[]}}]}}
-{listing}"""
-
-
-def techniques_gemini(scenes, topic, only=None, per=5):
-    ph = [(i, sc) for i, sc in enumerate(scenes) if sc.get("type") == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    n = {k: 0 for k in NEW_KINDS}
-    for a in range(0, len(ph), per):
-        batch = ph[a:a + per]
-        listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
-        pr = techniques_prompt(topic, listing)
-        if only:
-            pr += f"\nUSE ONLY THESE KINDS: {', '.join(only)} - find the best moment for each in these scenes (it is required)."
-        try:
-            out = gemini_json(pr, 0.2)
-        except Exception as e:  # noqa
-            log("techniques pass failed:", str(e)[:100])
-            continue
-        for r in (out.get("scenes") or []):
-            try:
-                i = int(r.get("i"))
-            except Exception:  # noqa
-                continue
-            if not any(i == j for j, _ in batch):
-                continue
-            sc = scenes[i]
-            nwd = len(sc["narration_hi"].split())
-            have = sc.setdefault("items", [])
-            for it in (r.get("items") or [])[:6]:
-                if not isinstance(it, dict):
-                    continue
-                kind = str(it.get("kind") or "")
-                try:
-                    w = int(it.get("w"))
-                except Exception:  # noqa
-                    continue
-                if kind not in NEW_KINDS or not (0 <= w < nwd) or (only and kind not in only):
-                    continue
-                if not _free_word(have, w, kind, 4):
-                    continue
-                rec = parse_new_item(kind, it, w)
-                if rec:
-                    have.append(rec)
-                    n[kind] += 1
-            have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-def count_techniques(scenes):
-    c = {k: 0 for k in NEW_KINDS}
-    c.update({"split": 0, "terrain": 0, "verdict": 0})
-    for sc in scenes:
-        if sc.get("type") == "multi":
-            c["split"] += 1
-        if sc.get("type") == "map":
-            c["terrain"] += 1
-        if sc.get("terrain"):
-            c["terrain"] += 1
-        if sc.get("split"):
-            c["split"] += 1
-        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-            if isinstance(it, dict) and it.get("kind") in c:
-                c[it["kind"]] += 1
-    return c
-
-
-def coverage_fill(scenes, topic):
-    """Every video must carry every technique, in proportion to its length: missing ones are requested from Gemini, then filled by fixed rules."""
-    ph = [sc for sc in scenes if sc.get("type") == "photo" and sc.get("wt")]
-    total_min = max(0.5, sum(float(sc.get("dur") or sc.get("duration") or 8.0) for sc in scenes) / 60.0) if scenes else 0.5
-    need = {k: max(TECH_MIN_ABS[k], int(round(TECH_PER_MIN[k] * total_min))) for k in TECH_PER_MIN}
-    have = count_techniques(scenes)
-    miss = [k for k in need if have.get(k, 0) < need[k]]
-    if miss:
-        techniques_gemini(scenes, topic, only=miss, per=8)
-        have = count_techniques(scenes)
-    # rule-based guarantee (no Gemini needed): question mark / lens / marker / highlight / timeline from existing year cards
-    def pick(pred):
-        best = None
-        for sc in ph:
-            wds = sc["narration_hi"].split()
-            if len(wds) != len(sc["wt"]):
-                continue
-            for i in range(min(len(wds), 12), len(wds) - 4):
-                if _free_word(sc.setdefault("items", []), i, "x", 2) and (pred is None or pred(sc, i)):
-                    return sc, i
-            if best is None and len(wds) > 6:
-                best = (sc, max(1, len(wds) // 2))
-        return best
-    used_sc = {}
-    def add(kind, rec_fn):
-        for sc in sorted(ph, key=lambda s: used_sc.get(id(s), 0)):
-            wds = sc["narration_hi"].split()
-            if len(wds) != len(sc["wt"]) or len(wds) < 8:
-                continue
-            for i in (len(wds) // 2, len(wds) // 3, (2 * len(wds)) // 3, 2):
-                if _free_word(sc.setdefault("items", []), i, kind, 5) and not any(isinstance(x, dict) and abs(x.get("w", -99) - i) < 3 for x in sc["items"]):
-                    rec = rec_fn(sc, i)
-                    if rec:
-                        sc["items"].append(rec)
-                        sc["items"].sort(key=lambda x: x.get("w", 0))
-                        used_sc[id(sc)] = used_sc.get(id(sc), 0) + 1
-                        return True
-        return False
-    for k in ("qmark", "lens", "mark", "hl"):
-        for _ in range(max(0, need.get(k, 1) - have.get(k, 0))):
-            if k == "qmark":
-                add(k, lambda sc, i: {"w": i, "kind": "qmark", "text": ""})
-            elif k == "lens":
-                add(k, lambda sc, i: {"w": i, "kind": "lens", "text": ""})
-            elif k == "mark":
-                add(k, lambda sc, i: {"w": i, "kind": "mark", "text": "", "shape": ("circle", "underline", "arrow")[(_TECH_SEQ[0] + i) % 3]})
-            elif k == "hl":
-                def mk(sc, i):
-                    h = clean_short(sc.get("headline_hi"), 40)
-                    if not h or len(h.split()) > 8:
-                        return None
-                    _TECH_SEQ[0] += 1
-                    return {"w": i, "kind": "hl", "text": h, "ci": _TECH_SEQ[0] % len(HL_COLS)}
-                add(k, mk)
-    if have.get("tline", 0) < 1:
-        ys = []
-        for sc in ph:
-            for it in sc.get("items", []):
-                if isinstance(it, dict) and it.get("kind") == "year" and it.get("text") and it.get("year_num"):
-                    ys.append((sc, it))
-        if len(ys) >= 3:
-            ev = [{"when": clean_short(it["text"], 14), "what": clean_short(sc.get("headline_hi") or "", 22) or clean_short(it["text"], 14)} for sc, it in ys[:5]]
-            sc0, it0 = ys[min(len(ys) - 1, 2)]
-            if _free_word(sc0["items"], it0["w"] + 3, "tline", 3):
-                sc0["items"].append({"w": min(len(sc0["narration_hi"].split()) - 1, it0["w"] + 3), "kind": "tline", "text": "", "events": ev, "span": 6.2, "ci": 1})
-    return count_techniques(scenes)
-
-
-def techniques_pass(scenes, topic=""):
-    n1 = det_techniques(scenes)
-    n2 = techniques_gemini(scenes, topic)
-    log("techniques: rules", {k: v for k, v in n1.items() if v}, "| gemini", {k: v for k, v in n2.items() if v})
-    return {"rules": n1, "gemini": n2}
-
-
-def techniques_coverage(scenes, topic=""):
-    c = coverage_fill(scenes, topic)
-    log("technique coverage per video:", c)
-    return c
-
-
-def finalize_overlays(scenes, topic=""):
-    """Always runs after the director (even when it failed): rule-based detector, Gemini detector, guaranteed source cards, source list, card styles."""
-    st = {}
-    for name, fn in (("declared_sources", lambda: notes_from_declared_src(scenes, topic)), ("concept_shots", lambda: concept_shots(scenes, topic)), ("semantic", lambda: semantic_review(scenes, topic)), ("context", lambda: apply_context(scenes)),
-                     ("mention_timing", lambda: delay_to_mention(scenes)), ("auto", lambda: auto_overlays(scenes)),
-                     ("overlays", lambda: overlay_pass(scenes, topic)), ("png_pass", lambda: png_pass(scenes, topic)),
-                     ("years", lambda: resolve_years(scenes)), ("techniques", lambda: techniques_pass(scenes, topic)), ("tech_coverage", lambda: techniques_coverage(scenes, topic)), ("ref2", lambda: ref2_pass(scenes, topic)), ("dedupe", lambda: dedupe_texts(scenes)), ("carry_years", lambda: carry_years(scenes)), ("calm", lambda: calm_pass(scenes)), ("forced_sources", lambda: force_source_cards(scenes, topic)),
-                     ("entity_sources", lambda: notes_for_entities(scenes)), ("source_list", lambda: add_source_outro(scenes))):
-        try:
-            st[name] = fn()
-        except Exception as e:  # noqa
-            log(f"{name} failed:", type(e).__name__, str(e)[:100])
-    try:
-        assign_note_styles(scenes)
-    except Exception as e:  # noqa
-        log("assign_note_styles failed:", type(e).__name__, str(e)[:100])
-    log("overlay finalize:", st, "| optional Gemini calls:", GOV["opt"], "skipped:", GOV["skipped"], "| minutes used:", round(elapsed_min()))
-    return st
-
-
-_NOTE_N = [0]
-
-
-def assign_note_styles(scenes):
-    """Every source card gets a different look in turn (banner / torn paper / dark text page / document page), so all styles appear in one video."""
-    order = STYLE_CYCLE[:]
-    if not _NOTE_N[0]:
-        r_ = random.randrange(len(order))
-        order = order[r_:] + order[:r_]
-    rev = {v["text"]: v for v in SRC_PARAS.values()}
-    for sc in scenes:
-        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-            if isinstance(it, dict) and it.get("kind") == "note":
-                if not it.get("style"):
-                    it["style"] = order[_NOTE_N[0] % len(order)]
-                    _NOTE_N[0] += 1
-                sp_ = rev.get(it.get("text"))
-                if sp_ and not it.get("dom"):
-                    it["dom"] = _dom(sp_.get("url", ""))
-
-
-def director_pass(scenes, topic=""):
-    """After the voice exists: plan pictures, camera keyframes and on-screen items on the exact spoken words
-    (falls back to the script's own shots)."""
-    todo = [(i, sc) for i, sc in enumerate(scenes)
-            if sc["type"] == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    nb = {i: " ".join(sc["narration_hi"].split()[-9:]) for i, sc in enumerate(scenes)}
-    ok = 0
-    for a in range(0, len(todo), 3):
-        chunk = todo[a:a + 3]
-        rows = {}
-        for attempt in range(2):
-            try:
-                out = gemini_json(director_prompt(chunk, topic, nb), 0.45)
-                rows = {int(r.get("i")): r for r in (out.get("scenes") or []) if isinstance(r, dict) and str(r.get("i", "")).lstrip("-").isdigit()}
-                if rows:
-                    break
-            except Exception as e:  # noqa
-                log("director retry:", str(e)[:120])
-        if not rows:
-            log("director: Gemini gave no usable plan for scenes", [i for i, _ in chunk])
-        for i, sc in chunk:
-            if i in rows and apply_direction(sc, rows[i]):
-                sc["directed"] = True
-                ensure_techniques(sc, i)
-                sc["beats"] = [b_ for b_ in (rows[i].get("beats") or []) if isinstance(b_, dict)][:12]
-                ok += 1
-                if rows[i].get("read"):
-                    log(f"  scene {i}: {str(rows[i]['read'])[:60]} | mains={len(sc['shots'])} items={len(sc['items'])}")
-    log(f"director: {ok}/{len(todo)} photo scenes planned word-by-word")
-    try:
-        director_extras(scenes, topic)
-    except Exception as e:  # noqa
-        log("director_extras failed:", type(e).__name__, str(e)[:100])
-    finalize_overlays(scenes, topic)
-    allsh = [sh for sc in scenes for sh in sc.get("shots", [])] if todo else []
-    techs = sorted({t.strip() for sh in allsh for t in (sh.get("tech") or "").split(",") if t.strip().isdigit()}, key=int)
-    if STORY_STYLE:
-        techs = [REF_TECH_NAMES.get(int(t), t) for t in techs]  # names from the reference catalogue instead of bare numbers
-    nbeats = sum(len(sc.get("beats", [])) for sc in scenes)
-    DIRECTOR_REPORT[0] = (f"Director: {ok}/{len(todo)} scenes planned | beats {nbeats} | keyframe moves {sum(1 for sh in allsh if sh.get('kf'))} | "
-                          f"video clips planned {sum(1 for sh in allsh if sh.get('motion') and sh.get('clip_en'))} | transitions {sum(1 for sh in allsh if sh.get('trans'))} | cams {sum(1 for sh in allsh if sh.get('cam'))} | "
-                          f"split-screens {sum(1 for sc in scenes if sc.get('type') == 'multi' and sc.get('directed'))} | terrain maps {sum(1 for sc in scenes if sc.get('type') == 'map' and sc.get('directed'))} | "
-                          f"source cards {sum(1 for sc in scenes if sc.get('type') == 'photo' for it in sc.get('items', []) if isinstance(it, dict) and it.get('kind') == 'note')} | "
-                          f"techniques used: {', '.join(techs) or 'none'}")
-    log(DIRECTOR_REPORT[0])
-
-
-# --------------------------------------------------------------------------- topic
 def norm_words(s):
     s = re.sub(r"[^a-z0-9 ]", " ", s.lower())
     stop = {"the", "a", "an", "of", "how", "why", "what", "did", "do", "does", "and", "in", "to", "is",
@@ -1712,39 +575,21 @@ def is_dup(topic_en, done):
     return False
 
 
-# --------------------------------------------------------------------------- TRUE-STORY topics that really have trusted sources
 STORY_STYLE = True  # this is a TRUE-STORY channel (the old nature / science mode no longer exists): every prompt below speaks about real documented stories
-CH_DESC = "Hindi true-story documentary (real, documented cases)"
-FALLBACK_SCENE = "a dramatic cinematic scene from the story, natural light"
-REF_TECH_NAMES = {
-    1: "camera: slow push-in", 2: "camera: pull-out", 3: "camera: pan left", 4: "camera: pan right", 5: "camera: tilt up", 6: "camera: tilt down",
-    7: "camera: extreme close-up push", 8: "camera: handheld drift",
-    9: "slide (left)", 10: "slide (right)", 11: "slide (up)", 12: "slide (down)", 13: "slide into the dark", 14: "rack-focus blur-in", 15: "red wash cut",
-    16: "blue wash cut", 17: "zoom-blur cut", 18: "dip to black", 19: "slanted slash", 20: "paper tear", 21: "page curl", 22: "paper shred", 23: "ink blob",
-    24: "split panel", 25: "hard cut",
-    30: "source card (torn strip)", 31: "source banner", 32: "dark side panel", 33: "document page + highlight", 34: "year slider", 35: "typed name label",
-    36: "speech bubble", 37: "quote text", 38: "verdict circles", 39: "magnifier inset", 40: "side labels (new / old)", 41: "big time text", 42: "news tab",
-    43: "glow around a person", 44: "research desk", 45: "terrain map (pins, avatars, arrow)",
-    50: "grade: warm", 51: "grade: B&W + red (dread)", 52: "grade: red wash (shock)", 53: "grade: cold blue", 54: "grade: sepia archive", 55: "grade: dark vignette",
-}
-REF_CATALOGUE = (
-    "=== CATALOGUE of the techniques SEEN in the reference video (use these numbers in \"tech\") ===\n"
-    "CAMERA (1-8): 1 slow push-in, 2 pull-out, 3 pan left, 4 pan right, 5 tilt up, 6 tilt down, 7 extreme close-up push (eyes, mouth), 8 handheld drift -> \"cam\": push, pull, pan_lr, pan_rl, tilt_up, tilt_down, orbit, handheld, push_tl, push_br; every picture keeps moving slowly.\n"
-    "TRANSITIONS (9-25): 9 slide_l, 10 slide_r, 11 slide_u, 12 slide_d, 13 pandark, 14 blurin, 15 tint_red, 16 tint_blue, 17 blurzoom, 18 dipblack, 19 slash, 20 tear, 21 curl, 22 shred, 23 ink, 24 split, 25 cut -> use the REFERENCE GRAMMAR below.\n"
-    "OVERLAYS (30-45): 30 source card (torn strip) and 31 source banner = every time a study / investigator / newspaper / record / witness is quoted (note); 32 dark side panel and 33 document page with highlight (note styles); "
-    "34 year slider = every spoken year or date (year); 35 typed name label = first introduction of a person (name); 36 speech bubble = retold first-person words (bubble); 37 quote text (quote); 38 verdict circles = myth / fact (verdict); "
-    "39 magnifier inset = look closely at a small detail (lens); 40 side labels = old / new (sidelabel); 41 big time text = a time span (bigtext); 42 news tab = newspaper (tab); 43 glow around a revered / dangerous person (glow); "
-    "44 research desk = the investigation is introduced (desk); 45 terrain map with pins, avatars and arrow = two named places or a journey (terrain scene).\n"
-    "GRADE (50-55): 50 warm, 51 bwred (dread, supernatural), 52 redwash (shock), 53 cold blue (night, death), 54 sepia (archive, past), 55 dark vignette -> \"grade\".\n"
-    "Never use counters, bars, charts, flowcharts, cartoons or sketches: this is a true-story film made of story pictures, source cards, maps and these overlays.\n"
-)
 
-if STORY_STYLE:
-    _i0 = DIRECTOR_RULES.index("=== CATALOGUE of the 150 techniques")
-    _i1 = DIRECTOR_RULES.index("TRANSITION (136-150):")
-    DIRECTOR_RULES = DIRECTOR_RULES[:_i0] + REF_CATALOGUE + DIRECTOR_RULES[_i1:].replace("TRANSITION (136-150):", "TRANSITIONS (9-25), details:", 1)
+
+CH_DESC = "Hindi true-story documentary (real, documented cases)"
+
+
+FALLBACK_SCENE = "a dramatic cinematic scene from the story, natural light"
+
+
 TRUSTED_ONLY = os.environ.get("TRUSTED_ONLY", "1") != "0"  # source cards come only from trusted organisations
+
+
 TRUSTED_MIN = int(os.environ.get("TRUSTED_MIN", "3"))  # a topic needs at least this many DIFFERENT trusted organisations covering it
+
+
 TRUSTED_DOMAINS = {
     "wikipedia.org", "britannica.com", "bbc.com", "bbc.co.uk", "reuters.com", "apnews.com", "theguardian.com", "nytimes.com", "washingtonpost.com",
     "wsj.com", "economist.com", "npr.org", "pbs.org", "cnn.com", "aljazeera.com", "time.com", "newyorker.com", "theatlantic.com", "smithsonianmag.com",
@@ -1753,7 +598,11 @@ TRUSTED_DOMAINS = {
     "thehindu.com", "indianexpress.com", "hindustantimes.com", "timesofindia.indiatimes.com", "ndtv.com", "livemint.com", "pib.gov.in", "loc.gov",
     "archives.gov", "fbi.gov", "cia.gov", "scientificamerican.com", "newscientist.com", "vox.com", "bloomberg.com", "ft.com", "forbes.com",
 }
+
+
 TRUSTED_SUFFIX = (".edu", ".gov", ".gov.in", ".nic.in", ".ac.uk", ".ac.in", ".edu.au", ".gov.uk", ".int")
+
+
 STORY_CATEGORIES = [  # the kind of stories of the owner's favourite videos
     "a real incident where one alert officer, pilot or ordinary person stopped a disaster or caught dangerous criminals (a terror plot, a hijack attempt, a smuggling ring), documented by news agencies and official statements",
     "a real undercover investigation or exposé by a journalist or an officer that shocked a country, documented by news outlets and court or police records",
@@ -1835,21 +684,31 @@ def trusted_domains_wiki(topic_en):
 
 
 TREND_SHARE = float(os.environ.get("TREND_SHARE", "1"))  # share of the videos that are made on a topic trending in India RIGHT NOW (1 = every video)
+
+
 TREND_STRICT = os.environ.get("TREND_STRICT", "1") != "0"  # 1 = an old / evergreen story is NEVER used instead: when nothing trending can be verified the run stops with a message
+
+
 TREND_FEEDS = [
     "https://trends.google.com/trending/rss?geo=IN",
     "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/NATION?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/WORLD?hl=hi&gl=IN&ceid=IN:hi",
 ]
+
+
 TREND_FEEDS_MORE = [  # added on the second, wider try
     "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/headlines/section/topic/HEALTH?hl=hi&gl=IN&ceid=IN:hi",
     "https://news.google.com/rss/search?q=when:2d&hl=hi&gl=IN&ceid=IN:hi",
 ]
+
+
 TREND_KINDS = """a shocking real incident, an officer / pilot / journalist who stopped or exposed something, a crime or terror plot that was busted, a honey-trap / espionage / big scam / fraud,
 a strange or paranormal case with an explanation, a place or monument suddenly in the news, a disaster or rescue, a big business or technology collapse, scandal or breakthrough with real people behind it. It needs a clear beginning, middle and end, real names, dates and places, and must be documented by news agencies."""
+
+
 TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence."""
 
 
@@ -2043,10 +902,9 @@ def pick_topic_any(done):
     raise RuntimeError("Abhi koi trending topic nahi mila jisse bharosemand sources (news agencies / Wikipedia) jude hon, ya Gemini ki limit lag gayi. Bot agle schedule par dobara koshish karega.")
 
 
-# --------------------------------------------------------------------------- research + script
-
-# --------------------------------------------------------------------------- real sources: pages the research really used, with their real paragraphs
 SRC_PARAS = {}   # "1.2" -> {"title","url","text"}
+
+
 SRC_LIST = []    # [{"title","url"}]
 
 
@@ -2235,15 +1093,6 @@ def collect_sources(max_src=14, topic="", story=""):
     log(f"real sources collected: {len(SRC_LIST)} pages, {len(SRC_PARAS)} paragraphs")
 
 
-def sources_block():
-    if not SRC_PARAS:
-        return "REAL SOURCES: none were retrieved, so do NOT use any \"note\" items."
-    out = ["REAL SOURCES (the research really used these pages; paragraph id, source title, real text):"]
-    for k, v in SRC_PARAS.items():
-        out.append(f'[{k}] {v["title"][:70]}: "{v["text"]}"')
-    return "\n".join(out)
-
-
 def research_story(story, topic):
     """Sources for the owner's own story: search the web for pages that confirm its facts (the story itself is never changed)."""
     body = " ".join(story.split())
@@ -2289,61 +1138,6 @@ def passages_block(limit=70):
     return "\n".join(out)
 
 
-def window_text(text, mark, maxw=38):
-    """Source-card text: the sentence(s) around the marked fact, copied word for word from the real passage."""
-    words = text.split()
-    if len(words) <= maxw:
-        return text
-    i = text.lower().find((mark or "").lower()) if mark else -1
-    if i < 0:
-        return trim_words(text, maxw)
-    sents = re.split(r"(?<=[.!?])\s+", text)
-    pos, hit = 0, 0
-    for k, snt in enumerate(sents):
-        if pos <= i < pos + len(snt) + 1:
-            hit = k
-            break
-        pos += len(snt) + 1
-    chosen = [sents[hit]]
-    for j in (hit + 1, hit - 1):
-        if 0 <= j < len(sents) and len(" ".join(chosen + [sents[j]]).split()) <= maxw:
-            chosen = chosen + [sents[j]] if j > hit else [sents[j]] + chosen
-    out = " ".join(chosen)
-    return out if len(out.split()) <= maxw + 12 else trim_words(out, maxw)
-
-
-SCRIPT_RULES = """RULES FOR THE SCRIPT
-- Narration language: simple, spoken Hindi in Devanagari, like an engaging documentary narrator. Short sentences. One idea per scene.
-- Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on a TRUE surprising fact or question, does NOT reveal the answer, ends by promising it ("आगे जानेंगे"). Scene 1 must be type "photo", tone "suspense", visually dramatic.
-- Scene 2 says in one or two lines what the viewer will understand by the end.
-- Around 55% of the video add a short re-hook line ("लेकिन असली राज़ अभी बाक़ी है...") that is true to what follows.
-- NO recap, NO summary, NO call to subscribe/like/comment. The story simply ends on its last strong fact or an open, thought-provoking line; the video then fades out.
-- The viewer must truly UNDERSTAND the topic by the end: define every new term when first used, use one simple everyday analogy, go in a logical order.
-- Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
-- Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
-- Every scene has a "tone" for the narrator's voice: suspense, wonder, serious, excited or calm. Vary it with the content.
-
-VISUAL PLAN: the picture must TEACH and must match the exact words being spoken at that moment. Every scene has a "type":
-- "photo": a cinematic full-screen picture with camera movement. The picture must follow the narrator WORD BY WORD like a professional documentary edit. Split the scene narration into 3-6 consecutive "shots" ("text_hi" = a phrase of about 3-8 words, together EXACTLY the scene narration, in order). Each shot is what the viewer sees WHILE that phrase is spoken, and it starts exactly when the phrase starts. Rules: (0) include now and then a macro close-up DETAIL shot (a hand, an eye, a cracked object, a texture) of something just mentioned, and sometimes a high aerial wide shot to show where a place is; (1) EVERY time the phrase names a thing (an animal, flower, tree, object, place, event, body part, process) that is not the main subject of the previous shot, give it a NEW "prompt_en" that shows EXACTLY that named thing and nothing else: if the narrator says lion the picture is a lion, if flower then a flower, if volcano then an erupting volcano. Start prompt_en with the literal subject (e.g. "a close-up of a lion's face, ..."), one clear subject large in the frame, realistic, no text in the image. Never show something different from what is being said; (2) when the phrase just continues or zooms into a detail of the same thing, leave "prompt_en" EMPTY ("") and give "focus_x" and "focus_y" (0.15-0.85, where in the previous picture that detail is, e.g. the head of an ant is left-top = 0.3, 0.3) so the camera pushes onto that part (only when the phrase talks about the SAME subject); never keep a picture on screen after the narrator moved to something else. Each shot with a new picture also has "query_en": 1-3 plain English words for a REAL stock photo of that exact thing if such a photo exists (e.g. "lion", "red rose flower", "volcano eruption", "ant colony", "full moon"); use "" for things that cannot be photographed (young molten Earth, atoms, the distant past, microscopic or imaginary things) so an AI picture is made instead; never a person. EVERY shot must also have "label_hi" (1-3 Hindi words) AND "popup_en": an English description of ONE concrete object, animal, body part or symbol that the phrase mentions (e.g. "a raw carrot", "a human brain", "a burning flame", "a red heart", "a clock", "a lion"), shown as a pop-up sticker on top of the picture at the moment the word is spoken, so a viewer watching on mute still understands every sentence. Leave "popup_en" empty only if the phrase names no object at all. MOVING FOOTAGE: only when the phrase describes something that MOVES or CHANGES POSITION (an animal running or flying, water flowing, fire burning, clouds moving, a planet spinning, people walking), set "motion": true and "clip_en": 1-3 English words for real stock footage of it (e.g. "lion running", "ocean waves", "flying bat"); at most one shot in four, never for still things, abstract ideas or old history; those use pictures. Optional on-screen helpers per shot (at most ONE per shot, and in total on about every second shot, only when they truly help the viewer): "bubble_hi" (a short quote, max 6 words, ONLY when the narration quotes what a person or animal said, shown as a comic speech bubble), "place_hi" (the name of a place or person introduced for the first time, 1-2 words, with "place_sub_hi" a small line such as the region or role; shown as a bold location tag), "title_hi" (1-3 huge Hindi words, ONLY for the single biggest reveal of the video, e.g. the name of the main subject; shown as a glowing title), "year_hi" (a date or time such as "१९६८" or "साढ़े चार अरब साल पहले" ONLY when the narration states it, shown on a timeline marker), "note_hi" (one key fact copied from the narration, max 12 words, shown on a torn-paper "source" card) with "mark_hi" (the 1-3 most important words of note_hi, highlighted yellow). Each shot may have "label_hi" (1-3 Hindi words naming the key thing being said, shown as an animated tag). Optional "headline_hi" (2-4 Hindi words) as a chapter label when a new section starts. The first shot of a scene always needs a "prompt_en".
-- "merge": two things come together and create a third (e.g. young Earth + a Mars-sized planet -> the Moon). items = [A, B, RESULT]. First half of the narration names A and B, the second half announces the result.
-- "split": one thing breaks into two parts. items = [WHOLE, PART1, PART2].
-- "steps": a sequence, life cycle, timeline or evolution (3 or 4 items in order, e.g. egg -> larva -> pupa -> butterfly).
-- "compare": two things side by side. items = [A, B].
-- "multi": REAL-PHOTO SPLIT SCREEN, the documentary way to enumerate 2-3 things the narrator lists one after another (two universities, two animals, three cities, before/after, different examples). items = 2-3 of {"label_hi": "short name shown on a red brush card (1-5 words, may be English proper noun)", "query_en": "1-3 English words for a REAL stock photo of exactly that thing", "prompt_en": "realistic description of the same thing"}. The picture of each item appears, with its red label card, exactly when the narrator names it. Use this whenever 2-3 separate things are named in a row; never invent names.
-- "counter": one striking number counting up on screen (age, distance, size, speed, count). "counter": {"from": 0, "to": 4.5, "decimals": 1, "unit_hi": "अरब साल पहले"} plus "headline_hi" (what the number is). The narration says the number in words.
-- "bars": compare 2-4 real sizes as animated bars. "bars": [{"label_hi": "पृथ्वी", "value": 12742, "unit_hi": "किमी"}, ...]. Same unit for all, rounded well-established values only.
-- "map": use whenever the narrator names a country, region, city, route, journey or migration. "map": {"mode": "flat", "route": false, "pins": [{"label_hi": "भारत", "lat": 22.0, "lon": 79.0}, ...]} (1-4 real places with correct latitude/longitude; route true draws an animated line through the pins in order, e.g. a journey or spread; mode "globe" for far-apart places). The narration says the place names.
-- "map" with mode "terrain" (BEST for a distance or "from this place to that place" within about 1000 km, e.g. two villages/cities/districts): a tilted satellite-style terrain map with big region names on the ground, two yellow place tags, an animated arrow between them and the distance written on it; the camera follows each point. Format: "map": {"mode": "terrain", "pins": [{"label_hi": "शरीफपुरा गाँव", "lat": 27.4, "lon": 79.6}, {"label_hi": "बिरपुर गाँव", "lat": 27.3, "lon": 79.5}], "regions": [{"label_hi": "फ़र्रुख़ाबाद", "lat": 27.4, "lon": 79.6}, {"label_hi": "मैनपुरी", "lat": 27.2, "lon": 79.0}]} where regions are the 2-4 districts/states/countries around the two places (centre lat/lon). Use terrain ONLY when exactly two places are named (a start and an end): the distance is computed automatically. When THREE OR MORE places are named in a row use terrain with 3-5 pins in the order named: no distance, just pins and an arrow from each place to the next on the same ground.
-- "sketch": ANIMATED LINE-ART DIAGRAM drawn stroke by stroke on parchment (like a premium explainer film) that makes a MECHANISM visible: how something forms, collides, flows, grows, splits, is built from layers, or how two things differ. Use it for about 20-30% of the scenes (the scenes that explain HOW or WHY; at least two in the video, never scene 1 or the last scene). Fields: "type": "sketch", "headline_hi" (2-5 Hindi words, the key claim, shown big on the left word by word), "sketch_brief_en" (one precise English sentence: exactly what the drawing shows, e.g. "a small planet Theia hitting the young Earth from the left, debris flying out, then the Moon forming from the debris"), "year_hi" (a date / time like "४५० करोड़ साल पहले" ONLY if the narration says one, else ""), narration 18-34 words. The drawing is made later from sketch_brief_en, so describe it concretely.
-- "kinetic": a punchy key sentence: "keywords_hi": 2-4 short Hindi words/phrases that slam onto the screen one by one, plus "image_prompt_en" for a dramatic background picture. Use for the re-hook and key insights.
-STYLE TARGET = a real documentary: use type "photo" for at least 60% of ALL scenes and "sketch" for the explaining scenes, because every photo scene is edited word by word with real pictures, camera keyframes, maps, dates and source cards by the director. Cartoon-style explainer cards (merge, split, steps, compare, bars) look cheap: use "sketch" scenes instead whenever a point is a mechanism or process. STORYTELLING RULES (documentary craft, obey always): open IN THE MIDDLE OF A REAL MOMENT (a specific place, date and person or animal, one concrete image) before explaining anything; never start with "आज हम जानेंगे"/greetings/definitions. Build like a true-story film: a clear subject we care about -> what they wanted or faced -> rising tension with concrete facts -> one turning point (the surprising reveal, placed late) -> consequence -> a quiet, resonant last line (no recap, no moral lecture, no subscribe). Use concrete sensory details and numbers from the sources, short sentences (8-16 words), one idea per sentence, vary the rhythm (a very short sentence after a long one for impact). Calm, restrained, factual tone; no hype words (अद्भुत, ज़बरदस्त, शॉकिंग); never invent anything. PERMANENT TECHNIQUE RULES (never drop): the engine draws these on the spoken words, so WRITE narration that gives them something to show: (1) say real sizes / lengths / heights / depths / weights with a number and unit (measuring screen); (2) ask the viewer 2-4 real questions during the video ("आखिर ऐसा क्यों?") (question marks); (3) say a 'then vs now' or 'before vs after' of the same thing at least once; (4) compare two things with numbers at least once (comparison panel / chart); (5) tell 3-5 dated events in order at least once (timeline); (6) name two subjects together at least once (split screen, use one "multi" scene) and a journey or distance between two real places at least once (use one "map" scene); (7) say what is a myth and what is a fact at least once (cross / tick); (8) point at a tiny detail ('ध्यान से देखिए') at least once (magnifier); (9) end each scene on a short, clear sentence. Numbers must always be real, taken from the sources. Use "counter" only for one really striking number, "map" whenever places/routes are named (this is the preferred explainer), "kinetic" at most once (the re-hook). Photo scenes should have 22-40 words of narration (several different subjects/details per scene give the director more to show).
-Explainer, counter, bars and kinetic scenes need short narration (14-22 words). Explainer scenes also need "headline_hi" of 2-5 Hindi words shown on screen (e.g. "टक्कर से चाँद बना").
-Each explainer item has "label_hi" (1-3 Hindi words under the picture) and "prompt_en": a concrete, simple description of ONE clear subject on a plain background (e.g. "a young glowing blue-green Earth", "a Mars-sized rocky planet", "the grey cratered Moon"). No text or letters in any picture, no real people.
-Every scene also has "grade" (colour grading that fits the scene: warm for fire/desert/sunrise/memories, cool for ocean/ice/night, cinematic for dramatic reveals, vivid for lively scenes, dark for danger and mystery, dread for creepy/scary/dangerous night scenes (cold teal), bwred for shock, fear, anger or a dramatic turning point (black and white with red glow), redwash for violence or emergency, natural for calm facts) and "transition" (how the scene begins: fade = time passes or calm change, zoom = go closer into a detail, whip = fast energetic jump, wipe = new chapter or place, flash = big reveal or impact, cut = continuous action).
-"mood" of the whole video's background music: one of mystery, epic, wonder, calm, tense, life, space.
-"""
-
 STORY_VOICE = """
 === THE STORYTELLING VOICE OF THIS CHANNEL (learned from the owner's favourite videos: study it, then write exactly like this) ===
 SENTENCES: very short, spoken, one thought per line. Average 6-9 words, many of 3-6 words, almost none above 15. A long idea is cut into 2-3 short lines.
@@ -2364,32 +1158,43 @@ ENDING: (1) what happened in the end, in two or three short lines, (2) one hones
 Never read out any sponsor, link or "click here".
 """
 
-if STORY_STYLE:  # true-story version of the rules (the reference channel: gripping, documented, never invented)
-    SCRIPT_RULES = SCRIPT_RULES.replace("like an engaging documentary narrator. Short sentences. One idea per scene.", "like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.")
-    SCRIPT_RULES = SCRIPT_RULES.replace("built on a TRUE surprising fact or question, does NOT reveal the answer, ends by promising it", "built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends, ends by promising it")
-    SCRIPT_RULES = SCRIPT_RULES.replace("- The viewer must truly UNDERSTAND the topic by the end: define every new term when first used, use one simple everyday analogy, go in a logical order.", "- Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. \"वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार\").")
-    SCRIPT_RULES = SCRIPT_RULES + STORY_VOICE
+
+SCRIPT_RULES = """RULES FOR THE SCRIPT
+- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
+- Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
+- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends, ends by promising it ("आगे जानेंगे").
+- Scene 2 says in one or two lines what the viewer will understand by the end.
+- Around 55% of the video add a short re-hook line ("लेकिन असली राज़ अभी बाक़ी है...") that is true to what follows.
+- NO recap, NO summary, NO call to subscribe/like/comment. The story simply ends on its last strong fact or an open, thought-provoking line.
+- Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
+- Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
+- Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
+- Say real sizes, numbers and dates with their unit and year, as the sources give them.
+
+VISUAL PLAN: the picture must match the exact words being spoken at that moment, and nothing else is drawn on the video (no text, labels, maps or effects).
+Every scene has "shots": split the scene narration into 2-5 consecutive shots ("text_hi" = a phrase of the narration, together EXACTLY the scene narration, in order). Each shot is the ONE real picture shown while that phrase is spoken.
+- Every shot has "prompt_en": a realistic cinematic description of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
+- "query_en": 1-3 plain English words for a REAL stock photo of that exact thing; "" if it cannot be photographed. "entity_en": the exact English Wikipedia title of a specific named place / animal / thing; "" otherwise.
+- Only when the phrase describes something that MOVES or is being DONE (walking, running, flying, flowing water, fire): "motion": true and "clip_en" = subject + the exact action in English (e.g. "lion running"). At most one shot in four.
+- Never show something different from what is said. Every picture and clip is a REAL photograph / real camera footage, never a cartoon, drawing, statue or 3D render.
+"mood" of the whole video's background music: one of mystery, epic, wonder, calm, tense, life, space.
+""" + STORY_VOICE
 
 
-GRADES = ["warm", "cool", "cinematic", "vivid", "dark", "natural", "dread", "bwred", "redwash"]
-TRANS_NAMES = ["pandark", "split", "ink", "curl", "shred", "blurin", "tint_red", "tint_blue", "blurzoom", "dipblack", "slash", "tear", "slide_l", "slide_r", "slide_u", "slide_d", "fade", "zoom", "whip", "wipe", "circle", "flash", "cut"]
-TONE_GRADE = {"suspense": "dark", "wonder": "cinematic", "serious": "cool", "excited": "vivid", "calm": "natural"}
 MOOD_NAMES = ["mystery", "epic", "wonder", "calm", "tense", "life", "space"]
-TONE_NAMES = ["suspense", "wonder", "serious", "excited", "calm"]
 
 
 def build_script_prompt(topic, cat, style, target_sec, facts, words):
     n_scenes = max(5 if TEST_SEC else (max(6, int(target_sec) // 15) if FIXED_SEC else 14), round(words / 21))
-    test_note = ("\nTEST MODE: this is a very short test video. Use only about 5-6 scenes, a hook of 15-18 words, no long recap. "
-                 "Ignore the minimum counts below. Almost all scenes must be type photo; exactly ONE sketch scene (scene 3 or 4) is wanted; map or counter allowed once if natural; no merge/split/steps/compare/bars.\n") if TEST_SEC else ""
-    return f"""You are a script writer and film editor for a {CH_DESC} YouTube channel.
+    test_note = ("\nTEST MODE: this is a very short test video. Use only about 5-6 scenes and a hook of 15-18 words. Ignore the minimum counts below.\n") if TEST_SEC else ""
+    return f"""You are a script writer for a {CH_DESC} YouTube channel.
 TOPIC: {topic}
 CATEGORY: {cat}
 STRUCTURE STYLE: {style[1]}
-TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes.{test_note}
+TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes (each scene 15-32 spoken words).{test_note}
 {SCRIPT_RULES}
 
-ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact). The sentence of the scene that states the fact must be a faithful Hindi version of that passage, so that when the viewer sees the article's English sentence on the screen it says the same thing the narrator says.
+ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact).
 
 VERIFIED FACTS AND ARTICLE PASSAGES TO USE (may be empty):
 {facts[:16000]}
@@ -2399,26 +1204,22 @@ Return ONLY JSON in exactly this shape:
  "title_hi": "Hindi title, max 60 characters, curious but TRUTHFUL, no clickbait lies",
  "mood": "wonder",
  "thumb_text_hi": "3-5 Hindi words that create a CURIOSITY GAP: a shocking true claim or an unanswered question that makes the viewer need to click to learn the answer; never reveal the answer, never a lie",
- "thumb_sub_hi": "a short Hindi teaser line, 2-5 words, that adds intrigue without spoiling (e.g. जवाब चौंका देगा / 4 अरब साल पहले...)",
- "thumb_entity_en": "exact English Wikipedia article title of the real place/animal/thing the thumbnail photo should show (e.g. Gir National Park, Asiatic lion, Moon); empty if it cannot be photographed",
+ "thumb_sub_hi": "a short Hindi teaser line, 2-5 words, that adds intrigue without spoiling",
+ "thumb_entity_en": "exact English Wikipedia article title of the real place/animal/thing the thumbnail photo should show; empty if it cannot be photographed",
  "thumb_query_en": "2-3 English words for a real stock photo of that same subject",
  "thumb_layout": "one of bottom, top, side: where the headline sits so it never covers the main subject",
  "thumb_badge_hi": "one short Hindi word like रहस्य / सच / विज्ञान",
- "thumb_prompt_en": "the ONE most intriguing visual of THIS exact topic for the thumbnail: a single clear subject shown as a dramatic close-up or surprising scene that makes people ask a question (e.g. for ants: a giant ant lifting a huge leaf; for Earth: a glowing molten planet). Be specific to the topic, never generic. No text or letters in the image",
- "thumb_prompt2_en": "the contrasting counterpart for a then/now thumbnail (e.g. molten young Earth vs today's blue Earth); empty string if the topic has no natural contrast",
+ "thumb_prompt_en": "the ONE most intriguing visual of THIS exact topic for the thumbnail: a single clear subject shown as a dramatic close-up or surprising scene that makes people ask a question. Be specific to the topic, never generic. No text or letters in the image",
+ "thumb_prompt2_en": "the contrasting counterpart for a then/now thumbnail; empty string if the topic has no natural contrast",
  "thumb_left_hi": "1-2 Hindi words for the left image, e.g. तब", "thumb_right_hi": "1-2 Hindi words for the right image, e.g. अब",
  "description_hi": "3-4 short Hindi lines telling what the viewer will learn",
  "tags": ["8-12 tags mixing Hindi and English"],
  "scenes": [
-  {{"narration_hi": "...", "src": "1.2", "type": "photo", "tone": "suspense", "grade": "dark", "transition": "fade", "headline_hi": "",
-    "shots": [{{"text_hi": "first phrase of the narration", "prompt_en": "...", "label_hi": "key word"}}, {{"text_hi": "next phrase, same subject", "prompt_en": "", "focus_x": 0.3, "focus_y": 0.4, "label_hi": ""}}, {{"text_hi": "phrase naming something new", "prompt_en": "...", "query_en": "lion", "label_hi": ""}}]}},
-   {{"narration_hi": "...", "type": "multi", "tone": "wonder", "headline_hi": "",
-    "items": [{{"label_hi": "name of first thing", "query_en": "real photo search words", "prompt_en": "..."}}, {{"label_hi": "name of second thing", "query_en": "...", "prompt_en": "..."}}]}},
- {{"narration_hi": "...", "type": "counter", "tone": "excited", "headline_hi": "...", "counter": {{"from": 0, "to": 4.5, "decimals": 1, "unit_hi": "..."}}}},
+  {{"narration_hi": "...", "src": "1.2",
+    "shots": [{{"text_hi": "first phrase of the narration", "prompt_en": "...", "query_en": "lion", "entity_en": "", "motion": false, "clip_en": ""}},
+              {{"text_hi": "next phrase", "prompt_en": "...", "query_en": "...", "entity_en": "", "motion": true, "clip_en": "lion running"}}]}}
  ]
 }}"""
-
-
 
 
 def clean_narration(t):
@@ -2490,100 +1291,32 @@ def validate_script(s, verbatim=False, min_scenes=None):
         log(f"script had too few scenes: the long scenes were cut into {len(s['scenes'])} scenes at sentence ends")
     if not isinstance(s, dict) or not isinstance(s.get("scenes"), list) or len(s["scenes"]) < need:
         raise ValueError("script has too few scenes")
-    for idx, sc in enumerate(s["scenes"]):
+    for sc in s["scenes"]:
         sc["narration_hi"] = " ".join(str(sc.get("narration_hi", "")).split()) if verbatim else clean_narration(sc.get("narration_hi", ""))
         if not sc["narration_hi"]:
             raise ValueError("empty narration")
-        tone = str(sc.get("tone") or "calm").lower().strip()
-        sc["tone"] = tone if tone in TONE_NAMES else "calm"
-        typ = str(sc.get("type") or "photo").lower().strip()
-        items = []
-        for it in (sc.get("items") or []):
-            if isinstance(it, dict) and (str(it.get("prompt_en") or "").strip() or str(it.get("query_en") or "").strip()):
-                q_ = clean_short(it.get("query_en"), 50)
-                items.append({"label_hi": clean_short(it.get("label_hi"), 40) or " ",
-                              "prompt_en": clean_short(it.get("prompt_en"), 400) or ("a realistic photo of " + q_),
-                              "query_en": q_, "entity_en": clean_short(it.get("entity_en"), 70)})
-        sc["items"] = []
-        if typ == "map":
-            mp = sc.get("map") if isinstance(sc.get("map"), dict) else {}
-            pins = []
-            for pn in (mp.get("pins") or [])[:4]:
-                try:
-                    la, lo = float(pn.get("lat")), float(pn.get("lon"))
-                except Exception:  # noqa
-                    continue
-                if -80 <= la <= 80 and -180 <= lo <= 180 and clean_short(pn.get("label_hi"), 20) \
-                        and not re.search(r"दुनिया|पृथ्वी|धरती|विश्व|संसार|ब्रह्मांड|world|earth|planet|universe", str(pn.get("label_hi")), re.I):
-                    pins.append({"label_hi": clean_short(pn.get("label_hi"), 20), "lat": la, "lon": lo})
-            if pins:
-                regs = []
-                for rg in (mp.get("regions") or [])[:5]:
-                    try:
-                        la, lo = float(rg.get("lat")), float(rg.get("lon"))
-                    except Exception:  # noqa
-                        continue
-                    if -80 <= la <= 80 and -180 <= lo <= 180 and clean_short(rg.get("label_hi"), 20):
-                        regs.append({"label_hi": clean_short(rg.get("label_hi"), 20), "lat": la, "lon": lo})
-                md = str(mp.get("mode"))
-                if md == "terrain" and len(pins) >= 2 and max(hav_km((a_["lat"], a_["lon"]), (b_["lat"], b_["lon"])) for a_ in pins for b_ in pins) < 1500:
-                    sc["map"] = {"pins": pins[:5], "route": True, "mode": "terrain", "regions": regs}
-                else:
-                    sc["map"] = {"pins": pins, "route": bool(mp.get("route")) and len(pins) >= 2,
-                                 "mode": "globe" if md == "globe" else "flat"}
-            else:
-                typ = "photo"
-        else:
-            typ = "photo"
-        gr = str(sc.get("grade") or "").lower().strip()
-        sc["grade"] = gr if gr in GRADES else TONE_GRADE.get(sc["tone"], "natural")
-        tr = str(sc.get("transition") or "").lower().strip()
-        sc["transition"] = tr if tr in TRANS_NAMES else ""
-        if idx == 0:
-            typ = "photo"
-            sc["tone"] = "suspense"
-            sc["transition"] = "fade"
-        sc["type"] = typ
-        sc["headline_hi"] = clean_short(sc.get("headline_hi"), 36)
+        sc["type"] = "photo"
         base_prompt = clean_short(sc.get("image_prompt_en"), 400)
         shots = []
         for sh in (sc.get("shots") or []):
             if isinstance(sh, dict) and (str(sh.get("prompt_en") or "").strip() or (shots and str(sh.get("text_hi") or "").strip())):
-                def fr_(v):
-                    try:
-                        return min(0.85, max(0.15, float(v)))
-                    except Exception:  # noqa
-                        return None
                 shots.append({"text_hi": clean_narration(sh.get("text_hi", "")), "prompt_en": clean_short(sh.get("prompt_en") or "", 400),
-                              "label_hi": clean_short(sh.get("label_hi"), 18), "query_en": clean_short(sh.get("query_en") or "", 50), "entity_en": clean_short(sh.get("entity_en") or "", 70), "motion": bool(sh.get("motion")), "clip_en": clean_short(sh.get("clip_en") or "", 40),
-                              "popup_en": clean_short(sh.get("popup_en") or "", 120),
-                              "ov": (({"kind": "title", "text": clean_short(sh.get("title_hi"), 24)} if str(sh.get("title_hi") or "").strip() else
-                                      {"kind": "place", "text": clean_short(sh.get("place_hi"), 28) + "|" + clean_short(sh.get("place_sub_hi"), 40)}
-                                      if str(sh.get("place_hi") or "").strip() else
-                                      {"kind": "bubble", "text": clean_short(sh.get("bubble_hi"), 40)} if str(sh.get("bubble_hi") or "").strip() else
-                                      {"kind": "year", "text": clean_short(sh.get("year_hi"), 22)} if str(sh.get("year_hi") or "").strip() else
-                                      {"kind": "note", "text": clean_short(sh.get("note_hi"), 90), "mark": clean_short(sh.get("mark_hi"), 30)}
-                                      if str(sh.get("note_hi") or "").strip() else None)), "fx": fr_(sh.get("focus_x")), "fy": fr_(sh.get("focus_y"))})
-        if typ == "photo":
-            if not shots:
-                shots = [{"text_hi": sc["narration_hi"], "prompt_en": base_prompt or FALLBACK_SCENE, "label_hi": ""}]
-            shots = shots[:8]
-            nw = len(sc["narration_hi"].split())
-            sw = sum(len(x["text_hi"].split()) for x in shots)
-            if len(shots) > 1 and (abs(sw - nw) > max(2, 0.15 * nw) or any(not x["text_hi"] for x in shots)):
-                words = sc["narration_hi"].split()
-                k = len(shots)
-                for j, x in enumerate(shots):
-                    x["text_hi"] = " ".join(words[j * nw // k:(j + 1) * nw // k]) or sc["narration_hi"]
-            if len(shots) == 1:
-                shots[0]["text_hi"] = sc["narration_hi"]
-            sc["shots"] = shots
-        else:
-            sc["shots"] = []
-        if typ == "kinetic":
-            sc["image_prompt_en"] = base_prompt or FALLBACK_SCENE
-        else:
-            sc["image_prompt_en"] = base_prompt
+                              "query_en": clean_short(sh.get("query_en") or "", 50), "entity_en": clean_short(sh.get("entity_en") or "", 70),
+                              "motion": bool(sh.get("motion")), "clip_en": clean_short(sh.get("clip_en") or "", 40)})
+        if not shots:
+            shots = [{"text_hi": sc["narration_hi"], "prompt_en": base_prompt or FALLBACK_SCENE, "query_en": "", "entity_en": "", "motion": False, "clip_en": ""}]
+        shots = shots[:8]
+        nw = len(sc["narration_hi"].split())
+        sw = sum(len(x["text_hi"].split()) for x in shots)
+        if len(shots) > 1 and (abs(sw - nw) > max(2, 0.15 * nw) or any(not x["text_hi"] for x in shots)):
+            words = sc["narration_hi"].split()
+            k = len(shots)
+            for j, x in enumerate(shots):
+                x["text_hi"] = " ".join(words[j * nw // k:(j + 1) * nw // k]) or sc["narration_hi"]
+        if len(shots) == 1:
+            shots[0]["text_hi"] = sc["narration_hi"]
+        sc["shots"] = shots
+        sc["image_prompt_en"] = base_prompt
     for k in ("title_hi", "thumb_text_hi", "description_hi"):
         s[k] = (s.get(k) or "").strip()
     if not s["title_hi"]:  # the model forgot the title: the first words of the story are used
@@ -2611,7 +1344,6 @@ def word_count(s):
     return sum(len(sc["narration_hi"].split()) for sc in s["scenes"])
 
 
-
 def story_scenes(story):
     """Cut the owner's story into scenes WITHOUT changing a single word: (title or '', [narration chunks])."""
     lines = [l.strip() for l in story.strip().splitlines() if l.strip()]
@@ -2636,15 +1368,15 @@ def story_scenes(story):
 
 
 def own_story_script(story, topic_en):
-    """Script made from the owner's story: narration is EXACTLY his words; Gemini only adds tone, picture hints and metadata."""
+    """Script made from the owner's story: narration is EXACTLY his words; Gemini only adds picture hints and metadata."""
     title, chunks = story_scenes(story)
     if not chunks:
         raise ValueError("story is empty")
     listing = "\n".join(f"{i}: {c}" for i, c in enumerate(chunks))
-    prompt = f"""A Hindi documentary video will narrate the numbered scenes below WORD FOR WORD (never change the text). For each scene return how it should sound and one picture hint, and give the video metadata.
+    prompt = f"""A Hindi documentary video will narrate the numbered scenes below WORD FOR WORD (never change the text). For each scene return one picture hint, and give the video metadata.
 Return ONLY JSON: {{"title_hi": "catchy Hindi title (max 70 chars)", "description_hi": "2-3 lines Hindi", "tags": ["8 tags"], "mood": "one of {', '.join(MOOD_NAMES)}",
  "thumb_prompt_en": "dramatic realistic hero photo prompt of the main subject, no text", "thumb_prompt2_en": "", "thumb_text_hi": "2-4 curiosity words in Hindi", "thumb_entity_en": "exact Wikipedia title of the real subject of the thumbnail photo", "thumb_query_en": "2-3 words stock photo query", "thumb_layout": "bottom, top or side", "thumb_badge_hi": "", "thumb_sub_hi": "", "thumb_left_hi": "", "thumb_right_hi": "",
- "scenes": [{{"i": 0, "tone": "one of {', '.join(TONE_NAMES)}", "image_prompt_en": "realistic photo of the main subject of this scene", "query_en": "1-3 English words for a real stock photo", "entity_en": "exact Wikipedia-style name of the specific place/animal/thing or empty"}}]}}
+ "scenes": [{{"i": 0, "image_prompt_en": "realistic photo of the main subject of this scene", "query_en": "1-3 English words for a real stock photo", "entity_en": "exact Wikipedia-style name of the specific place/animal/thing or empty"}}]}}
 Title of the story: {title or topic_en}
 SCENES:
 {listing}"""
@@ -2657,8 +1389,7 @@ SCENES:
     scenes = []
     for i, c in enumerate(chunks):
         r = rows.get(i, {})
-        scenes.append({"narration_hi": c, "type": "photo", "tone": r.get("tone") or "calm", "headline_hi": "",
-                       "image_prompt_en": r.get("image_prompt_en") or "", "shots": [], "grade": "", "transition": "",
+        scenes.append({"narration_hi": c, "type": "photo", "image_prompt_en": r.get("image_prompt_en") or "", "shots": [],
                        "query_en_scene": r.get("query_en") or "", "entity_en_scene": r.get("entity_en") or ""})
     script = {"title_hi": meta.get("title_hi") or title or topic_en, "description_hi": meta.get("description_hi") or "",
               "tags": meta.get("tags") or [], "mood": meta.get("mood") or "", "thumb_prompt_en": meta.get("thumb_prompt_en") or "",
@@ -2674,6 +1405,8 @@ SCENES:
 
 
 LONG_SCRIPT_SEC = 240  # a longer video is written in parts of about PART_SEC seconds each
+
+
 PART_SEC = 150
 
 
@@ -2755,13 +1488,12 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
                 raise
     if FIXED_SEC:
         script = ensure_length(script, words, facts)
-    review = f"""You are (1) a careful fact-checking editor, (2) a Hindi school teacher and (3) a documentary film editor.
+    review = f"""You are (1) a careful fact-checking editor and (2) a Hindi school teacher.
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful suspense hook (25-30 words, type "photo") that does not reveal the answer.
-- Check that every picture matches the words spoken at that moment (each shot's prompt_en must show exactly what its text_hi says; a merge scene must really show A and B combining into the result named in the narration; counter/bars numbers must be correct and round). Fix types/items/labels/headlines/shots where they do not teach.
-- Keep at least 60% of the scenes as type photo (real-photo documentary scenes) and keep the "sketch" scenes (with their sketch_brief_en, headline_hi, year_hi) where a mechanism is explained; no merge/split/steps/compare/bars/kinetic cards; map or multi (split-screen list of real photos) are welcome; and a grade + transition on every scene. Every shot must show what is spoken at that moment.
+- Keep scene 1 a truthful suspense hook (25-30 words) that does not reveal the answer.
+- Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
 Return ONLY the improved JSON.
@@ -2780,26 +1512,20 @@ Return ONLY the improved JSON.
 
 def rescale_script(script, target_words):
     cur = word_count(script)
-    prompt = (f"Rewrite this Hindi explainer script so total narration is about {target_words} words "
-              f"(now {cur}). {'Trim less important details' if target_words < cur else 'Add clear explanation and one more simple example'}. "
-              "Keep the hook, structure, rules, scene types, tones, shots (text_hi parts must still add up to narration_hi) and the exact JSON shape (add or remove whole scenes if needed). Return ONLY JSON.\n"
+    prompt = (f"Rewrite this Hindi true-story script so total narration is about {target_words} words "
+              f"(now {cur}). {'Trim less important details' if target_words < cur else 'Add more real detail from the sources, never invent facts'}. "
+              "Keep the hook, structure, rules, shots (text_hi parts must still add up to narration_hi) and the exact JSON shape (add or remove whole scenes if needed). Return ONLY JSON.\n"
               + json.dumps(script, ensure_ascii=False))
     return validate_script(gemini_json(prompt, 0.4))
 
 
-# --------------------------------------------------------------------------- voice
-TONES = {  # the scene tone still drives grading/camera; the narrator's voice and style stay the same all video long
-    k: ("+4%", "+0Hz", VOICE_STYLE) for k in ("suspense", "wonder", "serious", "excited", "calm")
-}
-
-
 def tts_one(text, out_path, tone=None):
-    """Edge neural voice (free, always available). Rate and pitch follow the scene's tone."""
+    """Edge neural voice (free, always available). Plain voice, only the speed (rate) is set."""
     import edge_tts
-    rate, pitch, _s = TONES.get(tone or "", (TTS_RATE, "+0Hz", ""))
+    rate = _edge_rate()
 
     async def go():
-        await edge_tts.Communicate(text, VOICE, rate=rate, pitch=pitch).save(str(out_path))
+        await edge_tts.Communicate(text, VOICE, rate=rate).save(str(out_path))
 
     err = None
     for a in range(4):
@@ -2824,7 +1550,7 @@ def tts_gemini(text, out_path, tone=None):
     gap = time.time() - _tts_last[0]
     if gap < GEMINI_TTS_GAP:
         time.sleep(GEMINI_TTS_GAP - gap)
-    style = TONES.get(tone or "", TONES["calm"])[2]
+    style = VOICE_STYLE
     prompt = f"{style}. Natural pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
@@ -2880,189 +1606,97 @@ def tts_gemini(text, out_path, tone=None):
     raise RuntimeError(f"Gemini TTS failed: {last}")
 
 
-VOICE_FX = ("highpass=f=75,equalizer=f=150:t=q:w=1.2:g=2.5,equalizer=f=3200:t=q:w=1.0:g=2.2,"
-            "acompressor=threshold=0.1:ratio=3:attack=8:release=150:makeup=2,aecho=0.7:0.4:38:0.10")
-
-
-def align_boundaries(sil, weights, total):
-    """The narration was spoken in ONE go. Find, among the real pauses (silences) of that audio, the ones that sit between the sentences.
-    weights = text length of every sentence; returns the speech-start time of sentences 2..N (None where no pause could be matched)."""
-    n = len(weights)
-    if n <= 1:
-        return []
-    tw = float(sum(weights))
-    exp = [total * w / tw for w in weights]  # expected length of every sentence
-    M = len(sil)
-    INF = 1e9
-    # dp[k][j]: best cost with boundary k (between sentence k and k+1) placed at pause j
-    dp = [[INF] * M for _ in range(n - 1)]
-    bk = [[-1] * M for _ in range(n - 1)]
-    for j in range(M):
-        mid = (sil[j][0] + sil[j][1]) / 2
-        dp[0][j] = abs(mid - exp[0]) / (exp[0] + 0.8) - 0.4 * min(sil[j][1] - sil[j][0], 0.8)
-    for k in range(1, n - 1):
-        for j in range(M):
-            mid = (sil[j][0] + sil[j][1]) / 2
-            bestc, bestp = INF, -1
-            for jp in range(j):
-                if dp[k - 1][jp] >= INF:
-                    continue
-                midp = (sil[jp][0] + sil[jp][1]) / 2
-                c = dp[k - 1][jp] + abs((mid - midp) - exp[k]) / (exp[k] + 0.8)
-                if c < bestc:
-                    bestc, bestp = c, jp
-            if bestp >= 0:
-                dp[k][j] = bestc - 0.4 * min(sil[j][1] - sil[j][0], 0.8)
-                bk[k][j] = bestp
-    best, bj = INF, -1
-    for j in range(M):
-        if dp[n - 2][j] < INF:
-            midl = (sil[j][0] + sil[j][1]) / 2
-            c = dp[n - 2][j] + abs((total - midl) - exp[n - 1]) / (exp[n - 1] + 0.8)
-            if c < best:
-                best, bj = c, j
-    if bj < 0:  # fewer pauses than sentences: proportional guess
-        acc, out = 0.0, []
-        for k in range(n - 1):
-            acc += exp[k]
-            out.append(acc)
-        return out
-    pick = [bj]
-    for k in range(n - 2, 0, -1):
-        pick.append(bk[k][pick[-1]])
-    pick.reverse()
-    return [sil[j][1] for j in pick]
-
-
-def even_speed(scenes, base, master, tdir):
-    """SPEED ONLY. Long TTS recordings creep faster toward the end. The recording is cut at real pauses (between sentences) into ~25 s parts, the speed of
-    every part is measured (words / seconds) and each part gets one small tempo change so the whole video runs at VOICE_WPM. Pitch and voice are untouched."""
-    total0 = ffprobe_dur(base)
-    texts = []
-    for sc in scenes:
-        wds = sc["narration_hi"].split()
-        for a, b in (sentence_ranges(wds) or [[0, len(wds)]]):
-            texts.append(" ".join(wds[a:b]))
-    nw = [max(1, len(t.split())) for t in texts]
-    sil = [x for x in detect_silences(base) if 0.2 < x[0] and x[1] < total0 - 0.1]
-    tgt = VOICE_WPM / 60.0
-    segs = []  # [t0, t1, words]
-    if len(texts) > 1 and len(sil) >= 0.6 * len(texts):
-        starts = align_boundaries(sil, [max(1, sum(len(w) + 1 for w in t.split())) for t in texts], total0)
-        cut = []  # cut point after sentence k = the middle of the real breath before sentence k+1 (None: no real pause matched there)
-        for t in starts:
-            ps_ = next((x[0] for x in sil if t is not None and abs(x[1] - t) < 0.02), None)
-            cut.append((ps_ + t) / 2 if ps_ is not None else None)
-        a_, t_a, wsum = 0, 0.0, 0
-        for k in range(len(texts)):
-            wsum += nw[k]
-            last = k == len(texts) - 1
-            t_b = total0 if last else cut[k]
-            if t_b is None or t_b <= t_a:
-                continue
-            if last or t_b - t_a >= 25:
-                segs.append([t_a, t_b, wsum])
-                t_a, wsum = t_b, 0
-        if wsum and segs:
-            segs[-1][2] += wsum
-            segs[-1][1] = total0
-        if len(segs) > 1 and segs[-1][1] - segs[-1][0] < 12:
-            segs[-2][1], segs[-2][2] = segs[-1][1], segs[-2][2] + segs[-1][2]
-            segs.pop()
-    if not segs:  # too few real pauses to cut safely: one tempo for the whole recording
-        segs = [[0.0, total0, sum(nw)]]
-    wpm = [s_[2] / max(0.5, s_[1] - s_[0]) * 60 for s_ in segs]
-    sm = []
-    for i in range(len(wpm)):  # the natural ups and downs of the telling stay; only the slow creep is removed
-        lo_, hi_ = wpm[max(0, i - 1)], wpm[min(len(wpm) - 1, i + 1)]
-        sm.append(0.5 * wpm[i] + 0.25 * lo_ + 0.25 * hi_)
-    outs = []
-    for i, (t0, t1, _w) in enumerate(segs):
-        tempo = min(1.5, max(0.75, VOICE_WPM / sm[i]))
-        o = tdir / f"spd{i:03d}.wav"
-        af = f"atempo={tempo:.4f}" if abs(tempo - 1.0) > 0.005 else "anull"
-        run(["ffmpeg", "-y", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", base, "-af", af, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", o])
-        outs.append(o)
-        log(f"  speed part {i + 1}/{len(segs)}: {wpm[i]:.0f} words/min -> x{tempo:.2f} -> ~{wpm[i] * tempo:.0f} words/min")
-    lst = tdir / "speed_parts.txt"
-    lst.write_text("".join(f"file '{o.as_posix()}'\n" for o in outs), encoding="utf-8")
-    joined = tdir / "speed_joined.wav"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", joined])
-    run(["ffmpeg", "-y", "-i", joined, "-ar", "44100", "-ac", "1", "-af", "apad=pad_dur=0.6", master])
-
-
-def make_voice(scenes, tdir, synth=None):
-    """The whole narration is spoken in ONE go (one voice, one mood). The pauses of that recording are then matched to the full stops of the text, so
-    every sentence has an exact time slot on the voice timeline; its picture/clip/map must start and end inside that slot."""
+def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
+    """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
+    No equaliser, compressor, echo or loudness change: the voice is exactly what the TTS gave. Only the speed is set:
+    Edge gets it as a native rate, and a voice without a speed setting (Gemini) gets ONE even tempo change (post_tempo) on every piece.
+    Every sentence gets an exact time slot on the voice timeline; its picture / clip starts and ends inside that slot."""
     synth = synth or tts_one
     tdir.mkdir(parents=True, exist_ok=True)
-    full = " ".join(sc["narration_hi"].strip() for sc in scenes)
-    src, master = tdir / "master.src", tdir / "master.wav"
-    synth(full, src, "calm")
-    trim = "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.03"
-    base = tdir / "base.wav"
-    run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", f"{trim},areverse,{trim},areverse", base])
-    try:
-        even_speed(scenes, base, master, tdir)
-    except Exception as e:  # noqa
-        log("even speed failed, one tempo for the whole voice:", str(e)[:140])
-        nwords = max(1, len(full.split()))
-        tempo = min(1.5, max(0.75, VOICE_WPM / (nwords / max(1.0, ffprobe_dur(base)) * 60)))
-        run(["ffmpeg", "-y", "-i", base, "-ar", "44100", "-ac", "1", "-af", f"atempo={tempo:.4f},apad=pad_dur=0.6", master])
-    total = ffprobe_dur(master)
-    speech_end = total - 0.6
     sents = []  # (scene index, first word, end word, text)
     for i, sc in enumerate(scenes):
         wds = sc["narration_hi"].split()
         for a, b in (sentence_ranges(wds) or [[0, len(wds)]]):
             sents.append((i, a, b, " ".join(wds[a:b])))
-    sil = [x for x in detect_silences(master) if 0.2 < x[0] and x[1] < speech_end - 0.1]
-    starts = align_boundaries(sil, [max(1, sum(len(w) + 1 for w in t.split())) for _, _, _, t in sents], speech_end)
-    # sentence k owns [B[k], B[k+1]]: it starts when it is spoken (just before) and keeps the pause that follows it
-    B = [0.0] + [max(0.05, t - 0.04) for t in starts] + [total]
-    for k in range(1, len(B)):
-        B[k] = max(B[k], B[k - 1] + 0.3)
-    B[-1] = max(B[-1], B[-2] + 0.3)
-    # the PICTURE changes in the middle of the narrator's breath (pause between two sentences), not when the next sentence is already being spoken
-    V = B[:]
-    for k in range(1, len(B) - 1):
-        ps_ = next((x[0] for x in sil if abs(x[1] - starts[k - 1]) < 0.02), None) if k - 1 < len(starts) and starts[k - 1] is not None else None
-        if ps_ is not None:
-            V[k] = min(B[k], max((ps_ + starts[k - 1]) / 2, V[k - 1] + 0.3))
+    chunks = _voice_chunks(sents, chunk_words)
+    gap, tail = tdir / "gap.wav", tdir / "tail.wav"
+    for p_, d_ in ((gap, VOICE_GAP), (tail, 0.8)):
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{d_:.3f}", "-c:a", "pcm_s16le", p_])
+    # cut only the empty padding the TTS engines put before / after the speech (a small margin of silence is kept)
+    trim = "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.06"
+    parts, cuts, t = [], [], 0.0  # cuts[k-1] = absolute time of the boundary between sentence k-1 and k
+    for ci, idxs in enumerate(chunks):
+        text = " ".join(sents[k][3] for k in idxs)
+        nwords = max(1, len(text.split()))
+        wav = tdir / f"c{ci:03d}.wav"
+        last_err = None
+        for attempt in range(3):
+            try:
+                src = tdir / f"c{ci:03d}.src"
+                synth(text, src, "calm")
+                af = f"{trim},areverse,{trim},areverse"
+                if abs(post_tempo - 1.0) > 0.005:
+                    af += f",atempo={post_tempo:.4f}"
+                run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", af, "-c:a", "pcm_s16le", wav])
+                d = ffprobe_dur(wav)
+                if not (0.12 <= d / nwords <= 1.3):  # cut-off or garbled speech: asked again
+                    raise RuntimeError(f"voice piece looks wrong ({d / nwords:.2f}s per word)")
+                break
+            except GeminiQuotaError:
+                raise
+            except Exception as e:  # noqa
+                last_err = e
+                log(f"voice piece {ci + 1}/{len(chunks)} try {attempt + 1} failed: {str(e)[:120]}")
+                time.sleep(3)
+        else:
+            raise RuntimeError(f"voice piece {ci + 1}/{len(chunks)} could not be made: {last_err}")
+        loc = []
+        if len(idxs) > 1:
+            weights = [max(1, sum(len(w) + 1 for w in sents[k][3].split())) for k in idxs]
+            sil = [x for x in detect_silences(wav) if 0.15 < x[0] and x[1] < d - 0.1]
+            loc = align_cuts(sil, weights, d)
+            prev = 0.0
+            for j, c in enumerate(loc):  # strictly increasing, every sentence slot at least 0.25 s
+                c = min(max(c, prev + 0.25), d - 0.25 * (len(loc) - j))
+                loc[j] = prev = max(c, prev + 0.1)
+        cuts += [t + c for c in loc]
+        parts.append(wav)
+        t += d
+        if ci < len(chunks) - 1:
+            parts.append(gap)
+            cuts.append(t + VOICE_GAP / 2)
+            t += VOICE_GAP
+        if ci % 5 == 0:
+            log(f"voice piece {ci + 1}/{len(chunks)} done")
+    parts.append(tail)
+    lst = tdir / "parts.txt"
+    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts), encoding="utf-8")
+    voice = tdir / "voice.wav"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", voice])
+    total = ffprobe_dur(voice)
+    V = [0.0] + cuts + [total]  # sentence k owns [V[k], V[k+1]]
     for k in range(1, len(V)):
-        V[k] = max(V[k], V[k - 1] + 0.3) if V[k] < B[k] else V[k]
+        V[k] = max(V[k], V[k - 1] + 0.1)
+    V[-1] = max(V[-1], total)
     for i, sc in enumerate(scenes):
         idx = [k for k, st in enumerate(sents) if st[0] == i]
-        t_a = V[idx[0]]
-        t_b = V[idx[-1] + 1]
+        t_a, t_b = V[idx[0]], V[idx[-1] + 1]
         sc["dur"] = t_b - t_a
         wt, sent = [], []
         for k in idx:
             _i, a, b, txt = sents[k]
-            s0, s1 = B[k], B[k + 1]
-            sl = tdir / f"sl{k:04d}.wav"
-            run(["ffmpeg", "-y", "-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}", "-i", master, sl])
-            sp_dur = max(0.3, (s1 - s0) - 0.12)
-            try:
-                sp_ = word_spans(txt, sl, sp_dur)
-            except Exception as e:  # noqa
-                log("word timing failed:", str(e)[:100])
-                sp_ = [(sp_dur * q / max(1, b - a), sp_dur * (q + 1) / max(1, b - a)) for q in range(b - a)]
-            wt += [(s0 - t_a + x, s0 - t_a + y) for x, y in sp_]
-            sent.append((a, b, s0 - t_a, min(s1, V[k + 1]) - t_a))
+            s0, s1 = V[k], V[k + 1]
+            wl = [max(2.0, len(w) + 1.0) for w in txt.split()]
+            speech_end = max(s0 + 0.2, s1 - 0.25)
+            tt = s0
+            for w_ in wl:
+                d_ = (speech_end - s0) * w_ / sum(wl)
+                wt.append((tt - t_a, tt + d_ - t_a))
+                tt += d_
+            sent.append((a, b, s0 - t_a, s1 - t_a))
         sc["speech_dur"] = max(0.5, sc["dur"] - 0.15)
         sc["wt"] = wt if len(wt) == len(sc["narration_hi"].split()) else None
         sc["sent"] = sent  # (first word, end word, start s, end s): the sentence's time slot inside the scene
-        if i % 8 == 0:
-            log(f"voice timeline {i + 1}/{len(scenes)}")
-    wavs = []
-    raw = master
-    voice = tdir / "voice.wav"
-    try:
-        run(["ffmpeg", "-y", "-i", raw, "-af", VOICE_FX if VOICE_FX_ON else "anull", "-ar", "44100", voice])
-    except Exception as e:  # noqa
-        log("voice polish failed, using raw voice:", str(e)[:120])
-        raw.replace(voice)
     return voice
 
 
@@ -3071,14 +1705,14 @@ def make_voice_auto(scenes, tdir):
     VOICE_USED[0] = "edge"
     if TTS_PROVIDER in ("auto", "gemini") and GEMINI_KEY:
         try:
-            v = make_voice(scenes, tdir, synth=tts_gemini)
+            v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=GEMINI_CHUNK_WORDS, post_tempo=VOICE_SPEED)
             VOICE_USED[0] = "gemini " + GEMINI_VOICE
             return v
         except Exception as e:  # noqa
             VOICE_USED[0] = "edge (Gemini voice failed: " + str(e)[:140] + ")"
             log("Gemini voice failed, using Edge voice for the whole video:", e)
             shutil.rmtree(tdir, ignore_errors=True)
-    return make_voice(scenes, tdir, synth=tts_one)
+    return make_voice(scenes, tdir, synth=tts_one, chunk_words=EDGE_CHUNK_WORDS, post_tempo=1.0)
 
 
 def voice_samples():
@@ -3095,7 +1729,7 @@ def voice_samples():
         p = d / f"{nm}.wav"
         try:
             tts_gemini(sample, p, "wonder")
-            run(["ffmpeg", "-y", "-i", p, "-af", VOICE_FX, "-b:a", "128k", d / f"{nm}.mp3"])
+            run(["ffmpeg", "-y", "-i", p, "-b:a", "128k", d / f"{nm}.mp3"])
             tg_send_file(d / f"{nm}.mp3", "audio", f"Gemini voice: {nm}")
             sent.append(nm)
         except Exception as e:  # noqa
@@ -3109,7 +1743,6 @@ def voice_samples():
            "Actions -> Variables -> New variable: naam GEMINI_VOICE, value wahi naam.\n" + ("Nahi ban saki: " + ", ".join(bad) if bad else ""))
 
 
-# --------------------------------------------------------------------------- fonts / text rendering
 FONT_NAMES = {
     "sub": ["Mukta-ExtraBold.ttf", "Mukta-Bold.ttf", "Hind-Bold.ttf"],
     "label": ["Mukta-ExtraBold.ttf", "Hind-Bold.ttf", "Mukta-Bold.ttf"],
@@ -3123,6 +1756,8 @@ FONT_NAMES = {
     "cond": ["BebasNeue-Regular.ttf", "Anton-Regular.ttf", "Khand-Bold.ttf"],
     "comic": ["Bangers-Regular.ttf"],
 }
+
+
 SYS_ROLE = {  # Latin-only fallbacks when the nicer font could not be downloaded
     "geo": ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/**/NotoSans-Bold.ttf"],
     "geom": ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/**/NotoSans-Regular.ttf"],
@@ -3131,6 +1766,8 @@ SYS_ROLE = {  # Latin-only fallbacks when the nicer font could not be downloaded
     "cond": ["/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
     "comic": ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
 }
+
+
 SYS_FONTS = [
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
     "/usr/share/fonts/**/NotoSansDevanagari*Bold*.ttf",
@@ -3235,17 +1872,6 @@ def text_layer(text, font, fill=(255, 255, 255), fill2=None, stroke=0, stroke_fi
     return Image.alpha_composite(layer, f)
 
 
-def chunk_words(text, n=4):
-    w = text.split()
-    ch = [" ".join(w[i:i + n]) for i in range(0, len(w), n)]
-    if len(ch) > 1 and len(ch[-1].split()) <= 1:
-        ch[-2] += " " + ch.pop()
-    return ch
-
-
-PUNCT_END = tuple(",;:।?!.—–…")
-
-
 def detect_silences(wav):
     """Pauses inside the narration: list of (start, end) seconds."""
     r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(wav), "-af", "silencedetect=noise=-33dB:d=0.12", "-f", "null", "-"],
@@ -3262,83 +1888,9 @@ def detect_silences(wav):
     return out
 
 
-def word_spans(text, wav, speech_dur):
-    """(start, end) second of every word: pauses found in the real audio are matched to the commas/full stops of the text,
-    inside each clause the time is shared by word length. Accurate enough to cut the picture exactly on the spoken word."""
-    words = text.split()
-    n = len(words)
-    if n == 0:
-        return []
-    wt = [max(2.0, len(w) + 1.0) for w in words]
-    tot = sum(wt)
-    cum, a = [], 0.0
-    for w in wt:
-        a += w
-        cum.append(a)
-    bounds = [i for i, w in enumerate(words[:-1]) if w.rstrip("\"'”’)").endswith(PUNCT_END)]
-    try:
-        sil = [x for x in detect_silences(wav) if 0.15 < x[0] and x[1] < speech_dur - 0.05]
-    except Exception:  # noqa
-        sil = []
-    anchors, used = [], set()
-    for b in bounds:
-        pred = speech_dur * cum[b] / tot
-        best = None
-        for k, (a0, a1) in enumerate(sil):
-            if k in used:
-                continue
-            d = abs((a0 + a1) / 2 - pred)
-            if d < 1.0 and (best is None or d < best[0]):
-                best = (d, k)
-        if best:
-            used.add(best[1])
-            anchors.append((b + 1, sil[best[1]][0], sil[best[1]][1]))
-    anchors.sort()
-    for i in range(1, len(anchors)):  # keep time strictly increasing
-        if anchors[i][1] <= anchors[i - 1][2]:
-            anchors = anchors[:i]
-            break
-    segs, w0, t0 = [], 0, 0.0
-    for wi, ps, pe in anchors:
-        segs.append((w0, wi, t0, ps))
-        w0, t0 = wi, pe
-    segs.append((w0, n, t0, speech_dur))
-    spans = [None] * n
-    for a_, b_, ta, tb in segs:
-        ssum = sum(wt[a_:b_]) or 1.0
-        t = ta
-        for k in range(a_, b_):
-            d = (tb - ta) * wt[k] / ssum
-            spans[k] = (t, t + d)
-            t += d
-    return spans
-
-
-def chunk_times(text, speech_dur, scene_dur, spans=None):
-    ch = chunk_words(text)
-    out, wi = [], 0
-    if spans and len(spans) == len(text.split()):
-        for c in ch:
-            k = len(c.split())
-            out.append([c, spans[wi][0], spans[wi + k - 1][1]])
-            wi += k
-        for i in range(len(out) - 1):
-            out[i][2] = out[i + 1][1]
-        out[0][1] = 0.0
-        out[-1][2] = scene_dur
-        return out
-    wts = [max(1, len(c)) for c in ch]
-    tot, t = sum(wts), 0.0
-    for c, w in zip(ch, wts):
-        d = speech_dur * w / tot
-        out.append([c, t, t + d])
-        t += d
-    out[-1][2] = scene_dur
-    return out
-
-
-# --------------------------------------------------------------------------- images
 _last_polli = [0.0]
+
+
 IMG_FAILS = {}
 
 
@@ -3351,9 +1903,6 @@ def fail_summary():
     return "; ".join(f"{k} x{v}" for k, v in IMG_FAILS.items()) or "no details"
 
 
-NATIVE = {}  # picture path -> real pixel width that survives the 1920x1080 crop (zoom is limited by it so pictures never turn blurry)
-
-
 def fit_image(raw_bytes, out_png, size=(1920, 1080)):
     tmp = Path(str(out_png) + ".tmp")
     tmp.write_bytes(raw_bytes)
@@ -3363,7 +1912,6 @@ def fit_image(raw_bytes, out_png, size=(1920, 1080)):
     tmp.unlink(missing_ok=True)
     if im.width < 400 or im.height < 400:
         raise ValueError("image too small")
-    NATIVE[str(out_png)] = size[0] / max(size[0] / im.width, size[1] / im.height)  # real source pixels across the visible width
     if im.width < size[0] * 0.9:  # small source: upscale in two steps and sharpen so zooming later stays crisp
         k = size[0] / im.width
         im = im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=1.6, percent=70, threshold=2))
@@ -3376,8 +1924,8 @@ def fit_image(raw_bytes, out_png, size=(1920, 1080)):
 
 
 CF_STATE = {"dead": False, "used": 0, "i": 0}
-PILLS_ON = os.environ.get("PILLS", "0") == "1"
-SUBS_ON = os.environ.get("SUBTITLES", "0") == "1"  # subtitles are OFF: the visuals tell the story
+
+
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES", "14" if TEST_SEC else str(max(48, FIXED_SEC // 7))))
 
 
@@ -3693,37 +2241,6 @@ def find_clip(query, out):
     return False
 
 
-class ClipReader:
-    """Streams the frames of a stock clip (looped if short) in order, scaled and cropped to the video size."""
-
-    def __init__(self, path, dur):
-        cmd = ["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(path), "-t", f"{dur + 0.6:.2f}", "-vf",
-               f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-        self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.i, self.last = -1, None
-
-    def frame(self, idx):
-        while self.i < idx and self.p is not None:
-            buf = self.p.stdout.read(W * H * 3)
-            if len(buf) < W * H * 3:
-                self.close()
-                break
-            self.last = Image.frombytes("RGB", (W, H), buf)
-            self.i += 1
-        return self.last
-
-    def close(self):
-        if self.p is not None:
-            try:
-                self.p.kill()
-            except Exception:  # noqa
-                pass
-            self.p = None
-
-    def __del__(self):
-        self.close()
-
-
 def query_from_prompt(prompt):
     """Short English search words taken from an AI picture prompt (first clause, without filler words)."""
     c = re.split(r"[,;.]", prompt)[0].lower().replace("\u2019s", "").replace("'s", "")
@@ -3825,13 +2342,17 @@ STYLE_OBJ = ("single isolated object, centered, whole object visible, plain pure
              "soft even light, sharp, no shadow, no text, no watermark")
 
 
-
-# --------------------------------------------------------------------------- REAL photo of the exact named thing (Wikipedia / Wikimedia Commons)
 IMG_CREDITS = []
+
+
 WIKI_UA = {"User-Agent": "story-video-bot/1.0 (educational video project; https://github.com)"}
+
+
 BAD_TITLE = ("map", "diagram", "logo", "flag", "stamp", "drawing", "svg", "icon", "chart", "graph", "coat of arms", "poster", "cover", "screenshot",
              "illustration", "painting", "skeleton", "locator", "location", "plan of", "scheme", "emblem", "signature", "portrait of",
              "engraving", "woodcut", "lithograph", "etching", "sketch", "print ", "illustrated", "cartoon", "clipart", "caricature", "drawn", "manuscript", "newspaper", "book ")
+
+
 OK_LIC = ("cc by", "cc0", "public domain", "pd", "cc-by", "attribution", "gfdl", "no restrictions")
 
 
@@ -3969,13 +2490,16 @@ def gen_image(prompt, out, kind="photo", fallback_query="", query="", entity="",
     return False
 
 
-# --------------------------------------------------------------------------- music + sound effects (synthesised, copyright-free)
 SR = 44100
+
+
 MOOD_MAP = {  # default mood when the script does not give one
     "earth_formation": "epic", "solar_system": "space", "stars_universe": "space", "insects": "life",
     "wild_animals": "tense", "ocean_life": "wonder", "forests_plants": "calm", "human_evolution": "mystery",
     "natural_phenomena": "epic", "extinct_life": "tense", "ecosystems": "life", "animal_senses": "wonder",
 }
+
+
 MOODS = {
     "mystery": dict(scale=[0, 2, 3, 5, 7, 8, 10], bpm=60, prog=[0, 5, 3, 6], bright=3, arp="bell", drum=None),
     "epic": dict(scale=[0, 2, 3, 5, 7, 8, 10], bpm=80, prog=[0, 5, 3, 4], bright=7, arp=None, drum="boom"),
@@ -4008,22 +2532,6 @@ def _decay(n, k):
     return np.exp(-np.arange(n) / SR * k).astype(np.float32)
 
 
-def sfx_whoosh(dur=0.7, up=True, gain=1.0):
-    np = _np()
-    n = int(dur * SR)
-    noise = np.random.randn(n).astype(np.float32)
-    low, mid, high = _filt(noise, "lowpass", 700), _filt(noise, "bp", (700, 3000)), _filt(noise, "highpass", 3000)
-    x = np.linspace(0, 1, n, dtype=np.float32)
-    if not up:
-        x = x[::-1]
-    w_l = np.exp(-((x - 0.1) / 0.28) ** 2)
-    w_m = np.exp(-((x - 0.5) / 0.25) ** 2)
-    w_h = np.exp(-((x - 0.9) / 0.28) ** 2)
-    y = low * w_l * 1.0 + mid * w_m * 1.3 + high * w_h * 0.8
-    env = np.clip(np.sin(np.pi * np.linspace(0, 1, n, dtype=np.float32)), 0, None) ** 1.5
-    return y * env * 0.9 * gain
-
-
 def sfx_impact(gain=1.0, dur=1.3):
     np = _np()
     n = int(dur * SR)
@@ -4034,98 +2542,6 @@ def sfx_impact(gain=1.0, dur=1.3):
     burst = _filt(np.random.randn(n).astype(np.float32), "lowpass", 900) * np.exp(-t * 26) * 0.9
     crack = _filt(np.random.randn(n).astype(np.float32), "highpass", 2500) * np.exp(-t * 60) * 0.25
     return (body * 0.95 + burst + crack) * gain
-
-
-def sfx_pop(gain=1.0):
-    np = _np()
-    n = int(0.16 * SR)
-    t = np.arange(n, dtype=np.float32) / SR
-    f = 420 + 700 * np.minimum(1, t / 0.07)
-    y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 30)
-    return y * 0.55 * gain
-
-
-def sfx_tick(gain=1.0):
-    np = _np()
-    n = int(0.05 * SR)
-    y = _filt(np.random.randn(n).astype(np.float32), "highpass", 1800) * _decay(n, 90)
-    return y * 0.5 * gain
-
-
-def sfx_ding(gain=1.0):
-    np = _np()
-    n = int(1.2 * SR)
-    t = np.arange(n, dtype=np.float32) / SR
-    y = np.zeros(n, dtype=np.float32)
-    for k, f in enumerate((1318.5, 1760.0, 2637.0)):
-        d = int(0.03 * SR * k)
-        y[d:] += (np.sin(2 * np.pi * f * t[:n - d]) * np.exp(-t[:n - d] * (3.5 + k))) * (0.5 / (k + 1))
-    return y * gain
-
-
-def sfx_sparkle(gain=1.0):
-    np = _np()
-    n = int(1.1 * SR)
-    y = np.zeros(n, dtype=np.float32)
-    rng = np.random.default_rng(random.randint(0, 9999))
-    for _ in range(11):
-        f = rng.choice([1568, 2093, 2637, 3136, 3951])
-        s = int(rng.uniform(0, 0.55) * SR)
-        m = int(0.35 * SR)
-        tt = np.arange(m, dtype=np.float32) / SR
-        y[s:s + m] += np.sin(2 * np.pi * f * tt) * np.exp(-tt * 11) * 0.22
-    return y * gain
-
-
-def sfx_riser(dur=2.6, gain=1.0):
-    np = _np()
-    n = int(dur * SR)
-    t = np.linspace(0, 1, n, dtype=np.float32)
-    noise = _filt(np.random.randn(n).astype(np.float32), "highpass", 1200)
-    sw = np.sin(2 * np.pi * np.cumsum(180 + 1500 * t ** 2.2) / SR).astype(np.float32)
-    return (noise * 0.45 + sw * 0.35) * (t ** 2.0) * gain
-
-
-def sfx_glitch(gain=1.0):
-    np = _np()
-    n = int(0.3 * SR)
-    rng = np.random.default_rng(random.randint(0, 9999))
-    y = np.zeros(n, dtype=np.float32)
-    pos = 0
-    while pos < n:
-        seg = int(rng.uniform(0.01, 0.05) * SR)
-        y[pos:pos + seg] = rng.uniform(-1, 1) * np.sign(np.sin(np.arange(min(seg, n - pos)) * rng.uniform(0.05, 0.4)))
-        pos += seg
-    return y * np.linspace(1, 0, n, dtype=np.float32) * 0.28 * gain
-
-
-SFX = {
-    "whoosh": lambda g: sfx_whoosh(0.7, True, g), "whoosh_soft": lambda g: sfx_whoosh(0.45, True, g * 0.55),
-    "whoosh_down": lambda g: sfx_whoosh(0.7, False, g), "impact": sfx_impact, "pop": sfx_pop, "tick": sfx_tick,
-    "ding": sfx_ding, "sparkle": sfx_sparkle, "riser": sfx_riser, "glitch": sfx_glitch,
-}
-
-
-def build_sfx_track(events, total, out):
-    """events: [(time_sec, name, gain)] -> mono wav (float mixed, soft-clipped)."""
-    np = _np()
-    n = int((total + 3) * SR)
-    track = np.zeros(n, dtype=np.float32)
-    cache = {}
-    for t, name, g in events:
-        if name not in SFX or t < 0:
-            continue
-        key = (name, round(g, 2))
-        if key not in cache:
-            cache[key] = SFX[name](g)
-        s = cache[key]
-        a = int(t * SR)
-        if a >= n:
-            continue
-        m = min(len(s), n - a)
-        track[a:a + m] += s[:m]
-    track = np.tanh(track * 0.9)
-    write_wav(out, track)
 
 
 def write_wav(path, x):
@@ -4188,7 +2604,6 @@ def _drum_hit(kind):
     return _filt(np.random.randn(n).astype(np.float32), "highpass", 6000) * _decay(n, 45) * 0.22
 
 
-# --------------------------------------------------------------------------- music v2: many different styles, a new one every video
 MUSIC_STYLES = {
     "bhairav_flute": dict(tags=["mystery", "calm", "epic"], scale=[0, 1, 4, 5, 7, 8, 11], bpm=64, prog=[0, 3, 0, 4], pad="warm", arp=None, lead="flute", drum=None, drone=True),
     "yaman_dawn": dict(tags=["wonder", "calm", "life"], scale=[0, 2, 4, 6, 7, 9, 11], bpm=70, prog=[0, 4, 5, 3], pad="glass", arp="pluck", lead="flute", drum=None, drone=True),
@@ -4204,6 +2619,8 @@ MUSIC_STYLES = {
     "folk_pluck": dict(tags=["mystery", "life", "tense"], scale=[0, 2, 3, 5, 7, 8, 10], bpm=88, prog=[0, 6, 5, 6], pad="warm", arp="pluck", lead=None, drum="shaker", drone=True),
     "sitar_dusk": dict(tags=["mystery", "calm", "life"], scale=[0, 1, 3, 5, 7, 8, 10], bpm=72, prog=[0, 5, 0, 3], pad="glass", arp="sitar", lead="flute", drum=None, drone=True),
 }
+
+
 MUSIC_USED = ["-"]
 
 
@@ -4463,49 +2880,11 @@ def make_music(duration, out, mood="wonder"):
     raw.unlink(missing_ok=True)
 
 
-# --------------------------------------------------------------------------- explainer animation engine
-def lerp(a, b, p):
-    return a + (b - a) * p
-
-
-def cl(x):
-    return 0.0 if x < 0 else 1.0 if x > 1 else x
-
-
-def e_out(p):
-    p = cl(p)
-    return 1 - (1 - p) ** 3
-
-
-def e_io(p):
-    p = cl(p)
-    return p * p * (3 - 2 * p)
-
-
-def e_back(p):
-    p = cl(p)
-    c1 = 1.70158
-    c3 = c1 + 1
-    return 1 + c3 * (p - 1) ** 3 + c1 * (p - 1) ** 2
-
-
 def rounded_mask(size, r):
     k = 3
     m = Image.new("L", (size[0] * k, size[1] * k), 0)
     ImageDraw.Draw(m).rounded_rectangle([0, 0, size[0] * k - 1, size[1] * k - 1], r * k, fill=255)
     return m.resize(size, Image.LANCZOS)
-
-
-@lru_cache(maxsize=8)
-def bg_base(top, bottom):
-    g = Image.linear_gradient("L").resize((W, H))
-    return Image.composite(Image.new("RGB", (W, H), bottom), Image.new("RGB", (W, H), top), g)
-
-
-def soft_circle(r, color, alpha):
-    s = Image.new("RGBA", (r * 2, r * 2), (0, 0, 0, 0))
-    ImageDraw.Draw(s).ellipse([0, 0, r * 2 - 1, r * 2 - 1], fill=tuple(color) + (int(255 * alpha),))
-    return s.filter(ImageFilter.GaussianBlur(2))
 
 
 def glow_sprite(size, color, alpha):
@@ -4519,929 +2898,6 @@ def glow_sprite(size, color, alpha):
     return sp
 
 
-CARD = 300
-BORDER = 10
-PADX = 30
-PADT = 18
-PADB = 26
-
-
-def put(frame, sprite, cx, cy, scale=1.0, alpha=1.0):
-    if alpha <= 0.02 or scale <= 0.02:
-        return
-    s = sprite
-    if abs(scale - 1.0) > 0.004:
-        s = s.resize((max(1, int(s.width * scale)), max(1, int(s.height * scale))), Image.BILINEAR)
-    if alpha < 0.985:
-        a = s.getchannel("A").point(lambda v: int(v * alpha))
-        s = s.copy()
-        s.putalpha(a)
-    frame.paste(s, (int(cx - s.width / 2), int(cy - s.height / 2)), s)
-
-
-# --------------------------------------------------------------------------- compositor: camera, effects, transitions, subtitles
-_C = {}
-TONE_TRANS = ["fade", "zoom", "whip", "wipe", "circle"]
-TRANS_SFX = {"split": ("whoosh", 0.6), "ink": ("whoosh_soft", 0.8), "curl": ("whoosh_soft", 0.7), "shred": ("whoosh", 0.7), "blurin": ("whoosh_soft", 0.5), "tint_red": ("impact", 0.5), "tint_blue": ("whoosh_soft", 0.7), "blurzoom": ("whoosh_down", 0.5), "dipblack": ("whoosh_soft", 0.5), "slash": ("whoosh", 0.6), "tear": ("whoosh_soft", 0.9), "slide_l": ("whoosh", 0.6), "slide_r": ("whoosh", 0.6), "slide_u": ("whoosh", 0.6), "slide_d": ("whoosh", 0.6), "whip": ("whoosh", 0.6), "wipe": ("whoosh_soft", 0.8), "circle": ("whoosh_soft", 0.8), "zoom": ("whoosh_down", 0.5),
-             "flash": ("impact", 0.55), "glitch": ("glitch", 0.9), "fade": (None, 0)}
-CAMS = ["push", "pull", "pan_lr", "pan_rl", "tilt_up", "tilt_down", "orbit", "handheld", "push_tl", "push_br"]
-SW, SH = 1920, 1080
-
-
-def vig_mask():
-    if "vig" not in _C:
-        np = _np()
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        d = np.sqrt(((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2)
-        _C["vig"] = (1 - 0.36 * np.clip(d - 0.55, 0, 1) ** 1.6)[..., None].astype(np.float32)
-    return _C["vig"]
-
-
-def grain_bank():
-    if "grain" not in _C:
-        np = _np()
-        rng = np.random.default_rng(7)
-        _C["grain"] = [(rng.standard_normal((H, W, 1)) * 1.1).astype(np.float32) for _ in range(6)]
-    return _C["grain"]
-
-
-def leak_mask():
-    if "leak" not in _C:
-        np = _np()
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _C["leak"] = np.exp(-(((W - xx) / (W * 0.38)) ** 2 + ((yy - H * 0.3) / (H * 0.9)) ** 2))[..., None].astype(np.float32)
-    return _C["leak"]
-
-
-def par_mask():
-    if "par" not in _C:
-        np = _np()
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        d = np.sqrt(((xx - W / 2) / (W * 0.40)) ** 2 + ((yy - H / 2) / (H * 0.44)) ** 2)
-        _C["par"] = Image.fromarray((np.clip(1 - d, 0, 1) ** 0.8 * 255).astype(np.uint8))
-    return _C["par"]
-
-
-def fx_apply(img, t, fi, phase=0.0, vig=True, grain=True, leak=True):
-    """Film look: vignette, film grain, occasional warm light leak."""
-    np = _np()
-    arr = np.asarray(img, dtype=np.float32)
-    if vig:
-        arr = arr * vig_mask()
-    if grain:
-        arr = arr + grain_bank()[fi % 6]
-    if leak:
-        v = max(0.0, math.sin(t * 0.8 + phase)) ** 8 * 0.30
-        if v > 0.01:
-            arr = arr + leak_mask() * (np.array([255, 150, 70], dtype=np.float32) * v)
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
-
-
-class Dust:
-    def __init__(self, seed, n=16):
-        r = random.Random(seed)
-        self.p = [(r.uniform(0, W), r.uniform(0, H), r.uniform(-14, 14), r.uniform(-22, -6), r.choice([3, 4, 5, 7]),
-                   r.uniform(0.25, 0.6), r.uniform(0, 6)) for _ in range(n)]
-        self.sp = {s: soft_circle(s, (255, 244, 220), 1.0) for s in (3, 4, 5, 7)}
-
-    def draw(self, frame, t):
-        for x, y, vx, vy, s, a, ph in self.p:
-            put(frame, self.sp[s], (x + vx * t + 12 * math.sin(t + ph)) % W, (y + vy * t) % H, 1.0,
-                a * (0.6 + 0.4 * math.sin(t * 1.3 + ph)))
-
-
-def cam_state(kind, p, t):
-    z, cx, cy = 1.0, 0.5, 0.5
-    if kind == "push":
-        z = 1 + 0.20 * p
-    elif kind == "pull":
-        z = 1.20 - 0.20 * p
-    elif kind in ("pan_lr", "pan_rl"):
-        z = 1.20
-        s = (p * 2 - 1) * (1 - 1 / z) / 2 * 0.9
-        cx = 0.5 + (s if kind == "pan_lr" else -s)
-    elif kind in ("tilt_up", "tilt_down"):
-        z = 1.20
-        s = (p * 2 - 1) * (1 - 1 / z) / 2 * 0.9
-        cy = 0.5 + (-s if kind == "tilt_up" else s)
-    elif kind == "orbit":
-        z = 1.16 + 0.05 * p
-        ang = p * math.pi * 1.2
-        cx, cy = 0.5 + 0.05 * math.cos(ang), 0.5 + 0.035 * math.sin(ang)
-    elif kind == "handheld":
-        z = 1.10
-        cx = 0.5 + 0.010 * math.sin(t * 1.7) + 0.006 * math.sin(t * 3.3)
-        cy = 0.5 + 0.008 * math.sin(t * 2.1) + 0.005 * math.sin(t * 4.1)
-    elif kind == "push_tl":
-        z = 1 + 0.24 * p
-        m = (1 - 1 / z) / 2
-        cx, cy = 0.5 - m * 0.8, 0.5 - m * 0.8
-    elif kind == "push_br":
-        z = 1 + 0.24 * p
-        m = (1 - 1 / z) / 2
-        cx, cy = 0.5 + m * 0.8, 0.5 + m * 0.8
-    m = (1 - 1 / z) / 2
-    return z, min(0.5 + m, max(0.5 - m, cx)), min(0.5 + m, max(0.5 - m, cy))
-
-
-def crop_box(z, cx, cy):
-    cw, ch = SW / z, SH / z
-    l = min(SW - cw, max(0.0, cx * SW - cw / 2))
-    t = min(SH - ch, max(0.0, cy * SH - ch / 2))
-    return (l, t, l + cw, t + ch)
-
-
-def kf_state(shot, tl):
-    """Multi-waypoint keyframe camera: smooth ease-in/out between (time, zoom, x, y) waypoints, then a very slow drift."""
-    pts = shot["kfs"]
-    if tl <= pts[0][0]:
-        z, cx, cy = pts[0][1:]
-    else:
-        z = cx = cy = None
-        for (t0, z0, x0, y0), (t1, z1, x1, y1) in zip(pts, pts[1:]):
-            if tl <= t1:
-                q = e_io(cl((tl - t0) / max(1e-3, t1 - t0)))
-                z, cx, cy = lerp(z0, z1, q), lerp(x0, x1, q), lerp(y0, y1, q)
-                break
-        if z is None:
-            t, z, cx, cy = pts[-1]
-            z *= 1 + min(0.05, (tl - t) * 0.012)
-    m = (1 - 1 / z) / 2
-    return z, min(0.5 + m, max(0.5 - m, cx)), min(0.5 + m, max(0.5 - m, cy))
-
-
-def shot_state(shot, tl):
-    """(zoom, cx, cy) of a still-picture shot at time tl (used so the next shot of the SAME picture continues from here)."""
-    if shot.get("kfs"):
-        return kf_state(shot, tl)
-    p = cl(tl / max(0.1, shot["dur"]))
-    if shot["cam"] == "focus":
-        q = e_out(p)
-        z = 1.12 + 0.42 * q
-        cx, cy = 0.5 + (shot["fx"] - 0.5) * q, 0.5 + (shot["fy"] - 0.5) * q
-        m = (1 - 1 / z) / 2
-        return z, min(0.5 + m, max(0.5 - m, cx)), min(0.5 + m, max(0.5 - m, cy))
-    return cam_state(shot["cam"], p, tl)
-
-
-def shot_frame(shot, tl):
-    """One camera frame of a still picture: push / pull / pan / tilt / orbit / handheld, optional 2.5D parallax + rack focus."""
-    src = shot["img"]
-    p = cl(tl / max(0.1, shot["dur"]))
-    if shot.get("clip"):
-        if shot.get("reader") is None:
-            shot["reader"] = ClipReader(shot["clip"], shot["dur"])
-        f_ = shot["reader"].frame(int(round(tl * FPS)))
-        if f_ is not None:
-            f2 = apply_grade(f_, shot.get("grade", "natural"))
-            z = 1.0 + 0.05 * p  # very slow push so the footage never looks frozen between moves
-            return f2.resize((W, H), Image.BILINEAR, box=((W - W / z) / 2, (H - H / z) / 2, (W + W / z) / 2, (H + H / z) / 2)) if z > 1.003 else f2
-    if shot.get("kfs"):
-        z, cx, cy = kf_state(shot, tl)
-    elif shot["cam"] == "focus":
-        z, cx, cy = shot_state(shot, tl)
-    else:
-        z, cx, cy = cam_state(shot["cam"], p, tl)
-    if tl < 0.3 and shot["cam"] != "focus" and not shot.get("kfs"):
-        z *= 1 + 0.10 * (1 - e_out(tl / 0.3))  # quick punch-in on the beat the word is spoken
-    zc = shot.get("zcap", 2.1)
-    if z > zc:  # never magnify beyond the real pixels of the picture: that is what made pictures slowly turn blurry
-        z = zc
-        m_ = (1 - 1 / z) / 2
-        cx, cy = min(0.5 + m_, max(0.5 - m_, cx)), min(0.5 + m_, max(0.5 - m_, cy))
-    fr = src.resize((W, H), Image.BICUBIC, box=crop_box(z, cx, cy))
-    if shot.get("par"):
-        fg = src.resize((W, H), Image.BICUBIC, box=crop_box(min(zc, z * (1 + 0.07 * p)), cx, cy))
-        fr = Image.composite(fg, fr, par_mask())
-    if shot.get("focus") and tl < 0.8:
-        r = (1 - tl / 0.8) * 9
-        if r > 0.4:
-            fr = fr.filter(ImageFilter.GaussianBlur(r))
-    return fr
-
-
-def pan_dark(prev, cur, p):
-    """The reference look: picture A slides sideways, its far edge falls into shadow (a dark doorway), and picture B keeps sliding in from that darkness
-    and brightens as it settles - one continuous camera move from one picture into the next."""
-    np = _np()
-    p = cl(p)
-    key = ("pd", W, H)
-    if key not in _C:
-        x = (np.arange(W, dtype=np.float32) / W)[None, :, None]
-        _C[key] = x
-    x = _C[key]
-    sm = lambda v: v * v * (3 - 2 * v)  # noqa: E731
-    sa = 0.93 * sm(cl(p * 1.7))
-    sb = 0.93 * (1 - sm(cl((p - 0.15) / 0.85)))
-    ga = 1 - sa * sm(np.clip((x - 0.45) / 0.55, 0, 1))
-    gb = 1 - sb * (1 - sm(np.clip(x / 0.55, 0, 1)))
-    a = np.asarray(prev).astype(np.float32) * ga
-    b = np.asarray(cur).astype(np.float32) * gb
-    canvas = np.concatenate([a, b], axis=1)
-    off = int(round(e_io(p) * W))
-    fr = Image.fromarray(np.clip(canvas[:, off:off + W], 0, 255).astype(np.uint8), "RGB")
-    k = 1 + int(7 * math.sin(math.pi * p))
-    if k > 1:
-        fr = fr.resize((max(8, W // k), H), Image.BILINEAR).resize((W, H), Image.BILINEAR)
-    return fr
-
-
-# ---- more reference transitions (seen in the 10-minute reference): dip to black, red/blue colour-wash cut, zoom-blur cut, diagonal slash, paper tear
-TRANS_DUR = {"split": 0.85, "ink": 0.9, "curl": 0.85, "shred": 0.8, "blurin": 0.7, "dipblack": 0.8, "tint_red": 0.7, "tint_blue": 0.7, "blurzoom": 0.5, "slash": 0.6, "tear": 0.7}
-TRANS_BY_TONE = {  # which transition suits which feeling of the story (reference: slides and dark slides most, wash / blur on shocks, black between chapters)
-    "suspense": ["split", "slide_l", "pandark", "tint_red", "blurzoom", "slide_r", "dipblack", "tear", "blurin", "ink", "shred"],
-    "serious": ["split", "slide_l", "pandark", "dipblack", "slide_d", "tint_blue", "slide_r", "tear", "blurin", "ink", "curl"],
-    "excited": ["split", "slide_l", "slide_r", "blurzoom", "slide_u", "slash", "slide_d", "tint_red", "shred"],
-    "wonder": ["split", "slide_l", "slide_u", "slide_r", "pandark", "slash", "dipblack"],
-    "calm": ["split", "slide_r", "pandark", "slide_l", "slide_u", "dipblack", "tear", "blurin", "curl"]}
-
-
-def _wash(img, col, a):
-    np = _np()
-    arr = np.asarray(img).astype(np.float32)
-    k = 0.62 * cl(a)
-    arr = arr * (1 - k) + np.array(col, np.float32) * k
-    return arr
-
-
-def tint_cut(prev, cur, p, col):
-    """Hard cut hidden inside a colour wash: A turns red/blue, the cut happens at the peak, B settles from the wash to its normal colours."""
-    np = _np()
-    p = cl(p)
-    if p < 0.3:
-        arr = _wash(prev, col, p / 0.3)
-    else:
-        arr = _wash(cur, col, 1 - (p - 0.3) / 0.7)
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
-
-
-def blur_zoom(prev, cur, p):
-    """Zoom-blur cut: A zooms in and smears, the cut hides inside the smear, B arrives smeared and focuses."""
-    p = cl(p)
-
-    def zb(im, z, k):
-        im2 = im.resize((W, H), Image.BILINEAR, box=(W / 2 - W / 2 / z, H / 2 - H / 2 / z, W / 2 + W / 2 / z, H / 2 + H / 2 / z)) if z > 1.002 else im
-        if k > 1:
-            im2 = im2.resize((max(8, W // k), max(8, H // k)), Image.BILINEAR).resize((W, H), Image.BILINEAR)
-        return im2
-    if p < 0.5:
-        q = p / 0.5
-        return zb(prev, 1 + 0.3 * q * q, 1 + int(9 * q))
-    q = (p - 0.5) / 0.5
-    return zb(cur, 1 + 0.3 * (1 - q) ** 2, 1 + int(9 * (1 - q)))
-
-
-def dip_black(prev, cur, p):
-    np = _np()
-    p = cl(p)
-    if p < 0.45:
-        k = 1 - e_io(p / 0.45)
-        base = prev
-    elif p < 0.58:
-        k, base = 0.0, prev
-    else:
-        k = e_io((p - 0.58) / 0.42)
-        base = cur
-    return Image.fromarray((np.asarray(base).astype(np.float32) * k).clip(0, 255).astype(np.uint8), "RGB")
-
-
-def _edge_fx(prev, cur, p, jagged, white):
-    """Shared by slash (straight diagonal with a thin white line) and tear (ragged edge, white paper rim, A drops away): B is revealed behind a moving diagonal edge."""
-    np = _np()
-    key = ("edge", W, H, jagged)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        t = (xx + 0.45 * (H - yy)) / (W + 0.45 * H)
-        rng = np.random.default_rng(11)
-        n = np.interp(np.arange(H), np.linspace(0, H, 40), rng.uniform(-1, 1, 40)).astype(np.float32)[:, None]
-        _C[key] = (t, n)
-    t, n = _C[key]
-    p = cl(p)
-    e = e_io(p) * 1.25 - 0.12
-    d = (t - e) * (W + 0.45 * H)  # pixels from the edge: negative = already revealed (B), positive = still A
-    if jagged:
-        d = d + n * 26
-    a_arr = np.asarray(prev).astype(np.float32)
-    if jagged:  # A is the paper that gets torn off: it slips down-left while it leaves
-        sh = int(60 * p * p)
-        if sh:
-            a_arr = np.roll(np.roll(a_arr, -sh, axis=1), sh // 2, axis=0)
-    b_arr = np.asarray(cur).astype(np.float32)
-    shadow = 1 - 0.38 * np.exp(-np.clip(-d, 0, None) / 45.0)[..., None]
-    b_arr = b_arr * np.where(d[..., None] < 0, shadow, 1)
-    out = np.where(d[..., None] < 0, b_arr, a_arr)
-    band = (d >= 0) & (d < white)
-    out = np.where(band[..., None], np.array([244, 240, 228] if jagged else [255, 255, 255], np.float32), out)
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def ink_blob(prev, cur, p):
-    """Reference 8:06: a dark teal ink blob spreads over the picture from a corner; the next picture is what the blob leaves behind."""
-    np = _np()
-    key = ("ink", W, H)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        d = np.sqrt(((xx - W * 0.92) / W) ** 2 + ((yy - H * 0.12) / W) ** 2)
-        rng = np.random.default_rng(5)
-        nz = np.zeros((H, W), np.float32)
-        for fq in (3, 7, 15):
-            ph = rng.uniform(0, 6.28, 4)
-            nz += (np.sin(xx / W * fq * 6.28 + ph[0]) * np.sin(yy / H * fq * 4.4 + ph[1]) + np.sin((xx + yy) / W * fq * 3.1 + ph[2])) / fq
-        _C[key] = d + 0.11 * nz
-    f = _C[key]
-    p = cl(p)
-    t = e_io(p) * 1.55 - 0.12
-    a_arr = np.asarray(prev).astype(np.float32)
-    b_arr = np.asarray(cur).astype(np.float32)
-    ink = np.array([10, 34, 38], np.float32)
-    band = np.clip(1 - np.abs(f - t) / 0.07, 0, 1)[..., None]
-    out = np.where((f < t)[..., None], b_arr, a_arr)
-    out = out * (1 - 0.92 * band) + ink * 0.92 * band
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def page_curl(prev, cur, p):
-    """Reference 9:00: the corner of the page lifts and curls away; the next picture lies under it."""
-    np = _np()
-    key = ("curl", W, H)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _C[key] = ((W - xx) + (H - yy) * 0.9) / (W + 0.9 * H)  # 0 at the bottom-right corner, 1 at the top-left
-    u = _C[key]
-    p = cl(p)
-    e = e_io(p) * 1.5 - 0.05  # fold line position along u
-    a_arr = np.asarray(prev).astype(np.float32)
-    b_arr = np.asarray(cur).astype(np.float32)
-    w = 0.09  # width of the curled flap
-    under = u < e - w          # already peeled away: the next picture
-    flap = (u >= e - w) & (u < e)  # the back of the page, lighter, curling over
-    shade = np.clip((u - (e - w)) / w, 0, 1)[..., None]
-    back = a_arr * 0.30 + np.array([238, 234, 222], np.float32) * 0.70
-    back = back * (0.86 + 0.14 * shade)
-    sh_ = 1 - 0.40 * np.exp(-np.clip(e - w - u, 0, None) / 0.05)[..., None]  # shadow on the picture beneath
-    base = np.where(under[..., None], b_arr * sh_, a_arr * (1 - 0.18 * np.clip((u - e) / 0.08, 0, 1)[..., None] * 0 + 0))
-    out = np.where(flap[..., None], back, base)
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def paper_shred(prev, cur, p):
-    """Reference 9:15: the picture breaks into paper strips that drop away one after another and uncover the next picture."""
-    np = _np()
-    p = cl(p)
-    n = 28
-    rng = np.random.default_rng(23)
-    dl = rng.uniform(0, 0.55, n)
-    a_arr = np.asarray(prev)
-    out = np.array(np.asarray(cur))
-    sw = int(math.ceil(W / n))
-    for i in range(n):
-        x0, x1 = i * sw, min(W, (i + 1) * sw)
-        q = cl((p - dl[i]) / (1 - dl[i]))
-        sh_ = int((q * q) * H * 1.15)
-        if sh_ >= H:
-            continue
-        out[sh_:H, x0:x1] = a_arr[0:H - sh_, x0:x1]
-        if sh_ > 2:
-            out[max(0, sh_ - 3):sh_, x0:x1] = (240, 236, 224)
-    return Image.fromarray(out, "RGB")
-
-
-def split_in(prev, cur, p):
-    """Reference 5:33 (333.6-335 s): the next picture slides in from the right as a PANEL with a slanted edge and a thin white line, pushing the first picture
-    to the left: for a moment both pictures are on screen side by side (two things at the same time / a contrast), then B takes the whole frame."""
-    np = _np()
-    key = ("split", W, H)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        _C[key] = (xx, yy / H)
-    xx, yn = _C[key]
-    p = cl(p)
-    e = e_io(p)
-    slope = 0.18 * W
-    base = W * 1.22 - 1.55 * W * e  # slanted edge: the top of the edge leans right ("/")
-    edge = base - slope * yn
-    ax = -int(e * 0.12 * W)
-    a_img = prev.copy()
-    a_img.paste(prev, (ax, 0))
-    bx = int(base * 0.45 * (1 - e))
-    b_img = cur.copy()
-    b_img.paste(cur, (bx, 0))
-    a_arr = np.asarray(a_img).astype(np.float32)
-    b_arr = np.asarray(b_img).astype(np.float32)
-    m = xx >= edge
-    shade = 1 - 0.35 * min(1.0, e * 6) * np.exp(-np.clip(edge - xx, 0, None) / 60.0)[..., None]  # shadow of the panel on the first picture
-    out = np.where(m[..., None], b_arr, a_arr * shade)
-    line = np.abs(xx - edge) < 2.6
-    out = np.where(line[..., None], np.array([250, 250, 250], np.float32), out)
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def blur_in(prev, cur, p):
-    """Reference 2:22 and 3:44: the cut lands on a soft, slightly bright, out-of-focus picture that pulls into focus (rack focus)."""
-    np = _np()
-    p = cl(p)
-    q = cl((p - 0.12) / 0.88)
-    k = 1 + int(11 * (1 - e_out(q)) ** 2)
-    b = cur.resize((max(8, W // k), max(8, H // k)), Image.BILINEAR).resize((W, H), Image.BILINEAR) if k > 1 else cur
-    arr = np.asarray(b).astype(np.float32) * (1 + 0.28 * (1 - e_out(q)))
-    out = Image.fromarray(arr.clip(0, 255).astype(np.uint8), "RGB")
-    if p < 0.12:
-        return Image.blend(prev, out, e_io(p / 0.12))
-    return out
-
-
-def slide_push(prev, cur, p, d):
-    """Reference 0:32-0:40: picture A and picture B move together as ONE continuous slide (no fade, no darkness). B arrives a little enlarged and settles
-    while the slide decelerates; only a light motion blur at the fastest moment. d = l / r / u / d = the direction A leaves."""
-    p = cl(p)
-    e = p * p * p * (p * (6 * p - 15) + 10)
-    z = lerp(1.14, 1.0, e_out(p))
-    cur2 = cur.resize((W, H), Image.BILINEAR, box=(W / 2 - W / 2 / z, H / 2 - H / 2 / z, W / 2 + W / 2 / z, H / 2 + H / 2 / z)) if z > 1.002 else cur
-    if d in ("l", "r"):
-        canvas = Image.new("RGB", (2 * W, H))
-        a_, b_ = (prev, cur2) if d == "l" else (cur2, prev)
-        canvas.paste(a_, (0, 0))
-        canvas.paste(b_, (W, 0))
-        off = int(round(e * W)) if d == "l" else int(round((1 - e) * W))
-        fr = canvas.crop((off, 0, off + W, H))
-        k = 1 + int(4 * math.sin(math.pi * p))
-        if k > 1:
-            fr = fr.resize((max(8, W // k), H), Image.BILINEAR).resize((W, H), Image.BILINEAR)
-    else:
-        canvas = Image.new("RGB", (W, 2 * H))
-        a_, b_ = (prev, cur2) if d == "u" else (cur2, prev)
-        canvas.paste(a_, (0, 0))
-        canvas.paste(b_, (0, H))
-        off = int(round(e * H)) if d == "u" else int(round((1 - e) * H))
-        fr = canvas.crop((0, off, W, off + H))
-        k = 1 + int(4 * math.sin(math.pi * p))
-        if k > 1:
-            fr = fr.resize((W, max(8, H // k)), Image.BILINEAR).resize((W, H), Image.BILINEAR)
-    return fr
-
-
-def blend_trans(prev, cur, p, kind):
-    np = _np()
-    p = cl(p)
-    if kind in ("slide_l", "slide_r", "slide_u", "slide_d"):
-        return slide_push(prev, cur, p, kind[-1])
-    if kind == "tint_red":
-        return tint_cut(prev, cur, p, (190, 18, 28))
-    if kind == "tint_blue":
-        return tint_cut(prev, cur, p, (30, 90, 150))
-    if kind == "blurzoom":
-        return blur_zoom(prev, cur, p)
-    if kind == "blurin":
-        return blur_in(prev, cur, p)
-    if kind == "ink":
-        return ink_blob(prev, cur, p)
-    if kind == "split":
-        return split_in(prev, cur, p)
-    if kind == "curl":
-        return page_curl(prev, cur, p)
-    if kind == "shred":
-        return paper_shred(prev, cur, p)
-    if kind == "dipblack":
-        return dip_black(prev, cur, p)
-    if kind == "slash":
-        return _edge_fx(prev, cur, p, False, 5)
-    if kind == "tear":
-        return _edge_fx(prev, cur, p, True, 11)
-    if kind == "pandark":
-        return pan_dark(prev, cur, p)
-    if kind == "fade":
-        return Image.blend(prev, cur, e_io(p))
-    if kind == "flash":
-        white = Image.new("RGB", (W, H), (255, 255, 255))
-        return Image.blend(prev, white, p / 0.35) if p < 0.35 else Image.blend(white, cur, (p - 0.35) / 0.65)
-    if kind == "whip":
-        off = int(e_io(p) * W)
-        canvas = Image.new("RGB", (2 * W, H))
-        canvas.paste(prev, (0, 0))
-        canvas.paste(cur, (W, 0))
-        fr = canvas.crop((off, 0, off + W, H))
-        k = 1 + int(14 * math.sin(math.pi * p))
-        if k > 1:
-            fr = fr.resize((max(8, W // k), H), Image.BILINEAR).resize((W, H), Image.BILINEAR)
-        return fr
-    if kind == "wipe":
-        if "wipeg" not in _C:
-            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-            _C["wipeg"] = xx / W * 0.75 + yy / H * 0.25
-        e = e_io(p) * 1.12 - 0.06
-        mask = Image.fromarray((np.clip((e - _C["wipeg"]) / 0.07, 0, 1) * 255).astype(np.uint8))
-        return Image.composite(cur, prev, mask)
-    if kind == "circle":
-        m = Image.new("L", (W, H), 0)
-        r = e_io(p) * math.hypot(W, H) / 2
-        ImageDraw.Draw(m).ellipse([W / 2 - r, H / 2 - r, W / 2 + r, H / 2 + r], fill=255)
-        return Image.composite(cur, prev, m.filter(ImageFilter.GaussianBlur(5)))
-    if kind == "zoom":
-        def zm(im, z):
-            return im.resize((W, H), Image.BILINEAR, box=(W / 2 - W / 2 / z, H / 2 - H / 2 / z, W / 2 + W / 2 / z, H / 2 + H / 2 / z))
-        return Image.blend(zm(prev, lerp(1.0, 1.3, e_io(p))), zm(cur, lerp(1.3, 1.0, e_out(p))), e_io(p))
-    return cur
-
-
-def head_sprite(text, pal, size=60):
-    hl = text_layer(text, load_font(size, "head"), fill=tuple(pal["ink"]), max_w=W - 160)
-    bar = Image.new("RGBA", (min(hl.width, W - 200), 10), (0, 0, 0, 0))
-    bar.paste(Image.new("RGBA", bar.size, tuple(pal["accent"]) + (255,)), (0, 0), rounded_mask(bar.size, 5))
-    head = Image.new("RGBA", (hl.width, hl.height + 16), (0, 0, 0, 0))
-    head.alpha_composite(hl, (0, 0))
-    head.alpha_composite(bar, ((head.width - bar.width) // 2, hl.height + 2))
-    return head
-
-
-def lower_third(text, pal):
-    lay = text_layer(text, load_font(46, "head"), fill=(255, 255, 255), stroke=0)
-    w, h = lay.width + 64, lay.height + 26
-    pill = Image.new("RGBA", (w + 12, h + 12), (0, 0, 0, 0))
-    wm = Image.new("RGBA", (w + 12, h + 12), (255, 255, 255, 255))
-    wm.putalpha(rounded_mask((w + 12, h + 12), (h + 12) // 2))
-    pill.alpha_composite(wm)
-    col = Image.new("RGBA", (w, h), tuple(pal["accent"]) + (255,))
-    col.putalpha(rounded_mask((w, h), h // 2))
-    pill.alpha_composite(col, (6, 6))
-    pill.alpha_composite(lay, ((w + 12 - lay.width) // 2, (h + 12 - lay.height) // 2))
-    return pill
-
-
-# ---- animated subtitles with the spoken word highlighted
-def build_sub_sprites(text, pal):
-    f = load_font(46, "sub")
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    lines = wrap_text(probe, text, f, W - 260)
-    lh = int(46 * 1.5)
-    cw, ch = W - 160, lh * len(lines) + 36
-    pos = []
-    for li, line in enumerate(lines):
-        words = line.split()
-        total = probe.textlength(line, font=f)
-        x0 = (cw - total) / 2
-        for k, wd in enumerate(words):
-            pre = " ".join(words[:k]) + (" " if k else "")
-            pos.append((wd, x0 + probe.textlength(pre, font=f), 12 + li * lh))
-    base = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    sh = Image.new("L", (cw, ch), 0)
-    sd = ImageDraw.Draw(sh)
-    for wd, x, y in pos:
-        sd.text((x, y + 5), wd, font=f, fill=255, stroke_width=6)
-    sh = sh.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.6))
-    shl = Image.new("RGBA", (cw, ch), (0, 0, 0, 255))
-    shl.putalpha(sh)
-    base = Image.alpha_composite(base, shl)
-    bd = ImageDraw.Draw(base)
-    ink = tuple(pal["ink"])
-    for wd, x, y in pos:
-        bd.text((x, y), wd, font=f, fill=ink + (255,), stroke_width=6, stroke_fill=ink + (255,))
-    sprites = []
-    for hi in range(len(pos)):
-        s = base.copy()
-        d = ImageDraw.Draw(s)
-        for k, (wd, x, y) in enumerate(pos):
-            d.text((x, y), wd, font=f, fill=(255, 224, 40, 255) if k == hi else (255, 255, 255, 255))
-        sprites.append(s)
-    return sprites
-
-
-def make_subtrack(text, speech_dur, dur, pal, spans=None):
-    items = []
-    if not SUBS_ON:
-        return items
-    ok = bool(spans) and len(spans) == len(text.split())
-    wi = 0
-    for c, a, b in chunk_times(text, speech_dur, dur, spans):
-        sprites = build_sub_sprites(c, pal)
-        k = len(c.split())
-        if ok:
-            starts = [spans[wi + j][0] for j in range(k)]
-        else:
-            lens = [max(1, len(x)) for x in c.split()]
-            tot, acc, starts = sum(lens), 0, []
-            for l in lens:
-                starts.append(a + (b - a) * acc / tot)
-                acc += l
-        wi += k
-        items.append((a, b, sprites, starts))
-    return items
-
-
-def draw_sub(frame, items, t):
-    for a, b, sprites, starts in items:
-        if a <= t < b:
-            wi = 0
-            for k, st_ in enumerate(starts):
-                if t >= st_ - 0.04:
-                    wi = k
-            sp = sprites[min(wi, len(sprites) - 1)]
-            sc = 0.88 + 0.12 * e_out((t - a) / 0.14) if t - a < 0.14 else 1.0
-            put(frame, sp, W / 2, H - 30 - sp.height / 2 * sc, sc, 1.0)
-            return
-
-
-# ---- scene drawers: each returns draw(t) -> PIL frame (before subtitles / scene transition)
-def apply_grade(im, grade):
-    """Scene colour grading: warm / cool / cinematic (teal-orange) / vivid / dark / natural."""
-    np = _np()
-    sat = {"vivid": 1.35, "natural": 1.1, "warm": 1.15, "cool": 1.1, "cinematic": 1.2, "dark": 0.92}.get(grade, 1.1)
-    im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(sat)).enhance(1.06)
-    if grade in ("warm", "cool", "cinematic", "dark", "dread", "bwred", "redwash"):
-        a = np.asarray(im, dtype=np.float32)
-        if grade == "dread":  # cold teal-green horror look
-            lum = a.mean(2, keepdims=True)
-            a = (a * 0.55 + lum * 0.45) * np.array([0.72, 1.05, 1.02], dtype=np.float32) * 0.9
-        elif grade == "bwred":  # black & white with a blood-red glow (shock / fear moments)
-            lum = a.mean(2, keepdims=True)
-            hh, ww = lum.shape[:2]
-            yy, xx = np.mgrid[0:hh, 0:ww].astype(np.float32)
-            glow = np.clip(1.2 - np.sqrt(((xx / ww - 0.5) / 0.75) ** 2 + ((yy / hh - 0.55) / 0.8) ** 2), 0, 1)[..., None]
-            a = lum * np.array([1.0, 1.0, 1.0], dtype=np.float32) * (1 - 0.35 * glow) + glow * np.array([170, 10, 20], dtype=np.float32) * 0.55
-            a = (a - 128) * 1.12 + 128
-        elif grade == "redwash":
-            lum = a.mean(2, keepdims=True)
-            a = (a * 0.5 + lum * 0.5) * np.array([1.25, 0.55, 0.55], dtype=np.float32)
-        elif grade == "warm":
-            a[..., 0] *= 1.08
-            a[..., 2] *= 0.88
-        elif grade == "cool":
-            a[..., 0] *= 0.90
-            a[..., 2] *= 1.10
-        elif grade == "cinematic":
-            lum = a.mean(2, keepdims=True) / 255.0
-            a = a + (1 - lum) ** 2 * np.array([-14, 6, 16], dtype=np.float32) + lum ** 2 * np.array([16, 6, -14], dtype=np.float32)
-        else:
-            a = (a * 0.84 - 128) * 1.14 + 128
-        im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
-    return im
-
-
-def graded_image(ctx, path, grade="natural"):
-    key = (path, grade)
-    if key not in ctx["imgs"]:
-        im = Image.open(path).convert("RGB")
-        im = ImageOps.fit(im, (SW, SH), Image.LANCZOS)
-        ctx["imgs"][key] = apply_grade(im, grade)
-    return ctx["imgs"][key]
-
-
-def zoom_cap(path):
-    """Largest camera zoom at which this picture is still sharp on a 1280-wide frame (at most 1.3x magnification of real pixels)."""
-    nat = NATIVE.get(str(path), 1920.0)
-    return max(1.06, min(2.1, 1.3 * nat / W))
-
-
-def pick_cam(ctx):
-    rnd = ctx["rnd"]
-    c = rnd.choice([x for x in CAMS if x != ctx.get("last_cam")])
-    ctx["last_cam"] = c
-    return c
-
-
-def build_shots(sc, dur, speech_dur, ctx, tone):
-    """Cut the picture exactly when the narrator reaches the words of each shot. Shots without a new picture
-    re-frame the SAME picture on the part being talked about (focus move)."""
-    rnd = ctx["rnd"]
-    raw = sc["shots"]
-    words = sc["narration_hi"].split()
-    nw = len(words)
-    wt = sc.get("wt") if sc.get("wt") and len(sc["wt"]) == nw else None
-    cnt = [max(1, len(x["text_hi"].split())) for x in raw]
-    tot = sum(cnt)
-    starts, acc = [], 0
-    for c in cnt:
-        starts.append(min(nw - 1, int(round(acc * nw / tot))))
-        acc += c
-    spans = []
-    for k, s_ in enumerate(raw):
-        if k == 0:
-            a = 0.0
-        elif wt and sc.get("sent") and any(starts[k] == st_[0] for st_ in sc["sent"]):
-            a = max(0.3, next(st_[2] for st_ in sc["sent"] if st_[0] == starts[k]) - 0.03)  # a new sentence: cut exactly when it starts
-        elif wt:
-            a = max(0.4, wt[starts[k]][0] - 0.12)  # cut a hair BEFORE the word is spoken
-        else:
-            a = speech_dur * starts[k] / max(1, nw)
-        spans.append([a, 0.0, s_])
-    for k in range(len(spans)):
-        spans[k][1] = spans[k + 1][0] if k + 1 < len(spans) else dur
-    shots, last_img = [], None
-    for a, b, s_ in spans:
-        if b - a < 0.35 and shots:  # too short to see: merge into previous shot
-            shots[-1]["t1"] = b
-            shots[-1]["dur"] = b - shots[-1]["t0"]
-            continue
-        n = 1 if (s_.get("clip") or s_.get("kf")) else max(1, math.ceil((b - a) / 2.7))
-        sd = (b - a) / n
-        for j in range(n):
-            new_img = (j == 0) and (s_["image"] is not last_img)
-            fx = s_.get("fx") if s_.get("fx") is not None else rnd.uniform(0.3, 0.7)
-            fy = s_.get("fy") if s_.get("fy") is not None else rnd.uniform(0.35, 0.65)
-            if j > 0:
-                fx, fy = min(0.8, max(0.2, fx + rnd.uniform(-0.25, 0.25))), min(0.75, max(0.25, fy + rnd.uniform(-0.2, 0.2)))
-            if not shots:
-                cam = "push"
-            elif not new_img:
-                cam = "focus"
-            else:
-                cam = "focus" if (s_.get("fx") is not None and rnd.random() < 0.5) else pick_cam(ctx)
-            if not shots:
-                trans = "none"
-            elif j > 0 or not new_img:
-                trans = "zoom" if rnd.random() < 0.5 else "fade"
-            else:
-                trans = rnd.choice(TRANS_BY_TONE.get(tone, SLIDE_MIX))
-            kfs = None
-            if s_.get("kf") and not s_.get("clip") and wt and j == 0:
-                prev_st = shot_state(shots[-1], shots[-1]["dur"]) if (shots and not new_img and not shots[-1].get("clip")) else None
-                st = prev_st or (1.0, 0.5, 0.5)
-                kfs = [(0.0, *st)]
-                for kf in s_["kf"]:
-                    wi = min(nw - 1, max(0, int(kf["w"])))
-                    ta = min(sd - 0.2, max(0.45, wt[wi][0] + 0.12 - a))
-                    zz = min(zoom_cap(s_["image"]), max(1.08, kf["z"]))
-                    m_ = (1 - 1 / zz) / 2
-                    tx, ty = min(0.5 + m_, max(0.5 - m_, kf["fx"])), min(0.5 + m_, max(0.5 - m_, kf["fy"]))
-                    t_last = kfs[-1][0]
-                    t_start = max(t_last + 0.05, ta - 0.9)
-                    if t_start > t_last + 0.2:
-                        kfs.append((t_start, *kfs[-1][1:]))  # rest on the previous detail, then glide to the next one
-                    if ta > kfs[-1][0] + 0.05:
-                        kfs.append((ta, zz, tx, ty))
-                if len(kfs) < 2:
-                    kfs = None
-            if s_.get("cam") in CAMS and new_img and kfs is None:
-                cam = s_["cam"]
-            if s_.get("trans") in TRANS_NAMES and shots and j == 0:
-                trans = "none" if s_["trans"] == "cut" else s_["trans"]
-            shots.append({"img": graded_image(ctx, s_["image"], s_.get("grade") if s_.get("grade") in GRADES else sc.get("grade", "natural")), "kfs": kfs, "label": ((s_.get("label_hi") or "") if (j == 0 and not (s_.get("ov") and s_["ov"]["kind"] in ("place", "title"))) else ""),
-                          "pulse": ((rnd.choice([(200, 20, 30), (20, 120, 140), (255, 255, 255)]) if (new_img and shots and rnd.random() < (0.4 if tone in ("suspense", "serious", "excited") else 0.12)) else None)),
-                          "t0": a + j * sd, "t1": a + (j + 1) * sd, "dur": sd, "cam": cam, "fx": fx, "fy": fy,
-                          "par": cam in ("push", "pull", "orbit") and rnd.random() < 0.45,
-                          "focus": (not shots), "trans": trans, "tdur": (min(0.9, 0.4 * sd) if trans == "pandark" else min(0.6, 0.4 * sd) if str(trans).startswith("slide_") else min(TRANS_DUR[trans], 0.4 * sd) if trans in TRANS_DUR else 0.3 if trans in ("fade", "zoom") else 0.4), "zcap": zoom_cap(s_["image"]),
-                          "ov": (s_.get("ov") if j == 0 else None), "popup": (s_.get("popup_img") if j == 0 else None),
-                          "clip": s_.get("clip"), "reader": None, "grade": s_.get("grade") if s_.get("grade") in GRADES else sc.get("grade", "natural"),
-                          "pop_side": rnd.choice([-1, 1]),
-                          "phase": rnd.uniform(0, 6)})
-        last_img = s_["image"]
-    shots[-1]["t1"] = dur
-    return shots
-
-
-_OV = {}
-
-
-def ov_sprite(kind, text, mark, pal):
-    key = (kind, text, mark)
-    if key in _OV:
-        return _OV[key]
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    if kind == "bubble":  # comic speech bubble with the quote
-        lay = text_layer(text, load_font(42, "head"), fill=(25, 25, 25), max_w=360, spacing=8)
-        w, h = lay.width + 56, lay.height + 40
-        big = Image.new("RGBA", (w + 30, h + 60), (0, 0, 0, 0))
-        d = ImageDraw.Draw(big)
-        d.rounded_rectangle([4, 4, w + 4, h + 4], radius=34, fill=(0, 0, 0, 255))
-        d.polygon([(46, h), (28, h + 54), (96, h)], fill=(0, 0, 0, 255))
-        d.rounded_rectangle([10, 10, w - 2, h - 2], radius=30, fill=(255, 252, 240, 255))
-        d.polygon([(54, h - 4), (36, h + 44), (88, h - 4)], fill=(255, 252, 240, 255))
-        if mark == "R":  # tail on the right: the speaker stands to the right of the bubble (only the SHAPE is mirrored, never the letters)
-            big = ImageOps.mirror(big)
-            big.alpha_composite(lay, (26 + (w - lay.width) // 2, 4 + (h - lay.height) // 2))
-        else:
-            big.alpha_composite(lay, (4 + (w - lay.width) // 2, 4 + (h - lay.height) // 2))
-        sp = big.rotate(-2 if mark == "R" else 2, expand=True, resample=Image.BICUBIC)
-    elif kind in ("note", "note0", "note_u"):  # SOURCE caption: plain text straight on the picture (no paper), discussed phrase underlined in red
-        body, _, src = text.rpartition("|")
-        if not body:
-            body, src = text, ""
-        f_head, f_body = load_font(38, "head"), load_font(31, "sub")
-        wmax = 600
-        lat = sum(c.isascii() for c in body) > 0.8 * max(1, len(body))
-        head_lines = wrap_text(probe, (("Source: " if lat else "स्रोत: ") + src) if src else "", f_head, 520)[:3] if src else []
-        lines = wrap_text(probe, body, f_body, 520)[:9]
-        marks = [m.strip("।,.?!\"'").lower() for m in mark.split() if len(m.strip("।,.?!\"'")) > 1]
-        lh_h, lh_b = int(f_head.size * 1.38), int(f_body.size * 1.55)
-        pad = 18
-        w = wmax + 2 * pad
-        h = pad + lh_h * len(head_lines) + (10 if head_lines else 0) + lh_b * len(lines) + pad
-        card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        und = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        du = ImageDraw.Draw(und)
-        dc = ImageDraw.Draw(card)
-        txt_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        dt = ImageDraw.Draw(txt_layer)
-        y = pad
-        for ln in head_lines:
-            tw_ = dt.textlength(ln, font=f_head)
-            dt.text(((w - tw_) / 2, y + int(f_head.size * 1.05)), ln, font=f_head, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255), anchor="ls")
-            y += lh_h
-        y += 10 if head_lines else 0
-        sp_w = dt.textlength(" ", font=f_body) * 0.9
-        for ln in lines:
-            wds = ln.split()
-            iw = [dt.textlength(wd, font=f_body) for wd in wds]
-            tot = sum(iw) + sp_w * (len(wds) - 1)
-            x = (w - tot) / 2
-            run = None
-            base = y + int(f_body.size * 1.12)
-            for k_, (wd, ww) in enumerate(zip(wds, iw)):
-                dt.text((x, base), wd, font=f_body, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255), anchor="ls")
-                wl_ = wd.lower().strip("।,.?!\"'();:")
-                hit = any((wl_ == m) or (not m.isascii() and (m in wl_ or (len(wl_) > 2 and wl_ in m))) for m in marks)
-                if hit:
-                    run = (run[0], x + ww) if run else (x, x + ww)
-                if (not hit or k_ == len(wds) - 1) and run:
-                    pts_ = [(xx, base + 9 + 2.2 * math.sin(xx / 9.0)) for xx in range(int(run[0]) - 3, int(run[1]) + 4, 5)]
-                    if len(pts_) > 1:
-                        du.line(pts_, fill=(232, 28, 40, 255), width=5, joint="curve")
-                    run = None
-                x += ww + sp_w
-            y += lh_b
-        shd = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        shd.putalpha(txt_layer.getchannel("A").filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * 0.8)))
-        card.alpha_composite(shd, (2, 3))
-        card.alpha_composite(txt_layer)
-        scrim = Image.new("RGBA", (w + 80, h + 80), (0, 0, 0, 0))
-        sm = Image.new("L", (w + 80, h + 80), 0)
-        ImageDraw.Draw(sm).rounded_rectangle([40, 40, w + 40, h + 40], 30, fill=150)
-        scrim.putalpha(sm.filter(ImageFilter.GaussianBlur(26)))
-        full = Image.new("RGBA", scrim.size, (0, 0, 0, 0))
-        if kind == "note_u":
-            full.alpha_composite(und, (40, 40))
-        else:
-            full.alpha_composite(scrim)
-            full.alpha_composite(card, (40, 40))
-        sp = full
-    elif kind == "place":  # location tag, bottom-left: dark glass panel, accent bar, outlined text, equal padding on all sides
-        main_, _, sub_ = text.partition("|")
-        a1 = text_layer(main_.strip(), load_font(64, "title"), fill=(255, 255, 255), stroke=3, stroke_fill=(10, 10, 14), shadow=(0, 4, 8, 0.8))
-        a2 = text_layer(sub_.strip(), load_font(30, "sub"), fill=(240, 226, 205), stroke=2, stroke_fill=(10, 10, 14), shadow=(0, 2, 4, 0.8)) if sub_.strip() else None
-        pad_ = 22
-        tw_, th_ = max(a1.width, a2.width if a2 else 0), a1.height + (a2.height - 10 if a2 else 0)
-        w, h = tw_ + 2 * pad_ + 16, th_ + 2 * pad_
-        sp = Image.new("RGBA", (w + 40, h + 40), (0, 0, 0, 0))
-        pm = Image.new("L", (w + 40, h + 40), 0)
-        ImageDraw.Draw(pm).rounded_rectangle([20, 20, w + 20, h + 20], 18, fill=165)
-        glass = Image.new("RGBA", sp.size, (8, 10, 18, 255))
-        glass.putalpha(pm.filter(ImageFilter.GaussianBlur(1.2)))
-        sp.alpha_composite(glass)
-        ImageDraw.Draw(sp).rounded_rectangle([20, 20, 28, h + 20], 4, fill=tuple(pal["accent"]) + (255,))
-        sp.alpha_composite(a1, (20 + 16 + pad_ - 6, 20 + pad_ - 6))
-        if a2:
-            sp.alpha_composite(a2, (20 + 16 + pad_ - 6, 20 + pad_ + a1.height - 16))
-    elif kind == "title":  # huge glowing title reveal
-        lay = text_layer(text, load_font(190, "title"), fill=(255, 244, 214), fill2=(255, 140, 50), max_w=int(W * 0.86), stroke=5, stroke_fill=(30, 8, 4), shadow=(0, 6, 10, 0.8))
-        pad_ = 70
-        big_ = Image.new("RGBA", (lay.width + 2 * pad_, lay.height + 2 * pad_), (0, 0, 0, 0))
-        big_.alpha_composite(lay, (pad_, pad_))
-        g = big_.getchannel("A").filter(ImageFilter.GaussianBlur(24)).point(lambda v: min(255, int(v * 1.6)))
-        glow = Image.new("RGBA", big_.size, (255, 70, 20, 255))
-        glow.putalpha(g)
-        sp = Image.new("RGBA", big_.size, (0, 0, 0, 0))
-        sp.alpha_composite(glow)
-        sp.alpha_composite(big_)
-    else:  # year / time marker on a timeline
-        lay = text_layer(text, load_font(58, "title"), fill=(255, 255, 255), stroke=2, stroke_fill=(90, 8, 18))
-        pw, ph = lay.width + 56, lay.height + 22
-        w, h = max(1000, pw + 60), ph + 70
-        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sp)
-        d.line([(10, ph + 36), (w - 10, ph + 36)], fill=(255, 255, 255, 200), width=3)
-        for x in range(30, w - 20, 70):
-            d.line([(x, ph + 28), (x, ph + 44)], fill=(255, 255, 255, 170), width=2)
-        pl = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        edge = Image.new("RGBA", (pw, ph), (255, 255, 255, 255))
-        edge.putalpha(rounded_mask((pw, ph), 14))
-        pl.alpha_composite(edge)
-        col = Image.new("RGBA", (pw - 6, ph - 6), (200, 20, 40, 255))
-        col.putalpha(rounded_mask((pw - 6, ph - 6), 11))
-        pl.alpha_composite(col, (3, 3))
-        pl.alpha_composite(lay, ((pw - lay.width) // 2, (ph - lay.height) // 2))
-        sp.alpha_composite(pl, ((w - pw) // 2, 0))
-        d.polygon([(w // 2 - 10, ph), (w // 2 + 10, ph), (w // 2, ph + 14)], fill=(200, 20, 40, 255))
-    _OV[key] = sp
-    return sp
-
-
-# =========================================================================== V2 OVERLAYS
-# Source cards in 4 styles (banner / torn paper / dark text page / document page), sliding year timeline, person name card with real photo,
-# round pop-ups with cross / tick, big red stat text.  Every card is drawn from REAL page text only (never written by the bot).
-SRC_STYLES = ["banner", "paper", "dark", "doc", "strip", "box"]
-STYLE_CYCLE = ["strip", "box", "strip", "paper", "strip", "dark", "box", "doc", "banner"]  # small lower-left cards are the most common in the reference
-V2_KINDS = ("quote", "note", "year", "person", "stat", "verdict", "explain", "srclist", "action", "place", "name", "feature",
-            "measure", "qmark", "lens", "beforeafter", "compare", "mark", "chart", "tline", "hl", "sidelabel", "bigtext", "tab", "glow", "desk")
-OV_MAXT = {"quote": 4.4, "place": 5.0, "year": 18.0, "note": 6.6, "bubble": 4.2, "title": 4.2, "person": 4.4, "stat": 3.6, "verdict": 5.0, "explain": 4.8, "srclist": 4.8, "action": 5.0, "name": 4.4, "place": 4.8, "feature": 7.6,
-         "measure": 6.0, "qmark": 5.0, "lens": 6.0, "beforeafter": 7.0, "compare": 7.6, "mark": 5.0, "chart": 7.6, "tline": 8.0, "hl": 5.0, "sidelabel": 5.0, "bigtext": 4.2, "tab": 3.8, "glow": 6.0, "desk": 6.5}
-_BLACK = {}
-
-
-def _ascii(s):
-    import unicodedata
-    s = (s or "").replace("\u2014", "-").replace("\u2013", "-").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()).strip()
-
-
 def _dom(url):
     try:
         from urllib.parse import urlparse
@@ -5449,1166 +2905,6 @@ def _dom(url):
         return d[4:] if d.startswith("www.") else d
     except Exception:  # noqa
         return ""
-
-
-def font_for(text, size, role):
-    """English text may use the fancy Latin fonts; Hindi text always uses a Devanagari font."""
-    if role in ("serif", "type", "cond", "comic", "geo", "geom") and not all(ord(c) < 0x250 for c in (text or "")):
-        role = "title"
-    return load_font(size, role)
-
-
-def _norm_tok(w):
-    return re.sub(r"[^\w]+", "", (w or "").lower())
-
-
-def _mark_idx(words, mark):
-    mt = [_norm_tok(x) for x in (mark or "").split() if _norm_tok(x)]
-    if not mt:
-        return set()
-    nw = [_norm_tok(w) for w in words]
-    n = len(mt)
-    for i in range(len(nw) - n + 1):
-        if nw[i:i + n] == mt:
-            return set(range(i, i + n))
-    s = set(mt)
-    return {i for i, w in enumerate(nw) if w in s and len(w) > 2}
-
-
-def _flow(probe, body, font, maxw, max_lines=99):
-    words = body.split()
-    sp = probe.textlength(" ", font=font)
-    lines, cur, x = [], [], 0.0
-    for i, w in enumerate(words):
-        ww = probe.textlength(w, font=font)
-        if cur and x + ww > maxw:
-            lines.append(cur)
-            cur, x = [], 0.0
-        cur.append((i, w, x, ww))
-        x += ww + sp
-    if cur:
-        lines.append(cur)
-    return lines[:max_lines], sp
-
-
-def _paper(w, h, base=(243, 235, 213), seed=0, grain=9):
-    np = _np()
-    rng = np.random.RandomState(seed)
-    n = rng.normal(0, grain, (h, w, 1)).astype("float32")
-    low = np.asarray(Image.fromarray((rng.rand(h // 24 + 2, w // 24 + 2) * 255).astype("uint8")).resize((w, h), Image.BICUBIC), "float32")[..., None] / 255.0
-    arr = np.array(base, "float32")[None, None, :] + n + (low - 0.5) * 24
-    yy, xx = np.mgrid[0:h, 0:w]
-    edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy)).astype("float32")
-    arr *= (0.88 + 0.12 * np.clip(edge / 46, 0, 1))[..., None]
-    return Image.fromarray(np.clip(arr, 0, 255).astype("uint8")).convert("RGBA")
-
-
-def _torn_mask(w, h, amp=7, step=9, seed=0):
-    rng = random.Random(seed)
-    m = amp + 2
-
-    def edge(p0, p1, nrm):
-        n = max(2, int(math.hypot(p1[0] - p0[0], p1[1] - p0[1]) // step))
-        out = []
-        for k in range(n):
-            t = k / n
-            j = rng.uniform(-amp, amp)
-            out.append((p0[0] + (p1[0] - p0[0]) * t + nrm[0] * j, p0[1] + (p1[1] - p0[1]) * t + nrm[1] * j))
-        return out
-    pts = edge((m, m), (w - m, m), (0, 1)) + edge((w - m, m), (w - m, h - m), (1, 0)) + edge((w - m, h - m), (m, h - m), (0, 1)) + edge((m, h - m), (m, m), (1, 0))
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).polygon(pts, fill=255)
-    return mask.filter(ImageFilter.GaussianBlur(0.7))
-
-
-def _with_shadow(img, off=(7, 11), blur=10, alpha=0.55, pad=26):
-    out = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0))
-    sh = Image.new("RGBA", out.size, (0, 0, 0, 255))
-    sh.putalpha(Image.new("L", out.size, 0))
-    a = Image.new("L", out.size, 0)
-    a.paste(img.getchannel("A"), (pad + off[0], pad + off[1]))
-    sh.putalpha(a.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: int(v * alpha)))
-    out.alpha_composite(sh)
-    out.alpha_composite(img, (pad, pad))
-    return out
-
-
-def _tape(w=110, h=34, ang=-6):
-    t = Image.new("RGBA", (w, h), (236, 226, 170, 200))
-    d = ImageDraw.Draw(t)
-    for x in range(0, w, 6):
-        d.line([(x, 0), (x, h)], fill=(255, 255, 255, 40), width=1)
-    return t.rotate(ang, expand=True, resample=Image.BICUBIC)
-
-
-class SrcCard:
-    """A source card: bg art + text layer + highlight runs that are 'drawn' (wiped) left to right while the narrator speaks."""
-
-    def __init__(self, bg, text, runs, hl_fn, extra=None, rot=0.0, behind=None):
-        self.bg, self.text, self.runs, self.hl_fn, self.extra, self.rot, self.behind = bg, text, runs, hl_fn, extra, rot, behind
-        self.w, self.h = bg.size
-        self._c = {}
-
-    def _revealed(self, rv):
-        """The text layer with only the first part of its words showing: line after line, each line wiped left to right (a fast typewriter)."""
-        if rv >= 0.995:
-            return self.text
-        np = _np()
-        a_ = np.asarray(self.text.getchannel("A"))
-        rows = np.where(a_.max(axis=1) > 8)[0]
-        if len(rows) == 0:
-            return self.text
-        bands, start, prev = [], rows[0], rows[0]
-        for y in rows[1:]:
-            if y - prev > 4:
-                bands.append((start, prev))
-                start = y
-            prev = y
-        bands.append((start, prev))
-        pos = rv * len(bands)
-        mask = np.zeros_like(a_)
-        for k, (y0, y1) in enumerate(bands):
-            f = cl(pos - k)
-            if f <= 0:
-                break
-            cols = np.where(a_[y0:y1 + 1].max(axis=0) > 8)[0]
-            if len(cols) == 0:
-                continue
-            x_end = int(cols[0] + (cols[-1] - cols[0] + 1) * f)
-            mask[y0:y1 + 1, :x_end] = 255
-        t = self.text.copy()
-        t.putalpha(Image.fromarray((np.asarray(t.getchannel("A")).astype(np.uint16) * mask // 255).astype(np.uint8)))
-        return t
-
-    def frame(self, p, extra_q=0.0, rv=1.0):
-        rvq = int(round(cl(rv) * 12))
-        rv = rvq / 12.0  # the cached picture and the typed amount always agree (12 steps)
-        if rv < 0.8:
-            p = 0.0  # the underline / highlight is drawn only after the words are typed in
-        key = (int(round(cl(p) * 14)), int(round(cl(extra_q) * 5)), rvq)
-        if key in self._c:
-            return self._c[key]
-        im = self.bg.copy()
-        if p > 0.001 and self.runs:
-            lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            d = ImageDraw.Draw(lay)
-            total = sum(r[2] - r[0] for r in self.runs) or 1.0
-            done, cum = p * total, 0.0
-            for r in self.runs:
-                w_ = r[2] - r[0]
-                part = cl((done - cum) / max(1.0, w_))
-                cum += w_
-                if part <= 0:
-                    break
-                self.hl_fn(d, (r[0], r[1], r[0] + w_ * part, r[3]), part)
-            im.alpha_composite(lay)
-        im.alpha_composite(self._revealed(cl(rv)))
-        if self.extra is not None and extra_q > 0.01:
-            ex = self.extra
-            if extra_q < 0.99:
-                ex = ex.copy()
-                ex.putalpha(ex.getchannel("A").point(lambda v: int(v * extra_q)))
-            im.alpha_composite(ex)
-        if abs(self.rot) > 0.01:
-            im = im.rotate(self.rot, expand=True, resample=Image.BICUBIC)
-        if len(self._c) > 24:
-            self._c.clear()
-        self._c[key] = im
-        return im
-
-
-def _draw_words(dt, lines, f, x0, y0, lh, fill, stroke=0, stroke_fill=(0, 0, 0, 255)):
-    """Draw laid-out words; returns the baseline y of every line."""
-    bases = []
-    y = y0
-    for ln in lines:
-        base = y + int(f.size * 1.05)
-        for (_i, w, x, _ww) in ln:
-            dt.text((x0 + x, base), w, font=f, fill=fill, anchor="ls", stroke_width=stroke, stroke_fill=stroke_fill)
-        bases.append(base)
-        y += lh
-    return bases
-
-
-def _fit_text(probe, body, mark, font, maxw, max_lines):
-    """Shorten the paragraph (never the marked phrase) so it fits max_lines; the cut is shown with an ellipsis."""
-    words = body.split()
-    lines, _ = _flow(probe, body, font, maxw)
-    if len(lines) <= max_lines:
-        return body
-    idx = _mark_idx(words, mark)
-    a, b = 0, len(words)
-    need_hi = (max(idx) + 1) if idx else 0
-    while b > max(need_hi, 6):
-        b -= 1
-        txt = " ".join(words[a:b]) + ("\u2026" if b < len(words) else "")
-        if len(_flow(probe, txt, font, maxw)[0]) <= max_lines:
-            return ("\u2026 " if a else "") + txt
-    while a < (min(idx) if idx else 0) and a < len(words) - 6:  # the marked phrase is far in: drop words from the front instead
-        a += 1
-        txt = "\u2026 " + " ".join(words[a:b])
-        if len(_flow(probe, txt, font, maxw)[0]) <= max_lines:
-            return txt
-    return " ".join(words[a:b])
-
-
-def _runs_of(lines, idx, x0, y0, lh, size, pad=4):
-    runs = []
-    for li, ln in enumerate(lines):
-        a = b = None
-        for (i, _w, x, ww) in ln:
-            if i in idx:
-                a = x if a is None else a
-                b = x + ww
-            elif a is not None:
-                runs.append((x0 + a - pad, y0 + li * lh + 2, x0 + b + pad, y0 + li * lh + lh - 2))
-                a = b = None
-        if a is not None:
-            runs.append((x0 + a - pad, y0 + li * lh + 2, x0 + b + pad, y0 + li * lh + lh - 2))
-    return runs
-
-
-def _wavy(d, x0, x1, y, col, wd=5):
-    pts = [(xx, y + 2.0 * math.sin(xx / 9.0)) for xx in range(int(x0), int(x1) + 1, 4)]
-    if len(pts) > 1:
-        d.line(pts, fill=col, width=wd, joint="curve")
-
-
-def _hl_underline(d, r, part):
-    _wavy(d, r[0], r[2], r[3] - 4, (232, 28, 40, 255), 5)
-
-
-def _hl_marker(d, r, part):
-    d.rounded_rectangle([r[0], r[1] + 3, r[2], r[3] - 3], radius=5, fill=(255, 224, 40, 175))
-    _wavy(d, r[0], r[2], r[3] - 2, (225, 30, 40, 255), 4)
-
-
-def _hl_band(d, r, part):
-    d.rounded_rectangle([r[0] - 2, r[1] + 2, r[2] + 2, r[3] - 2], radius=3, fill=(206, 24, 46, 235))
-
-
-def build_card(style, body, title, dom, mark):
-    key = (style, body, title, dom, mark)
-    if key in _CARDS:
-        return _CARDS[key]
-    if len(_CARDS) > 8:
-        _CARDS.clear()
-    body, title = _ascii(body), pretty_source(title)[:110]
-    dom = (dom or "").strip().lower()  # reference: "Source: podscripts.co" - the real address of the page the text was taken from
-    mark = _ascii(mark)
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    if style == "banner":  # reference 8:45: no box; left aligned block at 5.5% of the width, yellow "Source:", bold white title, small grey body
-        fT, fB, fG = font_for("A", 34, "geo"), font_for("A", 25, "geom"), font_for("A", 27, "geo")
-        X0 = int(W * 0.055)
-        maxw = int(W * 0.75)
-        body = _fit_text(probe, body, mark, fB, maxw, 3)
-        words = body.split()
-        idx = _mark_idx(words, mark)
-        lines, _sp = _flow(probe, body, fB, maxw, 3)
-        lh = int(fB.size * 1.5)
-        tag = ("Source: " + dom) if dom else "Source:"
-        head_h = 42
-        t_lines = wrap_text(probe, title, fT, maxw)[:2] if title else []
-        h = 70 + head_h + len(t_lines) * 44 + len(lines) * lh + 84
-        bg = Image.new("RGBA", (W, h), (0, 0, 0, 0))
-        g = Image.linear_gradient("L").resize((W, h)).point(lambda v: int(min(1.0, v / 170.0) ** 1.4 * 150))
-        scr = Image.new("RGBA", (W, h), (0, 0, 0, 255))
-        scr.putalpha(g)
-        bg.alpha_composite(scr)
-        text = Image.new("RGBA", (W, h), (0, 0, 0, 0))
-        dt = ImageDraw.Draw(text)
-        y = 70
-        dt.text((X0, y + head_h - 13), tag, font=fG, fill=(255, 213, 64, 255), anchor="ls", stroke_width=1, stroke_fill=(0, 0, 0, 255))
-        y += head_h
-        for tl_ in t_lines:
-            dt.text((X0, y + 30), tl_, font=fT, fill=(255, 255, 255, 255), anchor="ls", stroke_width=1, stroke_fill=(0, 0, 0, 255))
-            y += 44
-        y += 6
-        _draw_words(dt, lines, fB, X0, y, lh, (226, 226, 226, 255), 2)
-        runs = _runs_of(lines, idx, X0, y, lh, fB.size)
-        card = SrcCard(bg, text, runs, _hl_underline)
-    elif style == "dark":
-        fT, fB, fG = font_for("A", 44, "serif"), font_for("A", 30, "serif"), font_for("A", 26, "cond")
-        maxw = 760
-        body = _fit_text(probe, body, mark, fB, maxw, 7)
-        words = body.split()
-        idx = _mark_idx(words, mark)
-        lines, _sp = _flow(probe, body, fB, maxw, 8)
-        lh = int(fB.size * 1.55)
-        t_lines = wrap_text(probe, "Source: " + title, fT, maxw)[:3] if title else ["Source"]
-        h = 40 + len(t_lines) * 56 + (36 if dom else 0) + 18 + len(lines) * lh + 40
-        bg = Image.new("RGBA", (maxw + 80, h), (0, 0, 0, 0))
-        text = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-        dt = ImageDraw.Draw(text)
-        y = 30
-        for tl_ in t_lines:
-            dt.text((40, y + 44), tl_, font=fT, fill=(255, 255, 255, 255), anchor="ls")
-            y += 56
-        if dom:
-            dt.text((42, y + 26), dom.upper(), font=fG, fill=(255, 196, 60, 255), anchor="ls")
-            y += 36
-        dt.line([(42, y + 6), (maxw, y + 6)], fill=(255, 255, 255, 90), width=2)
-        y += 24
-        _draw_words(dt, lines, fB, 40, y, lh, (236, 228, 214, 255))
-        runs = _runs_of(lines, idx, 40, y, lh, fB.size)
-        card = SrcCard(bg, text, runs, _hl_band)
-    elif style == "paper":
-        fT, fB = font_for("A", 27, "serif"), font_for("A", 25, "serif")
-        maxw = 580
-        body = _fit_text(probe, body, mark, fB, maxw, 7)
-        words = body.split()
-        idx = _mark_idx(words, mark)
-        lines, _sp = _flow(probe, body, fB, maxw, 8)
-        lh = int(fB.size * 1.62)
-        t_lines = wrap_text(probe, "Source: " + title, fT, maxw)[:3] if title else ["Source"]
-        ph = 56 + len(t_lines) * 36 + 34 + len(lines) * lh + 52
-        pw = maxw + 100 + 200  # the right margin is kept free for the clipped photo
-        paper = _paper(pw, ph, seed=len(body))
-        paper.putalpha(_torn_mask(pw, ph, 7, 9, seed=len(title) + 3))
-        bg = _with_shadow(paper)
-        text = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-        dt = ImageDraw.Draw(text)
-        ox, oy = 26 + 50, 26 + 40
-        y = oy
-        for tl_ in t_lines:
-            dt.text((ox, y + 28), tl_, font=fT, fill=(60, 42, 26, 255), anchor="ls")
-            y += 36
-        dt.line([(ox, y + 6), (ox + maxw, y + 6)], fill=(196, 30, 40, 255), width=3)
-        y += 30
-        _draw_words(dt, lines, fB, ox, y, lh, (48, 36, 28, 255))
-        runs = _runs_of(lines, idx, ox, y, lh, fB.size, 5)
-        ex = None
-        if runs:
-            r0 = max(runs, key=lambda r: r[2] - r[0]) if len(runs) > 1 else runs[0]
-            if (r0[2] - r0[0]) < 300:
-                ex = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-                ImageDraw.Draw(ex).ellipse([r0[0] - 12, r0[1] - 5, r0[2] + 12, r0[3] + 5], outline=(210, 28, 38, 255), width=4)
-                ex = ex.rotate(-2, resample=Image.BICUBIC, center=((r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2))
-        card = SrcCard(bg, text, runs, _hl_marker, extra=ex, rot=-2.4)
-    elif style in ("strip", "box"):  # the reference's most common card: small, at the lower left, ~58% of the width
-        fH, fB = font_for("A", 19, "cond"), font_for("A", 21, "serif")
-        maxw = 640 if style == "strip" else 600
-        body = _fit_text(probe, body, mark, fB, maxw, 3)
-        words = body.split()
-        idx = _mark_idx(words, mark)
-        lines, _sp = _flow(probe, body, fB, maxw, 3)
-        lh = int(fB.size * 1.5)
-        head = "SOURCE: " + (title or "").upper()
-        while len(head) > 12 and probe.textlength(head, font=fH) > maxw:  # the header must fit inside the card
-            head = head[:-4].rstrip() + "..."
-        ph = 26 + 30 + len(lines) * lh + 24
-        pw = maxw + 70
-        if style == "strip":
-            paper = _paper(pw, ph, seed=len(body))
-            paper.putalpha(_torn_mask(pw, ph, 5, 8, seed=len(title) + 1))
-            bg = _with_shadow(paper, (4, 6), 7, 0.5, 16)
-            ox, oy, hc, bc = 16 + 36, 16 + 20, (122, 20, 26, 255), (44, 34, 28, 255)
-        else:
-            bg = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-            ImageDraw.Draw(bg).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=10, fill=(8, 8, 12, 178))
-            ImageDraw.Draw(bg).rectangle([0, 8, 5, ph - 8], fill=(214, 28, 40, 255))
-            ox, oy, hc, bc = 26, 18, (255, 208, 70, 255), (240, 236, 228, 255)
-        text = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-        dt = ImageDraw.Draw(text)
-        dt.text((ox, oy + 20), head, font=fH, fill=hc, anchor="ls")
-        y = oy + 30
-        _draw_words(dt, lines, fB, ox, y, lh, bc)
-        runs = _runs_of(lines, idx, ox, y, lh, fB.size, 4)
-        card = SrcCard(bg, text, runs, _hl_marker if style == "strip" else _hl_underline, rot=-1.0 if style == "strip" else 0.0)
-    else:  # "doc": a document page with typewriter text and a yellow highlighter, a second page behind it
-        fT, fB, fH = font_for("A", 36, "serif"), font_for("A", 27, "type"), font_for("A", 20, "type")
-        maxw = 780
-        body = _fit_text(probe, body, mark, fB, maxw, 8)
-        words = body.split()
-        idx = _mark_idx(words, mark)
-        lines, _sp = _flow(probe, body, fB, maxw, 9)
-        lh = int(fB.size * 1.6)
-        t_lines = wrap_text(probe, title, fT, maxw)[:2] if title else []
-        ph = 54 + (30 if dom else 0) + len(t_lines) * 46 + 26 + len(lines) * lh + 50
-        pw = maxw + 120
-        page = _paper(pw, ph, base=(240, 238, 230), seed=len(body) + 5, grain=6)
-        page.putalpha(Image.new("L", (pw, ph), 255))
-        back = _paper(pw, ph, base=(226, 224, 214), seed=7, grain=6)
-        bd = ImageDraw.Draw(back)
-        for yy in range(50, ph - 30, 26):
-            bd.rectangle([60, yy, 60 + int((pw - 120) * (0.55 + 0.4 * ((yy * 37) % 10) / 10)), yy + 9], fill=(150, 150, 146, 255))
-        back = _with_shadow(back.rotate(4.2, expand=True, resample=Image.BICUBIC, fillcolor=(0, 0, 0, 0)), pad=10)
-        pg = _with_shadow(page, pad=20)
-        sz = (pg.width + 90, pg.height + 60)
-        bg = Image.new("RGBA", sz, (0, 0, 0, 0))
-        bg.alpha_composite(back, (sz[0] - back.width, sz[1] - back.height - 6))
-        bg.alpha_composite(pg, (10, 22))
-        text = Image.new("RGBA", sz, (0, 0, 0, 0))
-        dt = ImageDraw.Draw(text)
-        ox, oy = 10 + 20 + 60, 22 + 20 + 34
-        y = oy
-        if dom:
-            dt.text((ox, y + 16), dom.upper() + "  |  SOURCE DOCUMENT", font=fH, fill=(110, 108, 100, 255), anchor="ls")
-            y += 30
-        for tl_ in t_lines:
-            dt.text((ox, y + 34), tl_, font=fT, fill=(20, 20, 20, 255), anchor="ls")
-            y += 46
-        dt.line([(ox, y + 8), (ox + maxw, y + 8)], fill=(30, 30, 30, 200), width=2)
-        y += 26
-        _draw_words(dt, lines, fB, ox, y, lh, (34, 34, 34, 255))
-        runs = _runs_of(lines, idx, ox, y, lh, fB.size, 4)
-        card = SrcCard(bg, text, runs, _hl_marker, rot=-1.6)
-    _CARDS[key] = card
-    return card
-
-
-_CARDS = {}
-
-
-def _dim(fr, k):
-    if k <= 0.01:
-        return
-    b = _BLACK.get(fr.size)
-    if b is None:
-        b = _BLACK[fr.size] = Image.new("RGB", fr.size, (0, 0, 0))
-    fr.paste(Image.blend(fr, b, min(0.9, k)))
-
-
-def draw_note(fr, ps, tl, ov, t0, t1, a):
-    _rv = cl((tl - t0 - 0.15) / 1.3)  # reference: the text of a card is typed in line after line within ~1.3 s, then stays
-    it = ov.get("it") or {}
-    style = it.get("style") or "banner"
-    body = it.get("text") if it else ov.get("text", "").rpartition("|")[0]
-    body = body or ""
-    if not body:
-        style = "banner"  # reference-only card: the real source name and a one-line note
-        body = "The facts in this part of the video are based on this source."
-    title, dom = it.get("sub") or "", it.get("dom") or ""
-    if it.get("center") and it.get("text"):  # ninth round: the real article line, big, in the middle; nothing dims the picture; overlay cards live below it
-        if style not in ("paper", "doc"):
-            style = "paper"
-        card = build_card(style, body, title, dom, it.get("mark") or "")
-        qin = e_out(cl((tl - t0) / 0.6))
-        qout = 1 - e_out(cl((tl - (t1 - 0.45)) / 0.4))
-        pp_ = e_out(cl((tl - t0 - 0.35) / 1.0))
-        spr = card.frame(pp_, cl((pp_ - 0.8) / 0.2), _rv) if style == "paper" else card.frame(pp_, 0.0, _rv)
-        box_h = 405 if it.get("with_ov") else 600
-        sk = min(1.0, W * 0.64 / spr.width, box_h / spr.height)
-        if sk < 0.999:
-            spr = spr.resize((max(2, int(spr.width * sk)), max(2, int(spr.height * sk))), Image.LANCZOS)
-        cy = 24 + box_h / 2 if it.get("with_ov") else H * 0.5 - 10
-        put(fr, spr, W / 2, cy + (1 - min(qin, qout)) * 36, 1.0, min(qin, qout))
-        return
-    card = build_card(style, body, title, dom, (it.get("mark") or ov.get("mark", "")) if it.get("text") else "")
-    p = e_out(cl((tl - t0 - 0.55) / 1.15))
-    q = e_out(cl((tl - t0) / 0.55))
-    if style == "banner":
-        spr = card.frame(p, 0.0, _rv)
-        put(fr, spr, W / 2, H - spr.height / 2 + (1 - q) * spr.height * 0.3, 1.0, a)
-    elif style in ("strip", "box"):  # slides in from the left, slides out again; the rest of the picture stays free
-        # reference (0:02-0:03 and 0:09): a grey torn-paper shape appears first, the card RISES into it from the lower left, tilted, and settles;
-        # at the end it is torn away down-left (tilting more) and the grey shape is left behind for a moment
-        spr = card.frame(e_out(cl((tl - t0 - 0.45) / 1.0)), 0.0, _rv)
-        bx, by = 30 + spr.width / 2, H - 30 - spr.height / 2
-        qin = e_out(cl((tl - t0 - 0.12) / 0.5))
-        fall = cl((tl - (t1 - 0.45)) / 0.38) ** 2
-        grey_a = 0.8 * cl((tl - t0) / 0.1) * (1 - cl((tl - t0 - 0.5) / 0.25)) + 0.8 * cl((tl - (t1 - 0.4)) / 0.1) * (1 - cl((tl - (t1 - 0.02)) / 0.3))
-        if grey_a > 0.01:
-            sil = Image.new("RGBA", spr.size, (176, 176, 176, 255))
-            sil.putalpha(spr.convert("RGBA").split()[-1])
-            put(fr, sil, bx, by, 1.0, min(1.0, grey_a))
-        if qin > 0.01 and fall < 0.999:
-            ang = -7 * (1 - qin) + 16 * fall
-            rs = spr.convert("RGBA").rotate(ang, resample=Image.BICUBIC, expand=True)
-            cx_ = bx - (1 - qin) * spr.width * 0.30 - fall * spr.width * 0.7
-            cy_ = by + (1 - qin) * spr.height * 1.5 + fall * H * 0.45
-            put(fr, rs, cx_, cy_, 1.0, min(1.0, qin * 2.2) * (1 - 0.5 * fall))
-    elif style == "paper":
-        qin = e_out(cl((tl - t0) / 0.85))  # the paper UNROLLS from the top ... and rolls back up at the end
-        qout = 1 - e_out(cl((tl - (t1 - 0.65)) / 0.6))
-        qr = min(qin, qout)
-        _dim(fr, 0.52 * min(1.0, qr * 2.5))
-        p = e_out(cl((tl - t0 - 0.9) / 1.15))
-        spr = card.frame(p, cl((p - 0.8) / 0.2), _rv)
-        put_roll(fr, spr, W / 2, H * 0.5, qr, 1.0, (232, 222, 196))
-        ph_ = ps.get("img")
-        if ph_ is not None and qr > 0.97:  # polaroid of the current picture drops into the free margin of the card, like a clipped photo
-            pol = _polaroid(ph_)
-            qq = e_back((tl - t0 - 0.9) / 0.55)
-            put(fr, pol, W / 2 + spr.width * 0.5 - 128, H * 0.5 - spr.height * 0.10 - (1 - cl(qq)) * 360, 0.62 + 0.38 * cl(qq), cl((qout - 0.9) * 10))
-    elif style == "dark":
-        _dim(fr, 0.66 * a)
-        spr = card.frame(p, 0.0, _rv)
-        side = ov.get("side") or "right"
-        cx = W * (0.30 if side == "left" else 0.70)
-        put(fr, spr, min(max(cx, spr.width / 2 + 24), W - spr.width / 2 - 24), H * 0.5 + (1 - q) * 30, 1.0, a)
-    else:  # document page: also rolls out / in
-        qin = e_out(cl((tl - t0) / 0.85))
-        qout = 1 - e_out(cl((tl - (t1 - 0.65)) / 0.6))
-        qr = min(qin, qout)
-        _dim(fr, 0.6 * min(1.0, qr * 2.5))
-        p = e_out(cl((tl - t0 - 0.9) / 1.15))
-        spr = card.frame(p, 0.0, _rv)
-        push = 1.0 + 0.05 * cl((tl - t0) / max(1.0, t1 - t0))
-        fit = min(1.0, (W - 60) / spr.width, (H - 30) / spr.height)
-        put_roll(fr, spr, W / 2, H * 0.5, qr, push * fit, (236, 234, 224))
-
-
-def _polaroid(img, w=250, h=300):
-    key = ("pol", id(img))
-    if key in _CARDS:
-        return _CARDS[key]
-    ph = ImageOps.fit(img.convert("RGB"), (w, h), centering=(0.5, 0.38))
-    fr = Image.new("RGBA", (w + 24, h + 52), (250, 248, 242, 255))
-    fr.paste(ph, (12, 12))
-    fr = _with_shadow(fr, (5, 8), 8, 0.5, 16)
-    tp = _tape()
-    fr.alpha_composite(tp, (fr.width // 2 - tp.width // 2, 2))
-    out = fr.rotate(5, expand=True, resample=Image.BICUBIC)
-    _CARDS[key] = out
-    return out
-
-
-# ---- year slider (ticks slide in, label sits above the pointer dot)
-def _tick_step(y):
-    return 1 if y >= 2000 else 2 if y >= 1900 else 5 if y >= 1800 else 10 if y >= 1500 else 50 if y >= 1000 else 100
-
-
-def draw_timeline(fr, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    y = it.get("year_num")
-    label = ov.get("text") or ""
-    sc_ = it.get("year_num")
-    step = _tick_step(int(y))
-    frac = 0.0
-    if it.get("month"):
-        try:
-            frac = (int(it["month"]) - 0.5) / 12.0
-        except Exception:  # noqa
-            frac = 0.0
-    target = float(y) + frac
-    spacing = 215.0
-    s = 1.0 if it.get("carry") else e_out(cl((tl - t0) / 1.2))
-    cur = target - (1 - s) * 3.3 * step
-    base_y = H - 62
-    g = _TL_SCRIM.get("g")
-    if g is None:
-        gh = 230
-        gr = Image.new("RGBA", (W, gh), (0, 0, 0, 255))
-        gr.putalpha(Image.linear_gradient("L").resize((W, gh)).point(lambda v: int(v * 0.72)))
-        g = _TL_SCRIM["g"] = gr
-    put(fr, g, W / 2, H - g.height / 2, 1.0, a)
-    ov_im = Image.new("RGBA", (W, 150), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ov_im)
-    cy = 100
-    d.line([(0, cy), (W, cy)], fill=(255, 255, 255, int(200 * a)), width=3)
-    first = int(math.floor((cur - 3.6 * step) / step) * step)
-    f_t = font_for("A", 30, "cond")
-    k = first
-    while k <= cur + 3.6 * step:
-        x = W / 2 + (k - cur) / step * spacing
-        edge = 1 - cl((abs(x - W / 2) - 330) / 300)
-        if 0 <= x <= W and edge > 0.02:
-            al = int(235 * a * edge)
-            d.line([(x, cy - 16), (x, cy + 16)], fill=(255, 255, 255, al), width=3)
-            txt = str(k)
-            tw_ = d.textlength(txt, font=f_t)
-            d.text((x - tw_ / 2, cy + 22), txt, font=f_t, fill=(255, 255, 255, int(220 * a * edge)))
-        k += step
-    # pointer dot + label
-    d.ellipse([W / 2 - 9, cy - 9, W / 2 + 9, cy + 9], fill=(255, 255, 255, int(255 * a)))
-    ov_im2 = ov_im
-    lab = _TL_LAB.get(label)
-    if lab is None:
-        lab = _TL_LAB[label] = text_layer(label, font_for(label, 60, "title"), fill=(255, 255, 255), stroke=2, stroke_fill=(0, 0, 0), shadow=(0, 3, 5, 0.7))
-    fr.paste(ov_im2, (0, H - 150 - 0), ov_im2)
-    la = a * cl((tl - t0 - 0.35) / 0.4)
-    put(fr, lab, W / 2, H - 150 + cy - 52 - lab.height / 2 + (1 - e_out(cl((tl - t0 - 0.35) / 0.4))) * 18, 1.0, la)
-
-
-_TL_SCRIM, _TL_LAB = {}, {}
-
-
-# ---- person name card (real photo from Wikipedia + name plate)
-def person_sprite(name, photo, sub=""):
-    key = ("person", name, sub, id(photo))
-    if key in _CARDS:
-        return _CARDS[key]
-    f = font_for(name, 56, "title")
-    lay = text_layer(name, f, fill=(255, 214, 0), shadow=(0, 3, 4, 0.7))
-    pw_ = max(lay.width + 80, 300)
-    ph_ = lay.height + 26
-    plate = Image.new("RGBA", (pw_, ph_), (0, 0, 0, 0))
-    gr = Image.composite(Image.new("RGB", (pw_, ph_), (10, 40, 150)), Image.new("RGB", (pw_, ph_), (38, 120, 255)), Image.linear_gradient("L").resize((pw_, ph_)))
-    pm = Image.new("L", (pw_, ph_), 0)
-    ImageDraw.Draw(pm).polygon([(22, 0), (pw_, 0), (pw_ - 22, ph_), (0, ph_)], fill=255)
-    plate.paste(gr, (0, 0), pm)
-    plate.alpha_composite(lay, ((pw_ - lay.width) // 2, (ph_ - lay.height) // 2))
-    if photo is not None:
-        phw, phh = 300, 360
-        im = ImageOps.fit(photo.convert("RGB"), (phw, phh), centering=(0.5, 0.25))
-        card = Image.new("RGBA", (phw + 12, phh + 12), (255, 255, 255, 255))
-        card.paste(im, (6, 6))
-        out = Image.new("RGBA", (max(card.width, pw_), card.height + ph_ // 2), (0, 0, 0, 0))
-        out.alpha_composite(card, (0, 0))
-        out.alpha_composite(plate, (out.width - pw_, card.height - ph_ // 2))
-    else:
-        out = plate
-    out = _with_shadow(out, (5, 8), 9, 0.55, 18)
-    _CARDS[key] = out
-    return out
-
-
-def draw_person(fr, ps, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    photo = it.get("photo_img")
-    spr = person_sprite(ov.get("text") or "", photo, "")
-    cx, cy = ov_spot(ps, spr, [(W - 50 - spr.width / 2, H - 60 - spr.height / 2), (50 + spr.width / 2, H - 60 - spr.height / 2),
-                                (W - 50 - spr.width / 2, 60 + spr.height / 2)])
-    q = e_back((tl - t0) / 0.5)
-    cx += (1 - cl(q)) * (400 if cx > W / 2 else -400)
-    put(fr, spr, cx, cy, 1.0, a)
-
-
-# ---- big red stat text ("3 MONTHS")
-# ---- round pop-ups with a red cross / green tick
-def _circle_sprite(img, d_=230):
-    c = ImageOps.fit(img.convert("RGB"), (d_, d_), centering=(0.5, 0.4))
-    m = rounded_mask((d_, d_), d_ // 2)
-    out = Image.new("RGBA", (d_ + 28, d_ + 28), (0, 0, 0, 0))
-    sh = Image.new("RGBA", out.size, (0, 0, 0, 255))
-    sh.putalpha(Image.new("L", out.size, 0))
-    a_ = Image.new("L", out.size, 0)
-    a_.paste(m, (14 + 4, 14 + 8))
-    sh.putalpha(a_.filter(ImageFilter.GaussianBlur(8)).point(lambda v: int(v * 0.6)))
-    out.alpha_composite(sh)
-    ring = Image.new("RGBA", (d_ + 10, d_ + 10), (0, 0, 0, 0))
-    ImageDraw.Draw(ring).ellipse([0, 0, d_ + 9, d_ + 9], fill=(255, 255, 255, 255))
-    out.alpha_composite(ring, (9, 9))
-    cc = c.convert("RGBA")
-    cc.putalpha(m)
-    out.alpha_composite(cc, (14, 14))
-    return out
-
-
-def _mark_overlay(kind, size, prog):
-    """Red cross (two strokes drawn one after another) or green tick, with a white outline, on a transparent square."""
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    lw = max(8, size // 16)
-    if kind == "cross":
-        a1, b1, a2, b2 = (size * 0.2, size * 0.2), (size * 0.8, size * 0.8), (size * 0.8, size * 0.2), (size * 0.2, size * 0.8)
-        p1, p2 = cl(prog * 2), cl(prog * 2 - 1)
-        for (pa, pb, pp) in ((a1, b1, p1), (a2, b2, p2)):
-            if pp > 0:
-                e = (pa[0] + (pb[0] - pa[0]) * pp, pa[1] + (pb[1] - pa[1]) * pp)
-                d.line([pa, e], fill=(255, 255, 255, 255), width=lw + 6)
-        for (pa, pb, pp) in ((a1, b1, p1), (a2, b2, p2)):
-            if pp > 0:
-                e = (pa[0] + (pb[0] - pa[0]) * pp, pa[1] + (pb[1] - pa[1]) * pp)
-                d.line([pa, e], fill=(228, 28, 38, 255), width=lw)
-    else:
-        pts = [(size * 0.2, size * 0.54), (size * 0.42, size * 0.76), (size * 0.82, size * 0.26)]
-        p1, p2 = cl(prog * 2), cl(prog * 2 - 1)
-        segs = []
-        if p1 > 0:
-            segs.append((pts[0], (pts[0][0] + (pts[1][0] - pts[0][0]) * p1, pts[0][1] + (pts[1][1] - pts[0][1]) * p1)))
-        if p2 > 0:
-            segs.append((pts[1], (pts[1][0] + (pts[2][0] - pts[1][0]) * p2, pts[1][1] + (pts[2][1] - pts[1][1]) * p2)))
-        for s_ in segs:
-            d.line(list(s_), fill=(255, 255, 255, 255), width=lw + 6)
-        for s_ in segs:
-            d.line(list(s_), fill=(36, 190, 84, 255), width=lw)
-    return im
-
-
-def draw_verdict(fr, ps, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    circles = it.get("circles") or []
-    n = len(circles)
-    if not n:
-        return
-    side = ov.get("side") or "right"
-    cx0 = W * (0.27 if side == "left" else 0.73)
-    d_ = 250 if n == 1 else 220
-    if n == 3:
-        pos = [(-0.58, -0.56), (0.58, -0.56), (0.0, 0.58)]
-    elif n == 2:
-        pos = [(-0.58, 0.0), (0.58, 0.0)]
-    else:
-        pos = [(0.0, 0.0)]
-    for k, cdef in enumerate(circles[:3]):
-        img = cdef.get("img")
-        if img is None:
-            img = ps.get("img")
-            if img is None:
-                continue
-            fx = (0.25, 0.75, 0.5)[k % 3]
-            img = img.crop((int(img.width * max(0, fx - 0.25)), int(img.height * 0.15), int(img.width * min(1, fx + 0.25)), int(img.height * 0.85)))
-        key = ("circ", id(img), d_)
-        spr = _CARDS.get(key)
-        if spr is None:
-            spr = _CARDS[key] = _circle_sprite(img, d_)
-        tk = t0 + 0.12 + k * 0.22
-        q = e_back((tl - tk) / 0.42)
-        if tl < tk:
-            continue
-        cx = cx0 + pos[k][0] * (d_ + 30) * 1.0
-        cy = H * 0.5 + pos[k][1] * (d_ + 30) * 0.95
-        sw = (-1 if side == "left" else 1)
-        put(fr, spr, cx, cy, 0.2 + 0.8 * cl(q), a)
-        pm = cl((tl - tk - 0.45) / 0.5)
-        if pm > 0:
-            mk = _mark_overlay(cdef.get("mark", "cross"), int(d_ * 1.02), pm)
-            put(fr, mk, cx, cy, 1.0, a)
-        lab = cdef.get("label")
-        if lab and tl > tk + 0.2:
-            ll = _TL_LAB.get(("v", lab))
-            if ll is None:
-                ll = _TL_LAB[("v", lab)] = text_layer(lab, font_for(lab, 36, "title"), fill=(255, 255, 255), stroke=2, stroke_fill=(0, 0, 0), shadow=(0, 2, 4, 0.8))
-            put(fr, ll, cx, cy + d_ / 2 + 26, 1.0, a * cl((tl - tk - 0.2) / 0.3))
-
-
-# =========================================================================== TECHNIQUES v4: measuring, question mark, magnifier lens, before/after slider, comparison panel,
-# VOX-style marker annotations, animated charts, multi-event timeline, highlight bar and the Vox paper-collage frame.  (Never remove: see PERMANENT_TECHNIQUES)
-NEW_KINDS = ("measure", "qmark", "lens", "beforeafter", "compare", "mark", "chart", "tline", "hl", "sidelabel", "bigtext", "tab", "glow", "desk")
-VOX_CHART_COLS = [(0, 150, 170), (236, 84, 64), (58, 98, 200), (240, 160, 30), (112, 176, 66), (146, 86, 188)]
-HL_COLS = [((255, 64, 120), (255, 255, 255)), ((0, 190, 220), (10, 14, 24)), ((150, 226, 60), (10, 14, 24)), ((255, 255, 255), (10, 14, 24))]
-_VX = {}
-_VXN = [0]
-
-
-def _subj(sh):
-    try:
-        if "subj" not in sh:
-            sh["subj"] = subject_center(sh["img"]) if sh.get("img") is not None else (0.5, 0.5)
-        return sh["subj"]
-    except Exception:  # noqa
-        return (0.5, 0.5)
-
-
-# ---- measuring screen: dimension line with end caps, ruler ticks and a value label
-# ---- question marks that pop up around the subject
-# ---- magnifier lens over the subject
-def _lens_sprite(R):
-    key = ("lens", R)
-    if key in _VX:
-        return _VX[key]
-    S = int(R * 3.0)
-    sp = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(sp)
-    c = S // 2 - int(R * 0.35)
-    ang = math.radians(48)
-    hx, hy = c + math.cos(ang) * R * 1.0, c + math.sin(ang) * R * 1.0
-    ex, ey = c + math.cos(ang) * R * 1.95, c + math.sin(ang) * R * 1.95
-    # reference look: NO handle - a round window on the detail with a thin white ring
-    d.ellipse([c - R - 6, c - R - 6, c + R + 6, c + R + 6], fill=(250, 250, 250, 255))
-    d.ellipse([c - R + 1, c - R + 1, c + R - 1, c + R - 1], fill=(0, 0, 0, 0))
-    _VX[key] = (sp, c)
-    return _VX[key]
-
-
-def draw_lens(fr, sh, tl, t0, t1, a, ov):
-    it = ov.get("it") or {}
-    sx, sy = _subj(sh)
-    fx, fy = it.get("fx"), it.get("fy")
-    fx = sx if fx is None else fx
-    fy = sy if fy is None else fy
-    R = 140  # reference: the round window is about 22% of the frame width
-    cx = min(max(fx * W + 14 * math.sin(tl * 1.7), R + 20), W - R - 40)
-    cy = min(max(fy * H + 9 * math.cos(tl * 1.3), R + 20), H - R - 90)
-    q = e_back(cl((tl - t0) / 0.5))
-    z = 2.2
-    src = fr.copy()
-    bw = int(2 * R / z)
-    box = (int(cx - bw / 2), int(cy - bw / 2), int(cx + bw / 2), int(cy + bw / 2))
-    zoomed = src.crop(box).resize((2 * R, 2 * R), Image.BICUBIC).filter(ImageFilter.UnsharpMask(radius=1.4, percent=60, threshold=2))
-    m = Image.new("L", (2 * R, 2 * R), 0)
-    ImageDraw.Draw(m).ellipse([0, 0, 2 * R - 1, 2 * R - 1], fill=255)
-    glass = zoomed.convert("RGBA")
-    hi = Image.new("RGBA", glass.size, (0, 0, 0, 0))
-    ImageDraw.Draw(hi).arc([R * 0.22, R * 0.22, R * 1.78, R * 1.78], 200, 280, fill=(255, 255, 255, 120), width=int(R * 0.09))
-    glass.alpha_composite(hi)
-    glass.putalpha(m)
-    sp, c = _lens_sprite(R)
-    lay = sp.copy()
-    lay.alpha_composite(glass, (c - R, c - R))
-    sh_ = Image.new("RGBA", lay.size, (0, 0, 0, 0))
-    ImageDraw.Draw(sh_).ellipse([c - R + 8, c - R + 14, c + R + 8, c + R + 14], fill=(0, 0, 0, 120))
-    base = Image.new("RGBA", fr.size, (0, 0, 0, 0))
-    off = (int(cx - c), int(cy - c))
-    lay_full = Image.new("RGBA", lay.size, (0, 0, 0, 0))
-    lay_full.alpha_composite(sh_.filter(ImageFilter.GaussianBlur(10)))
-    lay_full.alpha_composite(lay)
-    put(fr, lay_full, cx + (lay.width / 2 - c), cy + (lay.height / 2 - c), 0.35 + 0.65 * cl(q), a)
-
-
-# ---- before / after slider (the picture on screen = BEFORE, the second real picture = AFTER)
-# ---- comparison panel (two things, up to 3 rows with growing bars)
-# ---- Vox marker annotation: hand-drawn circle / underline / arrow with a handwritten label
-# ---- animated chart (bars grow / line is drawn); numbers are only those the narrator says
-# ---- multi-event timeline strip at the bottom
-# ---- highlight bar: the key claim, marker-swiped
-# ---- the Vox paper-collage frame: the picture becomes a tilted, taped photo on coloured paper while a chart / timeline / highlight is shown
-COLLAGE_KINDS = ("chart", "tline")
-POST_KINDS = {"hl", "chart", "tline", "compare"}
-VOX_BG = [(236, 196, 92), (84, 184, 190), (240, 120, 96), (126, 164, 220), (246, 232, 206)]
-
-
-ON_PHOTO = {"lens", "beforeafter", "measure", "qmark", "mark", "explain", "action", "feature", "verdict", "sidelabel", "bigtext", "tab", "glow", "desk"}
-KW_COLS = [((236, 84, 64), (255, 255, 255)), ((0, 150, 170), (255, 255, 255)), ((58, 98, 200), (255, 255, 255)), ((250, 250, 244), (24, 26, 34)), ((240, 170, 30), (24, 26, 34))]
-
-
-# =========================================================================== reference overlays that were missing: two corner labels (NEW STYLE / OLD STYLE), big time-span text (3 MONTHS), news tab (BREAKING NEWS)
-def _lbl(text, size, fill=(255, 255, 255), stroke_fill=(0, 0, 0)):
-    key = ("lbl2", text, size, fill)
-    if key not in _VX:
-        _VX[key] = text_layer(text, font_for(text, size, "title"), fill=fill, stroke=max(2, int(size * 0.06)), stroke_fill=stroke_fill, shadow=(0, 6, 10, 0.8))
-    return _VX[key]
-
-
-def _stack(text, size, fill=(255, 255, 255)):
-    """Text of one or two words stacked on two lines (reference: NEW / STYLE, OLD / STYLE), returns a list of sprites."""
-    parts = str(text).split(None, 1)
-    return [_lbl(p_, size, fill) for p_ in parts] if parts else []
-
-
-def draw_sidelabel(fr, sh, tl, t0, t1, a, ov):
-    """Reference 9:18-9:21: two big condensed labels in the lower corners of a split picture: NEW STYLE (left) and OLD STYLE (right)."""
-    it = ov.get("it") or {}
-    pairs = [(it.get("a_hi") or it.get("text") or "", -1), (it.get("b_hi") or "", 1)]
-    q = e_back(cl((tl - t0) / 0.45))
-    out = 1 - cl((tl - (t1 - 0.35)) / 0.35)
-    size = int(H * 0.085)
-    for text, side in pairs:
-        sp = _stack(text, size)
-        if not sp:
-            continue
-        w = max(s_.width for s_ in sp)
-        h = sum(s_.height * 0.62 for s_ in sp)
-        cx = (W * 0.06 + w / 2) if side < 0 else (W * 0.94 - w / 2)
-        y = H * 0.885 - h
-        for s_ in sp:
-            put(fr, s_, cx + side * (1 - cl(q)) * 90, y + s_.height * 0.31, 0.8 + 0.2 * cl(q), a * out)
-            y += s_.height * 0.62
-
-
-def draw_bigtext(fr, sh, tl, t0, t1, a, ov):
-    """Reference 9:54: a time span or key number as big bold text, lower left (number in red, unit in white), small caption under it."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    q = e_out(cl((tl - t0) / 0.5))
-    out = 1 - cl((tl - (t1 - 0.35)) / 0.35)
-    size = int(H * 0.13)
-    parts = text.split(None, 1)
-    big = [_lbl(parts[0], size, (232, 40, 52))]
-    if len(parts) > 1:
-        big.append(_lbl(parts[1], size, (255, 255, 255)))
-    gap = -int(size * 0.06)
-    tw = sum(s_.width for s_ in big) + gap * (len(big) - 1)
-    x = W * 0.06 - (1 - q) * 160
-    cy = H * 0.80
-    for s_ in big:
-        put(fr, s_, x + s_.width / 2, cy, 1.0, a * out * q)
-        x += s_.width + gap
-    sub = str(it.get("sub") or "").strip()
-    if sub:
-        sp = _lbl(sub, int(H * 0.034), (225, 225, 225))
-        put(fr, sp, W * 0.06 - (1 - q) * 160 + sp.width / 2, cy + size * 0.74, 1.0, a * out * q)
-
-
-def _tab_sprite(text):
-    key = ("tab", text)
-    if key not in _VX:
-        size = int(H * 0.036)
-        t = text_layer(text, font_for(text, size, "title"), fill=(255, 255, 255))
-        pw, ph = t.width + int(H * 0.05), t.height + int(H * 0.03)
-        sp = Image.new("RGBA", (pw + int(H * 0.03), ph), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sp)
-        d.rectangle([0, 0, int(H * 0.03), ph], fill=(214, 28, 44, 255))
-        d.rectangle([int(H * 0.03), 0, sp.width, ph], fill=(18, 18, 20, 235))
-        sp.alpha_composite(t, (int(H * 0.03) + int(H * 0.025), (ph - t.height) // 2))
-        _VX[key] = sp
-    return _VX[key]
-
-
-def draw_tab(fr, sh, tl, t0, t1, a, ov):
-    """Reference 9:57: a dark news tab (BREAKING NEWS) slides in at the right edge when the narrator talks about a newspaper / news report."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "BREAKING NEWS")
-    sp = _tab_sprite(text)
-    q = e_out(cl((tl - t0) / 0.35))
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    put(fr, sp, W - sp.width / 2 - 24 + (1 - q) * (sp.width + 40), H * 0.14, 1.0, a * out)
-
-
-# ---- reference overlays, part 2: coloured glow around a revered / dangerous person (489s, 6:00) and the research DESK collage (3:09-3:15)
-try:
-    import cv2 as _cv2
-except Exception:  # noqa
-    _cv2 = None
-
-
-def _subject_mask(img, cx):
-    """Soft mask of the main person (GrabCut on a picture 4x smaller, recomputed every ~0.3 s while the camera moves). None when OpenCV is missing or the result is not plausible."""
-    if _cv2 is None:
-        return None
-    np = _np()
-    w, h = W // 4, H // 4
-    arr = np.asarray(img.convert("RGB").resize((w, h), Image.BILINEAR))[:, :, ::-1].copy()
-    x0 = int(max(1, (cx - 0.25) * w))
-    x1 = int(min(w - 2, (cx + 0.25) * w))
-    mask = np.zeros((h, w), np.uint8)
-    try:
-        _cv2.grabCut(arr, mask, (x0, int(0.02 * h), max(8, x1 - x0), int(0.96 * h)), np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64), 2, _cv2.GC_INIT_WITH_RECT)
-    except Exception:  # noqa
-        return None
-    m = ((mask == _cv2.GC_FGD) | (mask == _cv2.GC_PR_FGD)).astype(np.uint8)
-    n, lab, stats, _c = _cv2.connectedComponentsWithStats(m)
-    if n > 1:
-        m = (lab == 1 + int(np.argmax(stats[1:, _cv2.CC_STAT_AREA]))).astype(np.uint8)
-    if not (0.04 < float(m.mean()) < 0.7):
-        return None
-    mm = _cv2.resize(m.astype(np.float32), (W, H), interpolation=_cv2.INTER_LINEAR)
-    return _cv2.GaussianBlur(mm, (0, 0), 3.0)
-
-
-def draw_glow(fr, sh, tl, t0, t1, a, ov):
-    """Reference 8:09 (yellow-green aura around the revered man), 6:00 (red) and 0:36 (thin red outline of a cut-out person): light that follows the person's REAL edge
-    (GrabCut mask). Without OpenCV it is a soft ring around the subject position."""
-    it = ov.get("it") or {}
-    tone = str(it.get("tone") or "holy")
-    col = {"holy": (190, 232, 60), "danger": (238, 40, 40), "cold": (60, 176, 206), "rim": (235, 36, 40)}.get(tone, (190, 232, 60))
-    q = e_out(cl((tl - t0) / 0.55)) * (1 - cl((tl - (t1 - 0.5)) / 0.5)) * a
-    if q <= 0.01:
-        return
-    np = _np()
-    cx, cy = _subj(sh)
-    ck = int((tl - t0) * 10) // 3
-    cache = _VX.setdefault(("gcm", id(ov)), {})
-    if cache.get("k") != ck:
-        cache["k"] = ck
-        cache["m"] = _subject_mask(fr, cx)
-    mm = cache.get("m")
-    arr = np.asarray(fr).astype(np.float32)
-    if mm is not None:
-        if tone == "rim":  # thin outline right at the edge
-            outer = np.clip(_cv2.GaussianBlur(mm, (0, 0), 1.6) * 3.0, 0, 1) * (1 - np.clip(mm * 1.15, 0, 1))
-            lightm = outer ** 0.7
-        else:  # aura: strongest next to the edge, fading outwards, never on the person
-            lightm = np.clip(_cv2.GaussianBlur(mm, (0, 0), 30) * 2.7 - mm * 1.7, 0, 1)
-        add = lightm[..., None] * np.array(col, np.float32) * (0.95 if tone == "rim" else 0.85) * q
-    else:
-        key = ("glow", W, H, round(cx, 2), round(cy, 2))
-        if key not in _VX:
-            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-            r = np.sqrt(((xx - cx * W) / (W * 0.20)) ** 2 + ((yy - cy * H) / (H * 0.46)) ** 2)
-            _VX[key] = np.exp(-((r - 1.0) / 0.34) ** 2).astype(np.float32)
-        add = _VX[key][..., None] * np.array(col, np.float32) * 0.8 * q
-    out = 255 - (255 - arr) * (255 - add) / 255  # screen blend
-    fr.paste(Image.fromarray(out.clip(0, 255).astype(np.uint8)))
-
-
-def _desk_assets():
-    key = ("desk", W, H)
-    if key in _VX:
-        return _VX[key]
-    np = _np()
-    rng = np.random.default_rng(3)
-    base = np.zeros((H, W, 3), np.float32)
-    ph = H // 6 + 1
-    for p in range(7):
-        base[p * ph:(p + 1) * ph] = np.array([84, 54, 32], np.float32) * rng.uniform(0.8, 1.12)
-    phase = rng.uniform(0, 6.28, (H, 1)).astype(np.float32)
-    base += (np.sin(np.arange(W)[None, :] / (W / 55.0) + phase) * 7)[..., None]
-    base += rng.normal(0, 3.5, (H, W, 1)).astype(np.float32)
-    for p in range(1, 7):
-        base[max(0, p * ph - 1):p * ph + 1] *= 0.42
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    base *= (1 - 0.6 * (((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) * 2.3))[..., None]
-    wood = Image.fromarray(base.clip(0, 255).astype(np.uint8), "RGB")
-
-    def paper(w, h, seed):
-        im = Image.new("RGBA", (w, h), (244, 240, 229, 255))
-        d = ImageDraw.Draw(im)
-        r = random.Random(seed)
-        d.rectangle([int(w * 0.10), int(h * 0.06), int(w * 0.78), int(h * 0.06) + max(3, int(h * 0.014))], fill=(50, 50, 50, 255))
-        y = int(h * 0.12)
-        while y < h * 0.93:
-            x2 = int(w * (0.80 + r.random() * 0.10))
-            d.rectangle([int(w * 0.10), y, x2, y + max(2, int(h * 0.010))], fill=(118, 118, 118, 255))
-            if r.random() < 0.16:
-                d.rectangle([int(w * 0.10), y - 2, int(w * 0.10) + int((x2 - w * 0.10) * 0.7), y + max(4, int(h * 0.016))], fill=(255, 232, 70, 130))
-            if r.random() < 0.10:
-                d.line([(int(w * 0.10), y + int(h * 0.02)), (int(w * 0.10) + int((x2 - w * 0.10) * 0.5), y + int(h * 0.02))], fill=(210, 40, 50, 255), width=2)
-            y += int(h * 0.033)
-        return im
-    pw, phh = int(W * 0.25), int(H * 0.66)
-    a_ = {"wood": wood, "p1": paper(pw, phh, 1), "p2": paper(pw, phh, 2)}
-    _VX[key] = a_
-    return a_
-
-
-def _desk_polaroid(img, w):
-    h = int(w * 1.0)
-    pad, bot = int(w * 0.06), int(w * 0.22)
-    sp = Image.new("RGBA", (w + 2 * pad, h + pad + bot), (246, 244, 238, 255))
-    sp.paste(img.convert("RGB").resize((w, h), Image.BILINEAR), (pad, pad))
-    return sp
-
-
-def draw_desk(fr, sh, tl, t0, t1, a, ov):
-    """Reference 3:09-3:15: the research desk - dark wooden table, two printed pages and two photos lying on it. The pages slide in, the photos drop onto the table."""
-    A_ = _desk_assets()
-    q = e_out(cl((tl - t0) / 0.6))
-    out = cl((tl - (t1 - 0.45)) / 0.45)
-    bg_a = min(1.0, (tl - t0) / 0.3) * (1 - out) * a
-    if bg_a <= 0.01:
-        return
-    src = fr.copy()
-    fr.paste(Image.blend(src, A_["wood"], cl(bg_a)))
-    ex = out * W * 0.4  # leaving: everything slides out to the right
-    for sp, fx, fy, ang, dl in ((A_["p2"], 0.74, 0.50, 3.0, 0.08), (A_["p1"], 0.58, 0.52, -4.0, 0.0)):
-        qq = e_out(cl((tl - t0 - dl) / 0.6))
-        r_ = sp.rotate(ang + (1 - qq) * 9, resample=Image.BICUBIC, expand=True)
-        put(fr, r_, W * fx + (1 - qq) * W * 0.45 + ex, H * fy + (1 - qq) * H * 0.2, 1.0, min(1.0, qq * 1.6) * (1 - out))
-    for (x0, x1), fx, fy, ang, dl in (((0.0, 0.5), 0.17, 0.30, -8.0, 0.35), ((0.5, 1.0), 0.15, 0.70, 6.0, 0.5)):
-        qq = e_out(cl((tl - t0 - dl) / 0.35))
-        if qq <= 0.01:
-            continue
-        crop = src.crop((int(W * x0), int(H * 0.1), int(W * x1), int(H * 0.9)))
-        pol = _desk_polaroid(crop, int(W * 0.15)).rotate(ang, resample=Image.BICUBIC, expand=True)
-        put(fr, pol, W * fx - ex, H * fy, 1.0 + (1 - qq) * 0.18, qq * (1 - out))
-
-
-def draw_new_kind(fr, sh, tl, t0, t1, a, ov):
-    k = ov["kind"]
-    try:
-        {"lens": draw_lens, "sidelabel": draw_sidelabel, "bigtext": draw_bigtext, "tab": draw_tab, "glow": draw_glow, "desk": draw_desk}[k](fr, sh, tl, t0, t1, a, ov)
-    except Exception as e:  # noqa
-        if not _VX.get("err_" + k):
-            _VX["err_" + k] = 1
-            log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:100]}")
-
-
-
-def draw_v2(fr, sh, tl, ov, pal, t0, t1):
-    """Draws the v2 item kinds. Returns True when it handled the item."""
-    k = ov["kind"]
-    it = ov.get("it") or {}
-    a = cl((tl - t0) * 5) * (1 - cl((tl - (t1 - 0.35)) / 0.35))
-    if k == "note" and it.get("text") and (it.get("style") in ("paper", "doc", "strip", "box")):
-        a = 1.0  # these cards move themselves in and out
-    if a <= 0.01:
-        return True
-    if k == "place":
-        draw_place(fr, tl, t0, a, ov)
-        return True
-    if k == "quote":
-        draw_quote(fr, tl, t0, a, ov)
-        return True
-    if k == "name":
-        draw_name(fr, tl, t0, a, ov, sh)
-        return True
-    if k == "note":
-        draw_note(fr, sh, tl, ov, t0, t1, a)
-        return True
-    if k == "year":
-        if it.get("year_num"):
-            draw_timeline(fr, tl, t0, t1, a, ov)
-        else:
-            draw_year_pill(fr, tl, t0, t1, a, ov)  # always at the bottom, never at the top
-        return True
-    if k == "person":
-        draw_person(fr, sh, tl, t0, t1, a, ov)
-        return True
-    if k == "verdict":
-        draw_verdict(fr, sh, tl, t0, t1, a, ov)
-        return True
-    if k in NEW_KINDS:
-        draw_new_kind(fr, sh, tl, t0, t1, a, ov)
-        return True
-    return False
-
-
-# =========================================================================== V3: guaranteed sources, auto word-detector, roll-out paper, keyframe-animated PNG
-ITEM_PRI = {"quote": 3, "note": 6, "srclist": 6, "feature": 6, "verdict": 5, "explain": 5, "action": 5, "name": 3, "person": 4, "year": 4, "stat": 3, "title": 3, "place": 3, "bubble": 2,
-            "measure": 4, "qmark": 3, "lens": 4, "beforeafter": 6, "compare": 5, "mark": 4, "chart": 6, "tline": 6, "hl": 5, "sidelabel": 5, "bigtext": 5, "tab": 3, "glow": 2, "desk": 6}
-ITEM_MIN = {"quote": 2.4, "year": 2.8, "person": 2.6, "stat": 2.0, "title": 2.0, "place": 2.4, "bubble": 2.2, "verdict": 3.4, "explain": 3.4, "srclist": 3.6, "action": 2.6, "name": 2.4, "feature": 5.0,
-            "measure": 3.0, "qmark": 2.2, "lens": 3.4, "beforeafter": 4.2, "compare": 5.0, "mark": 2.8, "chart": 5.0, "tline": 5.0, "hl": 2.8, "sidelabel": 3.0, "bigtext": 2.6, "tab": 2.2, "glow": 3.0, "desk": 4.5}
-
-
-def item_zones(it):
-    k = it["kind"]
-    if k == "note":
-        return {"B"} if (it.get("style") or "banner") == "banner" or not it.get("text") else {"FULL"}
-    if k in ("year", "place", "srclist"):
-        return {"B"}
-    if k == "bubble":
-        return {"T"}
-    if k == "sidelabel":
-        return {"SL"}  # corners: shares the screen with a source card
-    if k == "bigtext":
-        return {"BT"}
-    if k == "tab":
-        return {"TAB"}
-    return {"M"}  # person, stat, title, verdict, explain
-
-
-def item_min(it):
-    if it["kind"] == "note":
-        return 3.0 + min(3.2, len((it.get("text") or "").split()) * 0.085)  # time to actually read the card
-    return ITEM_MIN.get(it["kind"], 2.0)
-
-
-def schedule_items(items, dur):
-    """Items may share the screen when they use different areas (bottom / middle / top); a clash cuts or delays the lower-priority one, never below its minimum reading time."""
-    items.sort(key=lambda x: x["t0"])
-    placed = []
-    for b in items:
-        zb = item_zones(b["it"])
-        mb = item_min(b["it"])
-        b["t1"] = min(dur - 0.1, b["t0"] + max(mb, b["span"]))
-        ok = True
-        for _ in range(5):
-            moved = False
-            for a in placed:
-                if a["t1"] <= b["t0"] or not (zones_clash(item_zones(a["it"]), zb)):
-                    continue
-                shown = b["t0"] - a["t0"]
-                if shown >= item_min(a["it"]) or (ITEM_PRI.get(b["it"]["kind"], 1) > ITEM_PRI.get(a["it"]["kind"], 1) and shown >= 1.2):
-                    a["t1"] = b["t0"] - 0.05
-                else:
-                    nt = a["t0"] + item_min(a["it"])
-                    if nt - b["t0"] <= 3.5 and nt + mb <= dur - 0.1:
-                        b["t0"] = nt
-                        b["t1"] = min(dur - 0.1, nt + max(mb, b["span"]))
-                        moved = True
-                    else:
-                        ok = False
-                    break
-            if not ok or not moved:
-                break
-        if ok:
-            placed.append(b)
-    return placed
-
-
-def zones_clash(a, b):
-    return "FULL" in a or "FULL" in b or bool(a & b)
-
-
-# ---------------------------------------------------------------- guaranteed sources
-SRC_REFS = []  # reference-only entries {"title","dom","url"} when no page text could be read
-
-
-def _src_refs():
-    refs = []
-    for x in SRC_LIST:
-        refs.append({"title": pretty_source(x["title"])[:90], "dom": "", "url": x["url"]})
-    if not refs:
-        for g in GROUND_SRC[:6]:
-            t = pretty_source(g.get("title") or "")
-            if t and t != "Web source":
-                refs.append({"title": t[:90], "dom": "", "url": g.get("uri", "")})
-    return refs
 
 
 def ensure_sources(topic, story=""):
@@ -6652,1220 +2948,6 @@ def ensure_sources(topic, story=""):
     log(f"sources after guarantee step: {len(SRC_LIST)} pages, {len(SRC_PARAS)} paragraphs")
 
 
-def auto_mark(text):
-    """A phrase worth highlighting in a source paragraph (a number with its unit, else a name), chosen by code, always a real substring."""
-    m = re.search(r"\b\d[\d,\.]*(?:\s+[A-Za-z%]+){0,2}", text)
-    if m and len(m.group(0).split()) <= 4:
-        return m.group(0).strip(" ,.")
-    m = re.search(r"\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)", text)
-    if m:
-        return m.group(0)
-    return " ".join(text.split()[2:6])
-
-
-def _ph_scenes(scenes):
-    return [sc for sc in scenes if sc["type"] == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split()) and len(sc["narration_hi"].split()) >= 6]
-
-
-def force_source_cards(scenes, topic=""):
-    """Source cards that match what the narrator says AT THAT MOMENT: Gemini reads every scene against the real source paragraphs and returns
-    only real matches (the claim, the word where it is spoken, the paragraph, the exact words to highlight). Nothing is forced when nothing fits."""
-    ph = _ph_scenes(scenes)
-    if not ph or not SRC_PARAS or not GEMINI_KEY:
-        return 0
-    has = lambda sc: any(isinstance(i, dict) and i.get("kind") == "note" for i in (sc.get("items") or []))
-    have = sum(1 for sc in ph if has(sc))
-    target = max(2, (len(ph) + 1) // 2)
-    need = target - have
-    free = [sc for sc in ph if not has(sc)]
-    if need <= 0 or not free:
-        return 0
-    paras = list(SRC_PARAS.items())[:45]
-    plist = "\n".join(f'[{k}] {v["title"][:45]}: "{v["text"][:240]}"' for k, v in paras)
-    cands = []
-    for a in range(0, len(free), 8):
-        batch = free[a:a + 8]
-        listing = "\n".join(f"SCENE {ph.index(sc)}: {_numbered(sc)}" for sc in batch)
-        prompt = f"""Hindi documentary scenes (every word numbered) and real source paragraphs (English). Topic: {topic}
-For each scene: if one source paragraph supports, confirms or documents a SPECIFIC claim the narrator makes IN THAT SCENE, return it:
-{{"i": scene number, "w": number of the word where the narrator says that claim, "src": "paragraph id", "mark_en": "3-8 words copied EXACTLY from that paragraph that back the claim", "fit": "direct" or "related"}}.
-"direct" = the paragraph states the same fact; "related" = same subject, supporting context. Leave a scene out when no paragraph matches what it says. Never force a match, never invent.
-Return ONLY JSON: {{"matches":[...]}}
-{listing}
-{plist}"""
-        try:
-            out = gemini_json_opt(prompt, 0.1)
-        except Exception as e:  # noqa
-            log("source matching failed:", str(e)[:100])
-            continue
-        for r in (out.get("matches") or []):
-            try:
-                i, w = int(r.get("i")), int(r.get("w"))
-            except Exception:  # noqa
-                continue
-            sc = next((x for x in batch if ph.index(x) == i), None)
-            sp_ = SRC_PARAS.get(str(r.get("src") or "").strip())
-            fit = str(r.get("fit") or "").lower()
-            if sp_ is not None and TRUSTED_ONLY and not is_trusted(sp_.get("url", "")):
-                continue
-            if sc is None or sp_ is None or fit not in (("direct",) if STRICT_SOURCES else ("direct", "related")) or not (0 <= w < len(sc["narration_hi"].split())):
-                continue
-            mk = clean_short(r.get("mark_en"), 70)
-            if not mk or mk.lower() not in sp_["text"].lower():
-                mk = auto_mark(sp_["text"]) if fit == "direct" else ""
-            cands.append((0 if fit == "direct" else 1, sc, str(r.get("src")).strip(), {"w": w, "kind": "note", "text": window_text(sp_["text"], mk), "mark": mk,
-                                                                                    "sub": sp_["title"].replace("|", "-")[:70], "dom": _dom(sp_.get("url", ""))}))
-    cands.sort(key=lambda c: c[0])
-    added, used_src, used_sc = 0, set(), set()
-    for _fit, sc, src, rec in cands:
-        if added >= need:
-            break
-        if src in used_src or id(sc) in used_sc:
-            continue
-        sc.setdefault("items", []).append(rec)
-        used_src.add(src)
-        used_sc.add(id(sc))
-        added += 1
-    log(f"source cards matched to the narration: {added} (had {have}, target {target})")
-    return added
-
-
-def notes_from_declared_src(scenes, topic=""):
-    """The script was written FROM real article passages and every scene names its passage ("src"). Here the source card of that passage is placed at the word where
-    the narrator states the fact, and shows the article's own sentence (word for word) with the key words highlighted."""
-    ph = [sc for sc in _ph_scenes(scenes) if str(sc.get("src") or "").strip() in SRC_PARAS]
-    has = lambda sc: any(isinstance(i, dict) and i.get("kind") == "note" for i in (sc.get("items") or []))
-    todo = [sc for sc in ph if not has(sc)]
-    if not todo or not GEMINI_KEY:
-        return 0
-    added = 0
-    for a in range(0, len(todo), 8):
-        batch = todo[a:a + 8]
-        listing = "\n".join(f'SCENE {k}: {_numbered(sc)}\nPASSAGE [{sc["src"]}]: "{SRC_PARAS[str(sc["src"]).strip()]["text"][:700]}"' for k, sc in enumerate(batch))
-        prompt = f"""Hindi documentary scenes (every word numbered) and, for each, the real English article passage the scene was written from. Topic: {topic}
-For each scene return where the narrator states the fact that the passage states: {{"i": scene number, "w": number of the word where that fact is spoken, "mark_en": "2-8 words copied EXACTLY from the passage that state that fact", "ok": true or false}}.
-ok=false when the narration does not really state what the passage says. Never invent.
-Return ONLY JSON: {{"matches":[...]}}
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.1)
-        except Exception as e:  # noqa
-            log("declared source matching failed:", str(e)[:100])
-            continue
-        for r in (out.get("matches") or []):
-            try:
-                i, w = int(r.get("i")), int(r.get("w"))
-            except Exception:  # noqa
-                continue
-            if not (0 <= i < len(batch)) or r.get("ok") is False:
-                continue
-            sc = batch[i]
-            sp_ = SRC_PARAS[str(sc["src"]).strip()]
-            if (TRUSTED_ONLY and not is_trusted(sp_.get("url", ""))) or not (0 <= w < len(sc["narration_hi"].split())):
-                continue
-            mk = clean_short(r.get("mark_en"), 70)
-            if not mk or mk.lower() not in sp_["text"].lower():
-                mk = auto_mark(sp_["text"])
-            sc.setdefault("items", []).append({"w": w, "kind": "note", "text": window_text(sp_["text"], mk), "mark": mk,
-                                               "sub": sp_["title"].replace("|", "-")[:70], "dom": _dom(sp_.get("url", ""))})
-            added += 1
-    log(f"source cards from the script's own article passages: {added}")
-    return added
-
-
-def add_source_outro(scenes):
-    """A small 'SOURCES' list on the last picture scene: the viewer always sees which pages the facts come from."""
-    refs = _src_refs()[:4]
-    ph = _ph_scenes(scenes)
-    if not refs or not ph:
-        return False
-    sc = ph[-1]
-    sc.setdefault("items", []).append({"w": 0, "kind": "srclist", "text": "\n".join(r["title"] for r in refs), "at_end": True})
-    return True
-
-
-# ---------------------------------------------------------------- automatic word detector (every year / month / place / number / quote gets its helper)
-_DEV = str.maketrans("०१२३४५६७८९", "0123456789")
-MONTHS_HI = {"जनवरी": 1, "फरवरी": 2, "मार्च": 3, "अप्रैल": 4, "मई": 5, "जून": 6, "जुलाई": 7, "अगस्त": 8, "सितंबर": 9, "सितम्बर": 9, "अक्टूबर": 10, "अक्तूबर": 10,
-             "नवंबर": 11, "नवम्बर": 11, "दिसंबर": 12, "दिसम्बर": 12}
-PLACES_HI = {x for x in (
-    "भारत हिंदुस्तान पाकिस्तान चीन अमेरिका रूस जापान ब्रिटेन इंग्लैंड फ्रांस जर्मनी इटली स्पेन कनाडा ब्राज़ील ब्राजील मेक्सिको अफ्रीका अफ़्रीका नेपाल भूटान बांग्लादेश श्रीलंका अफगानिस्तान ईरान इराक इज़राइल इजराइल "
-    "मिस्र तुर्की यूक्रेन ऑस्ट्रेलिया ऑस्ट्रिया स्विट्ज़रलैंड नॉर्वे स्वीडन फिनलैंड ग्रीस पुर्तगाल थाईलैंड वियतनाम इंडोनेशिया मलेशिया सिंगापुर म्यांमार केन्या नाइजीरिया इथियोपिया अर्जेंटीना चिली पेरू क्यूबा "
-    "एशिया यूरोप अंटार्कटिका आर्कटिक हिमालय सहारा अमेज़न अमेजन "
-    "राजस्थान गुजरात महाराष्ट्र बिहार पंजाब हरियाणा उत्तराखंड कर्नाटक केरल तमिलनाडु तेलंगाना ओडिशा असम झारखंड छत्तीसगढ़ गोवा कश्मीर लद्दाख दिल्ली मुंबई कोलकाता चेन्नई बेंगलुरु हैदराबाद पुणे जयपुर लखनऊ पटना भोपाल "
-    "वाराणसी अयोध्या आगरा कानपुर मैनपुरी अहमदाबाद सूरत इंदौर नागपुर शिमला मनाली").split()} | {
-    "उत्तर प्रदेश", "मध्य प्रदेश", "हिमाचल प्रदेश", "आंध्र प्रदेश", "अरुणाचल प्रदेश", "पश्चिम बंगाल", "दक्षिण अफ्रीका", "दक्षिण कोरिया", "उत्तर कोरिया", "सऊदी अरब", "न्यूज़ीलैंड", "न्यूजीलैंड",
-    "प्रशांत महासागर", "हिंद महासागर", "अटलांटिक महासागर", "न्यू यॉर्क", "संयुक्त राज्य अमेरिका"}
-UNITS_HI = {"महीने", "महीना", "साल", "वर्ष", "दिन", "घंटे", "घंटा", "मिनट", "सेकंड", "सेकेंड", "किलोमीटर", "किमी", "मीटर", "किलो", "करोड़", "लाख", "हज़ार", "हजार", "प्रतिशत", "%", "डिग्री", "हफ्ते", "सप्ताह", "अरब", "बार", "लोग", "लोगों", "बच्चे", "मौतें"}
-_QOPEN, _QCLOSE = "\"“‘'", "\"”’'"
-
-
-def _ct(t):
-    return t.strip(" ,.;:!?।—-()[]{}…")
-
-
-def auto_overlays(scenes):
-    """Rule-based detector: every spoken year (+month), month, country / state / city, number with a unit and every quoted sentence gets its on-screen helper."""
-    n = {"year": 0, "stat": 0, "bubble": 0}
-    for sc in _ph_scenes(scenes):
-        toks = sc["narration_hi"].split()
-        have = sc.setdefault("items", [])
-        cand = []
-        used = set()
-        side = ["left", "right"]
-        sidx = 0
-        i = 0
-        while i < len(toks):
-            raw, c = toks[i], _ct(toks[i])
-            cn = c.translate(_DEV)
-            if c in MONTHS_HI:
-                nxt = next((j for j in (i + 1, i + 2) if j < len(toks) and re.fullmatch(r"\d{4}", _ct(toks[j]).translate(_DEV)) and 1000 <= int(_ct(toks[j]).translate(_DEV)) <= 2100), None)
-                if nxt is not None:
-                    yn = int(_ct(toks[nxt]).translate(_DEV))
-                    cand.append({"w": i, "kind": "year", "text": " ".join(_ct(t) for t in toks[i:nxt + 1]), "year_num": yn, "month": MONTHS_HI[c]})
-                    used.update(range(i, nxt + 1))
-                    i = nxt + 1
-                    continue
-                cand.append({"w": i, "kind": "stat", "text": c, "tone": "place"})
-            elif re.fullmatch(r"\d{4}", cn) and 1000 <= int(cn) <= 2100 and i not in used:
-                cand.append({"w": i, "kind": "year", "text": c, "year_num": int(cn), "month": None})
-            elif re.fullmatch(r"\d[\d,\.]{0,8}", cn) and i + 1 < len(toks) and _ct(toks[i + 1]) in UNITS_HI and not (len(cn) == 4 and 1000 <= int(cn.replace(",", "") or 0) <= 2100):
-                cand.append({"w": i, "kind": "stat", "text": c + " " + _ct(toks[i + 1])})
-                i += 2
-                continue
-            elif i + 1 < len(toks) and (c + " " + _ct(toks[i + 1])) in PLACES_HI:
-                cand.append({"w": i, "kind": "stat", "text": c + " " + _ct(toks[i + 1]), "tone": "place"})
-                i += 2
-                continue
-            elif c in PLACES_HI:
-                cand.append({"w": i, "kind": "stat", "text": c, "tone": "place"})
-            if raw and raw[0] in _QOPEN and not raw[:2] == "''":
-                j = i
-                while j < len(toks) and j < i + 12 and not (toks[j] and toks[j][-1] in _QCLOSE and (j > i or len(toks[j]) > 1)):
-                    j += 1
-                if j < len(toks) and 2 <= j - i + 1 <= 11:
-                    q_ = " ".join(toks[i:j + 1]).strip("\"“”‘’'")
-                    q_ = " ".join(q_.split()[:7])
-                    cand.append({"w": i, "kind": "bubble", "text": q_, "side": side[sidx % 2]})
-                    sidx += 1
-                    i = j + 1
-                    continue
-            i += 1
-        for r in cand:
-            if any(isinstance(x, dict) and abs(x.get("w", -9) - r["w"]) < 3 and (x.get("kind") == r["kind"] or r["kind"] == "stat" and x.get("kind") in ("stat", "year")) for x in have):
-                continue
-            if r["kind"] == "stat" and sum(1 for x in have if isinstance(x, dict) and x.get("kind") == "stat") >= 5:
-                continue
-            have.append(r)
-            n["year" if r["kind"] == "year" else r["kind"]] += 1
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-        del have[14:]
-    log("auto detector added:", n)
-    return n
-
-
-# ---------------------------------------------------------------- roll-out paper (unrolls from the top, rolls back up at the end)
-_ROLL = {}
-
-
-def _cylinder(w, r, base):
-    key = (w, r, base)
-    if key in _ROLL:
-        return _ROLL[key]
-    np = _np()
-    ys = np.linspace(0, math.pi, r)
-    shade = (0.62 + 0.55 * np.sin(ys - 0.35) ** 2).clip(0.55, 1.12)
-    arr = np.zeros((r, w, 4), dtype="float32")
-    for k in range(r):
-        arr[k, :, :3] = np.array(base, "float32") * shade[k]
-        arr[k, :, 3] = 255
-    im = Image.fromarray(np.clip(arr, 0, 255).astype("uint8"), "RGBA")
-    m = Image.new("L", (w, r), 0)
-    ImageDraw.Draw(m).rounded_rectangle([0, 0, w - 1, r - 1], radius=r // 2, fill=255)
-    im.putalpha(m)
-    out = Image.new("RGBA", (w, r + 14), (0, 0, 0, 0))
-    sh = Image.new("RGBA", (w, r + 14), (0, 0, 0, 255))
-    sh.putalpha(Image.new("L", (w, r + 14), 0))
-    sa = Image.new("L", (w, r + 14), 0)
-    sa.paste(m, (0, 8))
-    sh.putalpha(sa.filter(ImageFilter.GaussianBlur(5)).point(lambda v: int(v * 0.5)))
-    out.alpha_composite(sh)
-    out.alpha_composite(im)
-    _ROLL[key] = out
-    return out
-
-
-def roll_frame(spr, q, base=(232, 222, 196)):
-    """Visible part of the paper when it is q (0..1) unrolled; the rolled-up part is drawn as a paper cylinder at the leading edge."""
-    if q >= 0.995:
-        return spr, 0
-    vh = int(max(4, spr.height * cl(q)))
-    part = spr.crop((0, 0, spr.width, vh))
-    cyl = _cylinder(int(spr.width * 0.9), 30, base)
-    out = Image.new("RGBA", (spr.width, vh + cyl.height - 10), (0, 0, 0, 0))
-    out.alpha_composite(part, (0, 0))
-    out.alpha_composite(cyl, ((spr.width - cyl.width) // 2, vh - 14))
-    return out, vh
-
-
-def put_roll(fr, spr, cx, cy, q, scale=1.0, base=(232, 222, 196)):
-    part, _vh = roll_frame(spr, q, base)
-    top = cy - spr.height * scale / 2
-    put(fr, part, cx, top + part.height * scale / 2, scale, 1.0)
-
-
-# ---------------------------------------------------------------- keyframe engine + explain PNG
-EXPLAIN_MAX = [int(os.environ.get("MAX_EXPLAIN_PNG", "6" if TEST_SEC else "30"))]
-KF_PRESETS = {  # (t, x, y, scale, rotation, alpha); x / y are fractions of the free area, mirrored when it is on the left
-    "pop":   [(0.0, 0.0, 0.08, 0.2, -14, 0.0), (0.35, 0.0, 0.0, 1.14, 5, 1.0), (0.6, 0.0, 0.0, 1.0, 0, 1.0), (4.4, 0.0, -0.02, 1.05, 0, 1.0)],
-    "slide": [(0.0, 0.9, 0.0, 0.9, 8, 0.0), (0.55, 0.0, 0.0, 1.0, -2, 1.0), (4.4, -0.05, 0.02, 1.04, 0, 1.0)],
-    "drop":  [(0.0, 0.0, -0.9, 1.0, 12, 0.0), (0.38, 0.0, 0.04, 1.0, -4, 1.0), (0.52, 0.0, -0.03, 1.0, 2, 1.0), (0.66, 0.0, 0.0, 1.0, 0, 1.0), (4.4, 0.0, 0.0, 1.02, 0, 1.0)],
-    "zoom":  [(0.0, 0.0, 0.0, 0.55, 0, 0.0), (0.5, 0.0, 0.0, 1.0, 0, 1.0), (4.4, 0.0, 0.0, 1.22, 0, 1.0)],
-    "spin":  [(0.0, 0.0, 0.0, 0.1, -240, 0.0), (0.6, 0.0, 0.0, 1.08, 8, 1.0), (0.85, 0.0, 0.0, 1.0, 0, 1.0), (4.4, 0.0, 0.0, 1.0, -6, 1.0)],
-}
-
-
-def png_sticker(im, maxside=520):
-    """RGBA object -> cropped, scaled, soft shadow (real transparency is kept)."""
-    a = im.getchannel("A")
-    bb = a.point(lambda v: 255 if v > 24 else 0).getbbox()
-    if not bb:
-        return None
-    im = im.crop(bb)
-    sc_ = maxside / max(im.size)
-    im = im.resize((max(8, int(im.width * sc_)), max(8, int(im.height * sc_))), Image.LANCZOS)
-    pad = 30
-    out = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (0, 0, 0, 0))
-    sh = Image.new("RGBA", out.size, (0, 0, 0, 255))
-    sa = Image.new("L", out.size, 0)
-    sa.paste(im.getchannel("A"), (pad + 5, pad + 12))
-    sh.putalpha(sa.filter(ImageFilter.GaussianBlur(10)).point(lambda v: int(v * 0.5)))
-    out.alpha_composite(sh)
-    out.alpha_composite(im, (pad, pad))
-    return out
-
-
-def commons_png(query, out):
-    """A real transparent PNG (object cut-out / scientific diagram) from Wikimedia Commons with an open licence."""
-    r = requests.get("https://commons.wikimedia.org/w/api.php", headers=WIKI_UA, timeout=25, params={
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 12, "gsrsearch": f"{query} filemime:image/png",
-        "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 800})
-    pages = sorted(((r.json().get("query") or {}).get("pages") or {}).values(), key=lambda p: p.get("index", 99))
-    for pg in pages:
-        title = pg.get("title", "")
-        ii = (pg.get("imageinfo") or [{}])[0]
-        meta = ii.get("extmetadata", {})
-        if ii.get("mime") != "image/png" or not _lic_ok(meta) or any(b in title.lower() for b in BAD_TITLE) or unreal(title, query) or (ii.get("width") or 0) < 300:
-            continue
-        try:
-            im = Image.open(io.BytesIO(requests.get(ii.get("thumburl") or ii["url"], headers=WIKI_UA, timeout=60).content)).convert("RGBA")
-            al = _np().asarray(im.getchannel("A"))
-            frac = float((al < 20).mean())
-            if not (0.12 < frac < 0.88):
-                continue
-            flat = Image.new("RGB", im.size, (255, 255, 255))
-            flat.paste(im, mask=im.getchannel("A"))
-            flat.thumbnail((640, 640))
-            buf = io.BytesIO()
-            flat.save(buf, "JPEG", quality=80)
-            ok = "YES"
-            if GEMINI_KEY and not VERIFY["off"]:
-                ok, _t = gemini(f'Look at this picture. Is it a clear, correct picture of "{query}" (a real object photo, a cut-out or a proper scientific diagram - NOT a cartoon character, toy, statue or unrelated thing)? Answer YES or NO.',
-                                temperature=0.0, image=base64.b64encode(buf.getvalue()).decode(), optional=True)
-            if not str(ok).strip().upper().startswith("YES"):
-                continue
-            im.save(out)
-            IMG_CREDITS.append(f"{title[5:60]} - {_strip_html(meta.get('Artist', {}).get('value'))[:40] or 'Wikimedia'} ({meta.get('LicenseShortName', {}).get('value', 'open licence')}) {ii.get('descriptionurl', '')}".strip())
-            return True
-        except Exception as e:  # noqa
-            log("  commons png failed:", type(e).__name__, str(e)[:80])
-    return False
-
-
-def explain_png(query, out):
-    """Find a clean transparent PNG of the thing being explained; else generate an isolated object picture and cut it out. Returns an RGBA sticker or None."""
-    p = Path(out)
-    try:
-        if commons_png(query, p):
-            return png_sticker(Image.open(p).convert("RGBA"))
-    except Exception as e:  # noqa
-        log("  png search failed:", type(e).__name__, str(e)[:80])
-    try:
-        rgba = cutout_object(f"a single {query}, studio product photo", p, query)
-        if rgba is not None:
-            return png_sticker(rgba)
-    except Exception as e:  # noqa
-        log("  object png failed:", type(e).__name__, str(e)[:80])
-    return None
-
-
-def action_png(query, pose, verb, out):
-    """The moving thing for an action scene ("lion running"): a pose picture generated on a flat backdrop, then ONLY the background is cut away."""
-    side = ", side view, facing right" if verb in HORIZONTAL else ", facing the camera" if verb in ("approach", "retreat") else ""
-    try:
-        rgba = cutout_object(f"{pose or query}{side}, full body, studio photo", Path(out), query)
-        if rgba is not None:
-            return png_sticker(rgba, 560)
-    except Exception as e:  # noqa
-        log("  action png failed:", type(e).__name__, str(e)[:80])
-    return explain_png(query, out)
-
-
-# ---------------------------------------------------------------- source list at the end + reference-only card
-# =========================================================================== V5: clean cut-outs, action animations, meaning-aware pictures, mention-timed pictures
-def pretty_source(title, dom=""):
-    """Never show a link: a title that is a web address becomes a plain name ("en.wikipedia.org" -> "Wikipedia")."""
-    t = _ascii(title or "")
-    if re.search(r"https?://|www\.|\.(com|org|net|in|co|edu|gov|io)\b", t, re.I) and len(t.split()) <= 3:
-        host = re.sub(r"^https?://", "", t.lower()).split("/")[0]
-        parts = [p for p in host.split(".") if p and p not in ("www", "en", "m")]
-        name = parts[-2] if len(parts) >= 2 else (parts[0] if parts else "")
-        return name.capitalize() if name else "Web source"
-    return re.sub(r"https?://\S+", "", t).strip(" -|") or "Web source"
-
-
-def clean_cutout(path):
-    """Removes ONLY the plain background around the object (flat colour touching the picture border). Every pixel of the object is kept;
-    the edge gets a soft anti-aliased fade with the background colour taken out of it. Returns an RGBA image or None."""
-    np = _np()
-    from scipy import ndimage
-    im = Image.open(path).convert("RGB")
-    arr = np.asarray(im, dtype=np.float32)
-    h, w, _ = arr.shape
-    ring = np.concatenate([arr[:6].reshape(-1, 3), arr[-6:].reshape(-1, 3), arr[:, :6].reshape(-1, 3), arr[:, -6:].reshape(-1, 3)])
-    bgc = np.median(ring, axis=0)
-    if float(ring.std(axis=0).max()) > 42:
-        return None  # the background is not a flat colour
-    d = np.sqrt(((arr - bgc) ** 2).sum(2))
-    lab, _n = ndimage.label(d < 26.0)
-    border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
-    bg = np.isin(lab, list(border)) if border else np.zeros(d.shape, bool)
-    fg = ~bg
-    holes = ndimage.binary_fill_holes(fg) & ~fg  # small enclosed bits inside the object stay opaque; big enclosed openings (a handle) stay transparent
-    hl, hn = ndimage.label(holes)
-    if hn:
-        sizes = ndimage.sum(holes, hl, range(1, hn + 1))
-        fg = fg | np.isin(hl, [i + 1 for i, s in enumerate(sizes) if s < 0.004 * h * w])
-    fl, fn = ndimage.label(fg)
-    if fn > 1:
-        sizes = ndimage.sum(fg, fl, range(1, fn + 1))
-        keep = [i + 1 for i, s in enumerate(sizes) if s >= max(0.0015 * h * w, 0.02 * float(max(sizes)))]
-        fg = np.isin(fl, keep)
-    if fg.mean() < 0.04 or fg.mean() > 0.85:
-        return None
-    edge_touch = int(fg[0].sum() + fg[-1].sum() + fg[:, 0].sum() + fg[:, -1].sum())
-    if edge_touch > 0.12 * 2 * (h + w):
-        return None  # the object is cut by the picture frame
-    near = ndimage.binary_dilation(~fg, iterations=2) & fg
-    alpha = fg.astype(np.float32)
-    alpha[near] = np.clip((d[near] - 10.0) / 36.0, 0, 1)
-    a3 = np.maximum(alpha, 0.25)[..., None]
-    out = np.where(near[..., None], np.clip((arr - (1 - alpha[..., None]) * bgc) / a3, 0, 255), arr)
-    if float(bgc.max() - bgc.min()) > 110:  # coloured backdrop (green): remove the colour spill from the edge pixels
-        c = int(np.argmax(bgc))
-        o1, o2 = [k for k in range(3) if k != c]
-        rim = ndimage.binary_dilation(near, iterations=1) & fg
-        cap = (out[..., o1] + out[..., o2]) / 2.0 + 8.0
-        out[..., c] = np.where(rim, np.minimum(out[..., c], cap), out[..., c])
-    rgba = np.dstack([out, alpha * 255]).astype(np.uint8)
-    return Image.fromarray(rgba, "RGBA")
-
-
-def cutout_complete(rgba, query):
-    """Gemini looks at the cut-out on a magenta card: is the whole object there (nothing cut off, erased or missing)?"""
-    if not GEMINI_KEY or VERIFY["off"]:
-        return True
-    try:
-        card = Image.new("RGB", rgba.size, (255, 0, 255))
-        card.paste(rgba, mask=rgba.getchannel("A"))
-        card.thumbnail((512, 512))
-        buf = io.BytesIO()
-        card.save(buf, "JPEG", quality=82)
-        ans, _t = gemini(f'This is a cut-out of "{query}" on a magenta background. Is the WHOLE object present - no part cut off, erased, transparent, or missing (legs, tail, ears, handles, wheels)? '
-                         "Answer YES or NO.", temperature=0.0, image=base64.b64encode(buf.getvalue()).decode(), optional=True)
-        return str(ans).strip().upper().startswith("YES")
-    except Exception:  # noqa
-        return True
-
-
-LIGHT_WORDS = re.compile(r"\b(white|snow\w*|polar|swan|egret|cloud\w*|ice|iceberg|salt|cotton|milk|pearl|silver|ghost|albino|marble|bone|skull|skeleton|paper)\b", re.I)
-
-
-def cutout_object(subject, out, query, tries=None):
-    """Generate the object on a flat background and cut ONLY the background away; a second try uses a green backdrop when a white
-    object (or white fur) would have been eaten by the first. Returns an RGBA cut-out or None."""
-    if tries is None:  # a light subject starts on green so its white parts survive
-        tries = ("green", "white") if LIGHT_WORDS.search(subject + " " + query) else ("white", "green")
-    for bgname in tries:
-        p = Path(out)
-        p.unlink(missing_ok=True)
-        try:
-            if not gen_image(f"{subject}, whole subject fully visible and centered with free space all around, nothing cropped", p, "obj", query=query, bg=bgname):
-                continue
-            rgba = clean_cutout(p)
-        except Exception as e:  # noqa
-            log("  cutout try failed:", type(e).__name__, str(e)[:80])
-            continue
-        if rgba is not None and cutout_complete(rgba, query):
-            return rgba
-        log(f"  cut-out of '{query}' rejected on {bgname} background")
-    return None
-
-
-# ---------------------------------------------------------------- action animation: the PNG itself moves ("the lion ran towards the lake")
-ACTION_SPAN = {"run": 3.6, "walk": 4.8, "swim": 4.6, "fly": 4.0, "jump": 3.0, "fall": 2.6, "rise": 3.0, "approach": 3.8, "retreat": 3.4, "spin": 2.6, "shake": 2.2, "grow": 2.8}
-HORIZONTAL = ("run", "walk", "swim", "fly", "jump")
-
-
-_GROUND_SH = {}
-
-
-# ---------------------------------------------------------------- pictures that follow the MEANING, shown only when mentioned
-def semantic_review(scenes, topic=""):
-    """Text-only pass over every picture query: emotions, professions and abstract words must show what they mean (a real person who looks sad,
-    a real doctor at work, a concrete symbol for 'danger'), never an unrelated animal or object."""
-    if not GEMINI_KEY:
-        return 0
-    rows = []
-    for i, sc in enumerate(scenes):
-        if sc.get("type") != "photo":
-            continue
-        for k, sh in enumerate(sc.get("shots") or []):
-            if str(sh.get("text_hi") or "").strip() and (sh.get("query_en") or sh.get("prompt_en")):
-                rows.append((i, k, sh))
-    fixed = 0
-    for a in range(0, len(rows), 20):
-        part = rows[a:a + 20]
-        listing = "\n".join(f'S{i}.{k}: "{sh["text_hi"][:160]}" -> picture: {sh.get("clip_en") or sh.get("query_en") or sh.get("prompt_en", "")[:60]}' for i, k, sh in part)
-        prompt = f"""Documentary picture editor (topic: {topic}). For each Hindi sentence the picture query is shown. Check that the picture shows what the sentence MEANS:
-- EMOTIONS / STATES (happy, sad, angry, afraid, lonely, proud, tired, in pain, shocked...) need a REAL PERSON whose face / body clearly shows that emotion (e.g. "sad man crying alone", "happy family laughing").
-- PROFESSIONS / PERSONALITIES (doctor, engineer, scientist, farmer, teacher, soldier, police officer, student, priest, king, athlete...) need a REAL PERSON in that role at work (e.g. "doctor in white coat with stethoscope", "engineer with helmet and blueprint", "scientist in laboratory").
-- ABSTRACT WORDS (good, bad, success, failure, danger, peace, justice, time, money, fear) need ONE concrete symbolic real scene, never a random animal or object.
-- A named thing / place / animal keeps its own picture.
-Return ONLY the rows that must be FIXED: {{"fix":[{{"id":"S0.1","query_en":"2-4 plain English words for a real stock photo","prompt_en":"realistic description of that single subject","clip_en":"subject + visible action, or empty"}}]}}. Return {{"fix":[]}} when all are fine.
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.15)
-        except Exception as e:  # noqa
-            log("semantic review failed:", str(e)[:100])
-            continue
-        for c in (out.get("fix") or []):
-            m_ = re.match(r"S(\d+)\.(\d+)$", str(c.get("id") or ""))
-            if not m_:
-                continue
-            i, k = int(m_.group(1)), int(m_.group(2))
-            if not any(r[0] == i and r[1] == k for r in part):
-                continue
-            sh = scenes[i]["shots"][k]
-            q_, pr_ = clean_short(c.get("query_en"), 50), clean_short(c.get("prompt_en"), 300)
-            if q_ and q_.isascii():
-                sh["query_en"], sh["entity_en"] = q_, ""
-                sh["prompt_en"] = pr_ or ("a realistic photo of " + q_)
-                ce = clean_short(c.get("clip_en"), 40)
-                sh["clip_en"], sh["motion"] = (ce, True) if ce and ce.isascii() else ("", False)
-                fixed += 1
-    log("semantic review fixed pictures:", fixed)
-    return fixed
-
-
-def delay_to_mention(scenes):
-    """One picture per sentence starts WITH the sentence; when the subject is only named later in that sentence, the previous picture stays until the
-    narrator says it (the first words of the sentence are handed to the previous picture), so nothing appears before it is spoken about."""
-    if not GEMINI_KEY:
-        return 0
-    rows = []
-    for i, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or len(sc.get("shots") or []) < 2:
-            continue
-        for k, sh in enumerate(sc["shots"]):
-            txt = str(sh.get("text_hi") or "")
-            subj = sh.get("clip_en") or sh.get("query_en") or sh.get("entity_en")
-            if k >= 1 and len(txt.split()) >= 7 and subj:
-                rows.append((i, k, txt, subj))
-    moved = 0
-    for a in range(0, len(rows), 10):
-        part = rows[a:a + 10]
-        listing = "\n".join(f"S{i}.{k} [{subj}]: " + " ".join(f"{j}:{w}" for j, w in enumerate(txt.split())) for i, k, txt, subj in part)
-        prompt = ("Hindi sentences, every word numbered. In brackets: the subject of the picture shown for that sentence. For each give \"m\": the 0-based number of the word where that subject is "
-                  "FIRST spoken about (named, or its idea begins). 0 when the sentence starts with it. "
-                  'Return ONLY JSON: {"m":[{"id":"S0.1","m":0}]}\n' + listing)
-        try:
-            out = gemini_json_opt(prompt, 0.0)
-        except Exception as e:  # noqa
-            log("mention timing failed:", str(e)[:100])
-            continue
-        for c in (out.get("m") or []):
-            m_ = re.match(r"S(\d+)\.(\d+)$", str(c.get("id") or ""))
-            if not m_:
-                continue
-            i, k = int(m_.group(1)), int(m_.group(2))
-            try:
-                m = int(c.get("m"))
-            except Exception:  # noqa
-                continue
-            sh = scenes[i]["shots"][k]
-            ws = str(sh.get("text_hi") or "").split()
-            if 3 <= m <= len(ws) - 3 and k >= 1:
-                prev = scenes[i]["shots"][k - 1]
-                prev["text_hi"] = (str(prev.get("text_hi") or "") + " " + " ".join(ws[:m])).strip()
-                sh["text_hi"] = " ".join(ws[m:])
-                moved += 1
-    log("pictures delayed until the narrator names them:", moved)
-    return moved
-
-
-def _label_hits(words, label):
-    toks = [t.strip("।,?!\"'") for t in (label or "").split() if len(t.strip("।,?!\"'")) > 1]
-    return [k for k, w in enumerate(words) if any(t in w.strip("।,?!\"'") or (len(w.strip("।,?!\"'")) > 2 and w.strip("।,?!\"'") in t) for t in toks)]
-
-
-# =========================================================================== V6: place / name labels, year pill at the bottom, feature call-outs, concept-level pictures, PNG everywhere
-def item_zones(it):
-    """Screen areas: BL bottom-left, BR bottom-right, M middle, T top, FULL everything. Wide bottom things (banner card, year slider, source list) use BL+BR."""
-    k = it["kind"]
-    if k == "note" and it.get("center"):
-        return {"M"}
-    if k == "note":
-        st_ = it.get("style") or "banner"
-        if not it.get("text") or st_ == "banner":
-            return {"BL", "BR"}
-        return {"BL"} if st_ in ("strip", "box") else {"FULL"}
-    if k in ("year", "srclist"):
-        return {"BL", "BR"}
-    if k == "place":
-        return {"BL"}
-    if k in ("name", "person"):
-        return {"BR"}
-    if k == "bubble":
-        return {"T"}
-    if k in ("feature", "beforeafter"):
-        return {"FULL"}
-    if k in ("tline", "hl"):
-        return {"BL", "BR"}
-    if k == "chart":
-        return {"M"}
-    if k == "compare":
-        return {"M", "BL", "BR"}
-    if k == "measure":
-        return {"M"} if it.get("orient") == "v" else {"BL", "BR"}
-    if k == "sidelabel":
-        return {"SL", "BL", "BR"}  # lower corners: never drawn over a source card / banner
-    if k == "bigtext":
-        return {"BL", "BR", "SL"}
-    if k == "tab":
-        return {"TAB"}
-    if k == "glow":
-        return {"GLOW"}  # the light around a person can sit under any card
-    if k == "desk":
-        return {"FULL"}
-    return {"M"}
-
-
-QUICK_KINDS = {"year", "place", "name", "person", "stat", "bubble", "quote", "verdict", "explain", "action", "qmark", "mark", "lens", "measure"}
-
-
-def schedule_items(items, dur):
-    """Said now = shown now. Quick helpers (year, place, name, stat, quote, bubble, PNG) appear at their word and make room by cutting an earlier helper of the same area;
-    only big cards may wait (at most 1.5 s). A helper is dropped only when a higher-priority card fills its area."""
-    items.sort(key=lambda x: (x["t0"], -ITEM_PRI.get(x["it"]["kind"], 1)))
-    placed = []
-    for b in items:
-        kb, zb, mb = b["it"]["kind"], item_zones(b["it"]), item_min(b["it"])
-        pb = ITEM_PRI.get(kb, 1)
-        b["t1"] = min(dur - 0.1, b["t0"] + max(mb, b["span"]))
-        if b["t1"] - b["t0"] < min(mb, 1.2):
-            continue
-        ok = True
-        for _ in range(6):
-            moved = False
-            for a in list(placed):
-                if a["t1"] <= b["t0"] or not zones_clash(item_zones(a["it"]), zb):
-                    continue
-                pa, ma, shown = ITEM_PRI.get(a["it"]["kind"], 1), item_min(a["it"]), b["t0"] - a["t0"]
-                if shown >= ma:
-                    a["t1"] = b["t0"] - 0.05
-                    continue
-                if pb >= pa and kb in QUICK_KINDS:
-                    if shown < 0.5:
-                        placed.remove(a)
-                    else:
-                        a["t1"] = b["t0"] - 0.05
-                    continue
-                nt = a["t0"] + ma
-                room = nt + mb <= dur - 0.1
-                if room and nt - b["t0"] <= (1.5 if kb in ("note", "srclist", "feature") else 0.0):
-                    b["t0"], b["t1"] = nt, min(dur - 0.1, nt + max(mb, b["span"]))
-                    moved = True
-                elif pb > pa:
-                    if shown < 0.5:
-                        placed.remove(a)
-                    else:
-                        a["t1"] = b["t0"] - 0.05
-                    continue
-                elif room and nt - b["t0"] <= 1.2:
-                    b["t0"], b["t1"] = nt, min(dur - 0.1, nt + max(mb, b["span"]))
-                    moved = True
-                else:
-                    ok = False
-                break
-            if not ok or not moved:
-                break
-        if ok:
-            placed.append(b)
-    return placed
-
-
-DRAW_LAYER = {"quote": 1, "action": 0, "explain": 0, "feature": 0, "verdict": 1, "stat": 1, "person": 2, "name": 2, "place": 2, "year": 3, "bubble": 3, "note": 4, "srclist": 4,
-              "lens": 0, "beforeafter": 0, "measure": 1, "qmark": 1, "mark": 1, "compare": 2, "chart": 2, "tline": 3, "hl": 3, "sidelabel": 2, "bigtext": 3, "tab": 3, "glow": 2, "desk": 3}
-
-
-# ---- year: always at the bottom (slider with ticks when the year is known, else a pill)
-def draw_year_pill(fr, tl, t0, t1, a, ov):
-    label = ov.get("text") or ""
-    spr = _TL_LAB.get(("pill", label))
-    if spr is None:
-        lay = text_layer(label, font_for(label, 70, "title"), fill=(255, 255, 255), stroke=2, stroke_fill=(70, 0, 8), shadow=(0, 4, 6, 0.7))
-        pill = Image.new("RGBA", (lay.width + 70, lay.height + 24), (0, 0, 0, 0))
-        ImageDraw.Draw(pill).rounded_rectangle([0, 0, pill.width - 1, pill.height - 1], radius=16, fill=(206, 24, 40, 245))
-        pill.alpha_composite(lay, (35, 12))
-        spr = _TL_LAB[("pill", label)] = pill
-    q = e_back((tl - t0) / 0.5)
-    put(fr, spr, W / 2, H - 58 - spr.height / 2 + (1 - cl(q)) * 70, 0.85 + 0.15 * cl(q), a)
-
-
-_HI_UNITS = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10}
-
-
-def carry_years(scenes):
-    """Reference 1:24-1:42: the year slider stays on screen across the cuts. A year told late in a scene is carried into the next scene (which has no date of its own)
-    at the same date, without sliding in again."""
-    n = 0
-    for i in range(len(scenes) - 1):
-        sc, nx = scenes[i], scenes[i + 1]
-        yrs = [x for x in (sc.get("items") or []) if isinstance(x, dict) and x.get("kind") == "year" and x.get("year_num")]
-        if not yrs or any(isinstance(x, dict) and x.get("kind") == "year" for x in (nx.get("items") or [])) or nx.get("type") == "map":
-            continue
-        last = max(yrs, key=lambda x: x.get("w", 0))
-        words = max(1, len(str(sc.get("narration_hi", "")).split()))
-        if last.get("w", 0) / words < 0.5:
-            continue
-        nx.setdefault("items", []).append({"w": 0, "kind": "year", "text": last.get("text", ""), "year_num": last["year_num"], "month": last.get("month"), "carry": True})
-        n += 1
-    log(f"year slider carried over a cut: {n}")
-    return n
-
-
-def resolve_years(scenes):
-    """Year items without a number (the narrator spelled the year out, 'उन्नीस सौ अड़सठ') get one, so the slider can be used."""
-    todo = []
-    for i, sc in enumerate(scenes):
-        for k, it in enumerate(sc.get("items") or []):
-            if isinstance(it, dict) and it.get("kind") == "year" and not it.get("year_num"):
-                m_ = re.search(r"\d{4}", str(it.get("text", "")).translate(_DEV))
-                if m_ and 1000 <= int(m_.group(0)) <= 2100:
-                    it["year_num"] = int(m_.group(0))
-                else:
-                    todo.append((i, k, str(it.get("text", ""))))
-    if todo and GEMINI_KEY:
-        try:
-            out = gemini_json_opt("Hindi spoken dates. Give the calendar year as a number (and month 1-12 if a month is spoken). Use null when no real year 1000-2100 is meant. "
-                              'Return ONLY JSON: {"y":[{"id":0,"year_num":1984,"month":12}]}\n' + "\n".join(f"{n}: {t}" for n, (_i, _k, t) in enumerate(todo)), 0.0)
-            for r in (out.get("y") or []):
-                n = int(r.get("id"))
-                yn, mo = parse_year(r)
-                if yn:
-                    i, k, _t = todo[n]
-                    scenes[i]["items"][k]["year_num"], scenes[i]["items"][k]["month"] = yn, mo
-        except Exception as e:  # noqa
-            log("resolve_years failed:", str(e)[:100])
-    return len(todo)
-
-
-# ---- place (bottom-left, big city + smaller state below) and name (bottom-right) labels
-def place_sprite(text, sub):
-    key = ("place", text, sub)
-    if key in _CARDS:
-        return _CARDS[key]
-    l1 = text_layer(text, font_for(text, 108, "title"), fill=(255, 255, 255), stroke=2, stroke_fill=(0, 0, 0), shadow=(0, 4, 7, 0.85), max_w=int(W * 0.58))
-    l2 = text_layer(sub, font_for(sub, 52, "title"), fill=(255, 190, 60), stroke=2, stroke_fill=(0, 0, 0), shadow=(0, 3, 5, 0.8), max_w=int(W * 0.5)) if sub else None
-    w_ = max(l1.width, l2.width if l2 else 0) + 30
-    h_ = l1.height + (l2.height - 6 if l2 else 0)
-    out = Image.new("RGBA", (w_, h_), (0, 0, 0, 0))
-    ImageDraw.Draw(out).rectangle([0, 6, 8, h_ - 6], fill=(255, 150, 20, 255))
-    out.alpha_composite(l1, (24, 0))
-    if l2:
-        out.alpha_composite(l2, (24, l1.height - 6))
-    _CARDS[key] = out
-    return out
-
-
-def quote_sprite(text):
-    key = ("quote", text)
-    if key in _CARDS:
-        return _CARDS[key]
-    ws = text.split()
-    n = 1 if len(ws) <= 3 else (2 if len(ws) <= 6 else 3)
-    per = -(-len(ws) // n)
-    lines = [" ".join(ws[k:k + per]) for k in range(0, len(ws), per)]
-    lays = [text_layer(l_, font_for(l_, 66, "title"), fill=(255, 255, 255) if k < len(lines) - 1 else (255, 214, 60), stroke=3, stroke_fill=(0, 0, 0), shadow=(0, 5, 8, 0.9), max_w=int(W * 0.5))
-            for k, l_ in enumerate(lines)]
-    w_ = max(l.width for l in lays) + 20
-    pitch = [int(l.height * 0.78) for l in lays]
-    h_ = sum(pitch) + 24
-    out = Image.new("RGBA", (w_, h_), (0, 0, 0, 0))
-    y = 0
-    for l, p_ in zip(lays, pitch):
-        out.alpha_composite(l, (w_ - l.width - 10, y))
-        y += p_
-    _CARDS[key] = out
-    return out
-
-
-def draw_quote(fr, tl, t0, a, ov):
-    spr = quote_sprite(ov.get("text") or "")
-    q = e_out(cl((tl - t0) / 0.45))
-    put(fr, spr, W - 56 - spr.width / 2 + (1 - q) * 420, H * 0.40, 1.0, a)
-
-
-def draw_place(fr, tl, t0, a, ov):
-    it = ov.get("it") or {}
-    spr = place_sprite(it.get("text") or "", it.get("sub") or "")
-    q = e_out(cl((tl - t0) / 0.5))
-    put(fr, spr, 54 + spr.width / 2 - (1 - q) * 380, H - 56 - spr.height / 2, 1.0, a)
-
-
-def _name_card(text, n, size):
-    key = ("nm2", text, n, size)
-    if key in _CARDS:
-        return _CARDS[key]
-    f = font_for(text, size, "title")
-    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
-    full_w = int(probe.textlength(text, font=f)) + 60
-    h = int(size * 1.45)
-    im = Image.new("RGBA", (full_w + 20, h), (0, 0, 0, 0))
-    pre = text[:n]
-    w_pre = int(probe.textlength(pre, font=f))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([2, int(h * 0.56), 2 + w_pre + 52, int(h * 0.56) + int(size * 0.46)], radius=4, fill=(226, 32, 44, 255))  # red brush strip grows with the letters
-    lay = text_layer(pre, f, fill=(255, 255, 255), stroke=2, stroke_fill=(0, 0, 0), shadow=(0, 4, 6, 0.8))
-    im.alpha_composite(lay, (14, max(0, (h - lay.height) // 2 - int(size * 0.22))))
-    _CARDS[key] = im
-    return im
-
-
-def draw_name(fr, tl, t0, a, ov, sh=None):
-    """Reference 8:35 (SUMITRA): the name is typed letter by letter (about 0.06 s per letter) on a red strip, white condensed capitals, next to the person at chest height."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    if text.isascii():
-        text = text.upper()
-    text = text[:16]
-    size = int(H * 0.098)
-    n = max(1, min(len(text), 1 + int((tl - t0) / 0.06)))
-    spr = _name_card(text, n, size)
-    full = _name_card(text, len(text), size)
-    sx = _subj(sh)[0] if sh else 0.5
-    cx = min(max(sx * W + 0.16 * W, full.width / 2 + 0.04 * W), W - full.width / 2 - 0.04 * W)
-    put(fr, spr, cx - full.width / 2 + spr.width / 2, H * 0.71, 1.0, a)
-
-
-# ---- feature call-out: the subject's picture, straight arrows from its parts to round pictures at the side
-FEATURE_MAX = [int(os.environ.get("MAX_FEATURE", "2" if TEST_SEC else "5"))]
-
-
-def locate_features(img, subject, parts):
-    """Gemini looks at the cut-out and says where each named part is (fractions of width / height)."""
-    pts = [None] * len(parts)
-    if not GEMINI_KEY or VERIFY["off"]:
-        return pts
-    try:
-        flat = Image.new("RGB", img.size, (255, 255, 255))
-        flat.paste(img, mask=img.getchannel("A"))
-        flat.thumbnail((640, 640))
-        buf = io.BytesIO()
-        flat.save(buf, "JPEG", quality=82)
-        txt, _t = gemini(f'This picture shows "{subject}". Give the centre of each named part as fractions of the picture width and height (x and y from 0 to 1, origin top-left): {json.dumps(parts)}. '
-                         'Return ONLY JSON: {"points":[{"part":"...","x":0.5,"y":0.5}]}', json_mode=True, temperature=0.0, image=base64.b64encode(buf.getvalue()).decode(), optional=True)
-        for r in (parse_json(txt).get("points") or []):
-            for n, p in enumerate(parts):
-                if str(r.get("part", "")).strip().lower() == p.lower() and pts[n] is None:
-                    x, y = float(r["x"]), float(r["y"])
-                    if 0 <= x <= 1 and 0 <= y <= 1:
-                        pts[n] = (x, y)
-    except Exception as e:  # noqa
-        log("  feature locate failed:", str(e)[:80])
-    return pts
-
-
-def build_feature(it, out):
-    """Cut-out of the subject + a round zoom picture for each feature. Returns True when ready."""
-    parts = [f["part_en"] for f in it["features"]]
-    rgba = cutout_object(f"{it.get('pose') or it['query_en']}, side view, full body, studio photo", Path(out), it["query_en"])
-    if rgba is None:
-        return False
-    st = png_sticker(rgba, 620)
-    pts = locate_features(st, it["query_en"], parts)
-    for n, f in enumerate(it["features"]):
-        x, y = pts[n] if pts[n] else (0.35 + 0.3 * (n % 2), 0.25 + 0.25 * n)
-        f["x"], f["y"] = x, y
-        r = int(0.16 * max(st.size))
-        crop = Image.new("RGB", (2 * r, 2 * r), (24, 26, 32))
-        box = (int(x * st.width - r), int(y * st.height - r))
-        crop.paste(st.crop((box[0], box[1], box[0] + 2 * r, box[1] + 2 * r)), (0, 0), st.crop((box[0], box[1], box[0] + 2 * r, box[1] + 2 * r)))
-        f["crop"] = crop
-    it["png_img"] = st
-    return True
-
-
-# ---- cut a sentence at a word so a split screen / map starts exactly where the first subject is named
-def cut_sentence_at(sc, w):
-    sent, wt = sc.get("sent"), sc.get("wt")
-    if not sent or not wt:
-        return None
-    j = next((k for k, s_ in enumerate(sent) if s_[0] < w < s_[1]), None)
-    if j is None:
-        return None
-    aw, bw, ta, tb = sent[j]
-    tm = max(ta + 0.1, wt[w][0] - 0.05)
-    shots_ok = len(sc.get("shots") or []) == len(sent)
-    sent[j:j + 1] = [(aw, w, ta, tm), (w, bw, tm, tb)]
-    if shots_ok:
-        words = sc["narration_hi"].split()
-        sh0 = sc["shots"][j]
-        sh1 = dict(sh0)
-        sh0["text_hi"], sh1["text_hi"] = " ".join(words[aw:w]), " ".join(words[w:bw])
-        sh1.pop("kf", None)
-        sc["shots"].insert(j + 1, sh1)
-    return j + 1
-
-
-# ---- sources tied to the names the narrator says
-def notes_for_entities(scenes):
-    """When the narrator names a person / place / organisation that has a source paragraph (its own Wikipedia article), that paragraph is shown right then."""
-    if not SRC_PARAS or STRICT_SOURCES:  # a generic encyclopedia paragraph about a named place does not support what the narrator says
-        return 0
-    n = 0
-    used = set()
-    for sc in _ph_scenes(scenes):
-        have = sc.setdefault("items", [])
-        for it in list(have):
-            ent = (it.get("entity_en") or "").strip().lower() if isinstance(it, dict) else ""
-            if not ent or it.get("kind") not in ("person", "name", "place"):
-                continue
-            hit = next(((k, v) for k, v in SRC_PARAS.items() if ent in v["title"].lower() and k not in used), None) or \
-                next(((k, v) for k, v in SRC_PARAS.items() if ent in v["text"].lower() and k not in used), None)
-            if not hit or any(isinstance(x, dict) and x.get("kind") == "note" and abs(x.get("w", -9) - it["w"]) < 12 for x in have):
-                continue
-            k, v = hit
-            used.add(k)
-            mk = ""
-            m_ = re.search(re.escape(ent), v["text"], re.I)
-            if m_:
-                mk = v["text"][m_.start():m_.end()]
-            have.append({"w": min(len(sc["narration_hi"].split()) - 1, it["w"] + 2), "kind": "note", "text": v["text"], "mark": mk, "sub": v["title"].replace("|", "-")[:70], "dom": ""})
-            n += 1
-    log("source cards for named people / places:", n)
-    return n
-
-
-# ---- a new picture at every new idea inside a sentence
-def concept_shots(scenes, topic=""):
-    if not GEMINI_KEY:
-        return 0
-    rows = []
-    for i, sc in enumerate(scenes):
-        if sc.get("type") != "photo":
-            continue
-        for k, sh in enumerate(sc.get("shots") or []):
-            if len(str(sh.get("text_hi") or "").split()) >= 8:
-                rows.append((i, k, sh))
-    made = 0
-    for a in range(0, len(rows), 14):
-        part = rows[a:a + 14]
-        listing = "\n".join(f"S{i}.{k}: " + " ".join(f"{j}:{w}" for j, w in enumerate(str(sh["text_hi"]).split())) for i, k, sh in part)
-        prompt = f"""Documentary editor (topic: {topic}). Each row = ONE picture shown while the narrator says these numbered Hindi words. A picture must change at EVERY new idea, so what is on screen always matches the words being spoken.
-Decide for each row whether it holds 2 or 3 different ideas (a place is named, THEN a person / a birth / an event, THEN a feeling, a profession, a part, a movement). If so give the part starts. Each part has at least 3 words. One idea = one part.
-Picture rules: a named city / village / forest / river / mountain = an AERIAL DRONE VIEW of exactly that place (query "<place> aerial view", clip_en "<place> aerial drone view"); a birth = a newborn baby; a child = a real child; emotions = a real person visibly feeling it; professions = a real person at work in that role; a death = a quiet respectful scene; an abstract idea = one concrete symbolic real scene; a named thing = that thing. Never a cartoon, toy or statue.
-Return ONLY JSON: {{"rows":[{{"id":"S0.1","parts":[{{"from":0,"query_en":"2-4 English words","prompt_en":"realistic photo description","clip_en":"subject + action or empty","entity_en":"exact Wikipedia title or empty"}}]}}]}}
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.15)
-        except Exception as e:  # noqa
-            log("concept shots failed:", str(e)[:100])
-            continue
-        for r in (out.get("rows") or []):
-            m_ = re.match(r"S(\d+)\.(\d+)$", str(r.get("id") or ""))
-            if not m_:
-                continue
-            i, k = int(m_.group(1)), int(m_.group(2))
-            if not any(x[0] == i and x[1] == k for x in part):
-                continue
-            ps_ = [p for p in (r.get("parts") or []) if isinstance(p, dict)]
-            sh = scenes[i]["shots"][k]
-            ws = str(sh["text_hi"]).split()
-            starts = []
-            for p in ps_[:3]:
-                try:
-                    f = int(p.get("from"))
-                except Exception:  # noqa
-                    continue
-                if (not starts and f == 0) or (starts and f >= starts[-1][0] + 3 and f <= len(ws) - 3):
-                    starts.append((f, p))
-            if len(starts) < 2 or starts[0][0] != 0:
-                continue
-            new = []
-            for n_, (f, p) in enumerate(starts):
-                e = starts[n_ + 1][0] if n_ + 1 < len(starts) else len(ws)
-                s2 = dict(sh)
-                s2["text_hi"] = " ".join(ws[f:e])
-                if n_:
-                    s2.pop("kf", None)
-                    s2.pop("label", None)
-                q_ = clean_short(p.get("query_en"), 50)
-                if q_ and q_.isascii():
-                    s2["query_en"], s2["entity_en"] = q_, clean_short(p.get("entity_en"), 70)
-                    s2["prompt_en"] = clean_short(p.get("prompt_en"), 300) or ("a realistic photo of " + q_)
-                    ce = clean_short(p.get("clip_en"), 50)
-                    s2["clip_en"], s2["motion"] = (ce, True) if ce and ce.isascii() else ("", False)
-                new.append(s2)
-            scenes[i]["shots"][k] = new  # replaced below
-            made += len(new) - 1
-    for sc in scenes:  # flatten the replaced entries
-        if sc.get("shots"):
-            flat = []
-            for x in sc["shots"]:
-                flat.extend(x if isinstance(x, list) else [x])
-            sc["shots"] = flat
-    log("extra pictures from concept splits:", made)
-    return made
-
-
-# ---- a PNG animation for (almost) every scene
-def png_pass(scenes, topic=""):
-    ph = _ph_scenes(scenes)
-    lack = [sc for sc in ph if not any(isinstance(i, dict) and i.get("kind") in ("explain", "action", "feature") for i in (sc.get("items") or []))]
-    need = max(3, int(len(ph) * 0.7)) - (len(ph) - len(lack))
-    if need <= 0 or not lack or not GEMINI_KEY:
-        return 0
-    added = 0
-    for a in range(0, len(lack), 8):
-        if added >= need:
-            break
-        batch = lack[a:a + 8]
-        listing = "\n".join(f"SCENE {ph.index(sc)}: {_numbered(sc)}" for sc in batch)
-        prompt = f"""Hindi documentary scenes (every word numbered), topic: {topic}. For EACH scene pick the ONE concrete thing worth showing as an animated cut-out PNG on top of the background picture, to explain what the narrator says.
-- something that MOVES or acts (an animal running, a bird flying, a rock falling, a ship coming closer) -> "action" {{"verb":"run|walk|swim|fly|jump|fall|rise|approach|retreat|spin|shake|grow","dir":"right|left|toward|away|up|down","pose_en":"e.g. lion running"}}
-- an object / part / tool being explained -> "explain" {{"anim":"pop|slide|drop|zoom|spin"}}
-- an abstract idea -> a concrete symbol as "explain" (time = clock, money = coins, justice = scales, danger = warning sign, knowledge = book, idea = light bulb, medicine = pills...)
-Real photographic subjects only, never people's faces, never cartoons.
-Return ONLY JSON: {{"scenes":[{{"i":0,"w":word number where it is spoken,"kind":"action" or "explain","text_hi":"label 1-3 words (explain only)","query_en":"1-3 English words","...":"..."}}]}}
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.25)
-        except Exception as e:  # noqa
-            log("png pass failed:", str(e)[:100])
-            continue
-        for r in (out.get("scenes") or []):
-            try:
-                i, w = int(r.get("i")), int(r.get("w"))
-            except Exception:  # noqa
-                continue
-            sc = next((x for x in batch if ph.index(x) == i), None)
-            q_ = clean_short(r.get("query_en"), 50)
-            if sc is None or not q_ or not q_.isascii() or not (0 <= w < len(sc["narration_hi"].split())) or added >= need:
-                continue
-            if str(r.get("kind")) == "action" and str(r.get("verb", "")).lower() in ACTION_SPAN:
-                vb = str(r["verb"]).lower()
-                dr = str(r.get("dir") or "right").lower()
-                rec = {"w": w, "kind": "action", "text": "", "query_en": q_, "pose": clean_short(r.get("pose_en"), 60), "verb": vb,
-                       "dir": dr if dr in ("right", "left", "toward", "away", "up", "down") else "right", "span": ACTION_SPAN[vb]}
-            else:
-                an = str(r.get("anim") or "pop")
-                rec = {"w": w, "kind": "explain", "text": clean_short(r.get("text_hi"), 30), "query_en": q_, "anim": an if an in KF_PRESETS else "pop"}
-            sc.setdefault("items", []).append(rec)
-            added += 1
-    log("PNG animations added by the guarantee pass:", added)
-    return added
-
-
-PLACE_PARENT = {"अहमदाबाद": "गुजरात", "सूरत": "गुजरात", "मुंबई": "महाराष्ट्र", "पुणे": "महाराष्ट्र", "नागपुर": "महाराष्ट्र", "जयपुर": "राजस्थान", "लखनऊ": "उत्तर प्रदेश", "कानपुर": "उत्तर प्रदेश",
-                "वाराणसी": "उत्तर प्रदेश", "आगरा": "उत्तर प्रदेश", "मैनपुरी": "उत्तर प्रदेश", "अयोध्या": "उत्तर प्रदेश", "पटना": "बिहार", "भोपाल": "मध्य प्रदेश", "इंदौर": "मध्य प्रदेश",
-                "कोलकाता": "पश्चिम बंगाल", "चेन्नई": "तमिलनाडु", "बेंगलुरु": "कर्नाटक", "हैदराबाद": "तेलंगाना", "शिमला": "हिमाचल प्रदेश", "मनाली": "हिमाचल प्रदेश", "दिल्ली": "भारत"}
-_STATES = {"राजस्थान", "गुजरात", "महाराष्ट्र", "बिहार", "पंजाब", "हरियाणा", "उत्तराखंड", "कर्नाटक", "केरल", "तमिलनाडु", "तेलंगाना", "ओडिशा", "असम", "झारखंड", "छत्तीसगढ़", "गोवा", "कश्मीर", "लद्दाख",
-           "उत्तर प्रदेश", "मध्य प्रदेश", "हिमाचल प्रदेश", "आंध्र प्रदेश", "अरुणाचल प्रदेश", "पश्चिम बंगाल"}
-
-
-def auto_overlays(scenes):
-    """Rule-based detector: every spoken year (+month), month, place (city + its state, state + India), number with a unit and quoted sentence."""
-    n = {"year": 0, "stat": 0, "place": 0, "bubble": 0}
-    for sc in _ph_scenes(scenes):
-        toks = sc["narration_hi"].split()
-        have = sc.setdefault("items", [])
-        cand, used, side, sidx, i = [], set(), ["left", "right"], 0, 0
-        while i < len(toks):
-            raw, c = toks[i], _ct(toks[i])
-            cn = c.translate(_DEV)
-            if c in MONTHS_HI:
-                nxt = next((j for j in (i + 1, i + 2) if j < len(toks) and re.fullmatch(r"\d{4}", _ct(toks[j]).translate(_DEV)) and 1000 <= int(_ct(toks[j]).translate(_DEV)) <= 2100), None)
-                if nxt is not None:
-                    cand.append({"w": i, "kind": "year", "text": " ".join(_ct(t) for t in toks[i:nxt + 1]), "year_num": int(_ct(toks[nxt]).translate(_DEV)), "month": MONTHS_HI[c]})
-                    used.update(range(i, nxt + 1))
-                    i = nxt + 1
-                    continue
-                cand.append({"w": i, "kind": "stat", "text": c, "tone": "place"})
-            elif re.fullmatch(r"\d{4}", cn) and 1000 <= int(cn) <= 2100 and i not in used:
-                cand.append({"w": i, "kind": "year", "text": c, "year_num": int(cn), "month": None})
-            elif re.fullmatch(r"\d[\d,\.]{0,8}", cn) and i + 1 < len(toks) and _ct(toks[i + 1]) in UNITS_HI:
-                cand.append({"w": i, "kind": "stat", "text": c + " " + _ct(toks[i + 1])})
-                i += 2
-                continue
-            elif i + 1 < len(toks) and (c + " " + _ct(toks[i + 1])) in PLACES_HI:
-                nm = c + " " + _ct(toks[i + 1])
-                cand.append({"w": i, "kind": "place", "text": nm, "sub": "भारत" if nm in _STATES else PLACE_PARENT.get(nm, "")})
-                i += 2
-                continue
-            elif c in PLACES_HI:
-                cand.append({"w": i, "kind": "place", "text": c, "sub": "भारत" if c in _STATES else PLACE_PARENT.get(c, "")})
-            if raw and raw[0] in _QOPEN and not raw[:2] == "''":
-                j = i
-                while j < len(toks) and j < i + 12 and not (toks[j] and toks[j][-1] in _QCLOSE and (j > i or len(toks[j]) > 1)):
-                    j += 1
-                if j < len(toks) and 2 <= j - i + 1 <= 11:
-                    q_ = " ".join(" ".join(toks[i:j + 1]).strip("\"“”‘’'").split()[:7])
-                    cand.append({"w": i, "kind": "bubble", "text": q_, "side": side[sidx % 2]})
-                    sidx += 1
-                    i = j + 1
-                    continue
-            i += 1
-        for r in cand:
-            if any(isinstance(x, dict) and abs(x.get("w", -9) - r["w"]) < 3 and (x.get("kind") == r["kind"] or r["kind"] == "stat" and x.get("kind") in ("stat", "year", "place")) for x in have):
-                continue
-            have.append(r)
-            n[r["kind"]] += 1
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-        del have[16:]
-    log("auto detector added:", n)
-    return n
-
-
-def overlay_pass(scenes, topic=""):
-    """Gemini detector over every word: year, place (+ its region), name (person / animal / thing), real person card, stat, verdict, PNG explain / action, feature call-out, bubble."""
-    ph = [(i, sc) for i, sc in enumerate(scenes) if sc["type"] == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    n_add = {k: 0 for k in ("year", "place", "name", "person", "stat", "verdict", "explain", "action", "feature", "bubble", "quote")}
-    seen_names = set()
-    for a in range(0, len(ph), 5):
-        batch = ph[a:a + 5]
-        listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
-        prompt = f"""Film editor task. Hindi narration, every word numbered (index:word). Video topic: {topic}
-Go through EVERY word of EACH scene and detect everything below that is really spoken (up to 6 helpers per scene; never two on the same word; each exactly on the word where it is spoken):
-- "year": a date / year / period. {{"w":..,"kind":"year","text_hi":"as spoken","year_num":1984 or null,"month":12 or null}} (year_num only for a real year 1000-2100).
-- "place": EVERY named city / village / district / state / country / forest / river / mountain / university campus. {{"w":..,"kind":"place","text_hi":"the place as spoken (big)","sub_hi":"the bigger region it lies in: city -> state, state -> country, village -> district or state, else empty"}}
-- "name": the FIRST time a person, animal species, object or organisation is named (a girl called Sumitra, a lion, a university). {{"w":..,"kind":"name","text_hi":"the name as spoken","sub_hi":"what it is in 1-2 words, e.g. लड़की, वैज्ञानिक, शेर, संस्था, or empty"}}. Never repeat a name.
-- "person": a REAL, notable public person (scientist, author, leader). {{"w":..,"kind":"person","text_hi":"name as spoken","entity_en":"exact English Wikipedia title"}}. Never for private people or story characters.
-- "stat": a striking short duration / number / count ("३ महीने", "४५ मिनट"). {{"w":..,"kind":"stat","text_hi":"1-3 words"}}
-- "verdict": false / true, myth / fact, did / did not. {{"w":..,"kind":"verdict","text_hi":"","circles":[{{"query_en":"1-3 English words, a REAL photo","mark":"cross" or "tick","label_hi":"1-2 words"}}]}} 2-3 circles.
-- "explain": a concrete thing, part or tool that is clearer as a clean cut-out PNG. {{"w":..,"kind":"explain","text_hi":"label 1-3 words","query_en":"1-3 English words naming the REAL object","anim":"pop|slide|drop|zoom|spin"}}. Abstract idea -> a concrete symbol (time = clock, money = coins, justice = scales, danger = warning sign, knowledge = book, idea = light bulb).
-- "action": something MOVING or doing a visible action. {{"w":..,"kind":"action","text_hi":"","query_en":"the real moving thing","pose_en":"e.g. lion running","verb":"run|walk|swim|fly|jump|fall|rise|approach|retreat|spin|shake|grow","dir":"right|left|toward|away|up|down"}}
-- "feature": the narrator lists SPECIAL FEATURES / abilities / parts of ONE subject. {{"w":..,"kind":"feature","text_hi":"","query_en":"the subject","pose_en":"subject, side view","features":[{{"label_hi":"short Hindi label","part_en":"the body part / detail in English"}}]}} 2-4 features, at most one per video.
-- "bubble": the narrator quotes what a person said. {{"w":..,"kind":"bubble","text_hi":"the quoted words, max 6","side":"left" or "right"}}
-- "quote": a short dramatic line, prediction, threat or promise (max 7 words) that deserves BIG text at the right of the screen. {{"w":..,"kind":"quote","text_hi":"the line"}} (at most 2 per scene)
-Return ONLY JSON: {{"scenes":[{{"i":0,"items":[]}}]}}
-{listing}"""
-        try:
-            out = gemini_json_opt(prompt, 0.2)
-        except Exception as e:  # noqa
-            log("overlay pass failed:", str(e)[:100])
-            continue
-        for r in (out.get("scenes") or []):
-            try:
-                i = int(r.get("i"))
-            except Exception:  # noqa
-                continue
-            if not any(i == j for j, _ in batch):
-                continue
-            sc = scenes[i]
-            nwd = len(sc["narration_hi"].split())
-            have = sc.setdefault("items", [])
-            for it in (r.get("items") or [])[:6]:
-                if not isinstance(it, dict):
-                    continue
-                kind = str(it.get("kind") or "")
-                try:
-                    w = int(it.get("w"))
-                except Exception:  # noqa
-                    continue
-                if kind not in n_add or not (0 <= w < nwd):
-                    continue
-                if any(isinstance(x, dict) and (x.get("w") == w or (abs(x.get("w", -9) - w) < 4 and x.get("kind") == kind)) for x in have):
-                    continue
-                txt = clean_short(it.get("text_hi"), 40)
-                rec = None
-                if kind == "verdict":
-                    rec = parse_verdict(w, it)
-                elif kind == "person":
-                    ent_ = clean_short(it.get("entity_en"), 70)
-                    if txt and ent_ and ent_.isascii():
-                        rec = {"w": w, "kind": "person", "text": txt, "entity_en": ent_, "sub": ""}
-                elif kind in ("place", "name"):
-                    if txt and txt not in seen_names:
-                        seen_names.add(txt)
-                        rec = {"w": w, "kind": kind, "text": txt, "sub": clean_short(it.get("sub_hi"), 30)}
-                elif kind == "action":
-                    q_, vb_ = clean_short(it.get("query_en"), 50), str(it.get("verb") or "").lower()
-                    if q_ and q_.isascii() and vb_ in ACTION_SPAN:
-                        dr_ = str(it.get("dir") or "").lower()
-                        rec = {"w": w, "kind": "action", "text": "", "query_en": q_, "pose": clean_short(it.get("pose_en"), 60), "verb": vb_,
-                               "dir": dr_ if dr_ in ("right", "left", "toward", "away", "up", "down") else "right", "span": ACTION_SPAN[vb_]}
-                elif kind == "explain":
-                    q_ = clean_short(it.get("query_en"), 50)
-                    if q_ and q_.isascii():
-                        an = str(it.get("anim") or "pop")
-                        rec = {"w": w, "kind": "explain", "text": txt or "", "query_en": q_, "anim": an if an in KF_PRESETS else "pop"}
-                elif kind == "feature":
-                    fl = []
-                    for f in (it.get("features") or [])[:4]:
-                        if isinstance(f, dict) and clean_short(f.get("part_en"), 40) and clean_short(f.get("part_en"), 40).isascii() and clean_short(f.get("label_hi"), 30):
-                            fl.append({"label": clean_short(f.get("label_hi"), 30), "part_en": clean_short(f.get("part_en"), 40)})
-                    q_ = clean_short(it.get("query_en"), 50)
-                    if len(fl) >= 2 and q_ and q_.isascii() and n_add["feature"] < FEATURE_MAX[0]:
-                        rec = {"w": w, "kind": "feature", "text": "", "query_en": q_, "pose": clean_short(it.get("pose_en"), 60), "features": fl, "span": 3.4 + 0.85 * len(fl)}
-                elif kind == "year":
-                    if txt:
-                        rec = {"w": w, "kind": "year", "text": txt, "mark": "", "sub": ""}
-                        yn, mo = parse_year(it)
-                        if yn:
-                            rec["year_num"], rec["month"] = yn, mo
-                elif txt:
-                    rec = {"w": w, "kind": kind, "text": txt, "mark": "", "sub": ""}
-                    if kind == "bubble" and str(it.get("side") or "") in ("left", "right"):
-                        rec["side"] = str(it["side"])
-                if rec:
-                    have.append(rec)
-                    n_add[kind] += 1
-            have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-            del have[16:]
-    log("overlay pass added:", n_add)
-    return n_add
-
-
-def draw_popup(fr, sh, tl):
-    sp = sh.get("popup")
-    if sp is None:
-        return
-    t0, t1 = 0.12, sh["dur"] - 0.05
-    if not (t0 < tl < t1):
-        return
-    q = e_back((tl - t0) / 0.38)
-    out = cl((t1 - tl) / 0.2)
-    wob = math.sin(tl * 3.2 + sh["phase"]) * 0.025
-    cx = W * (0.5 + 0.31 * sh["pop_side"])
-    cy = H * 0.56 + math.sin(tl * 2.4 + sh["phase"]) * 8
-    s2 = sp.rotate(math.degrees(wob) * 2 + sh["pop_side"] * 4, resample=Image.BICUBIC, expand=True)
-    put(fr, s2, cx, cy, (0.15 + 0.85 * cl(q)) * (0.6 + 0.4 * out), min(1.0, (tl - t0) * 8) * out)
-
-
 def empty_side(img):
     """'left' or 'right': the half of the picture with less detail / no skin tones, where overlay text will not cover a face or body."""
     np = _np()
@@ -7884,1227 +2966,90 @@ def empty_side(img):
     return side
 
 
-def ov_spot(sh, spr, cands):
-    """Pick the screen spot (cx, cy) from cands where the overlay is farthest from the picture's main subject (face / body / object)."""
-    try:
-        if "subj" not in sh:
-            sh["subj"] = subject_center(sh["img"]) if sh.get("img") is not None else (0.5, 0.5)
-        sx, sy = sh["subj"][0] * W, sh["subj"][1] * H
-    except Exception:  # noqa
-        return cands[0]
-    def score(c):
-        dx = max(0.0, abs(c[0] - sx) - spr.width / 2) / W
-        dy = max(0.0, abs(c[1] - sy) - spr.height / 2) / H
-        return dx + dy
-    return max(cands, key=score)
-
-
-def draw_ov(fr, sh, tl, pal):
-    ov = sh.get("ov")
-    if not ov:
-        return
-    t0, t1 = 0.22, min(sh["dur"] - 0.08, OV_MAXT.get(ov["kind"], 4.2))
-    if not (t0 < tl < t1):
-        return
-    if ov["kind"] in V2_KINDS and draw_v2(fr, sh, tl, ov, pal, t0, t1):
-        return
-    if ov["kind"] == "note":  # source caption on the empty side of the picture, discussed phrase gets underlined
-        a = cl((tl - t0) * 4) * (1 - cl((tl - (t1 - 0.35)) / 0.35))
-        if a > 0.01:
-            s0 = ov_sprite("note0", ov["text"], ov.get("mark", ""), pal)
-            su = ov_sprite("note_u", ov["text"], ov.get("mark", ""), pal)
-            cx = W * (0.26 if ov.get("side") == "left" else 0.74)
-            cy = H * 0.52 + (1 - e_out(cl((tl - t0) / 0.5))) * 28
-            put(fr, s0, cx, cy, 1.0, a)
-            pu = e_out(cl((tl - t0 - 0.9) / 0.9))  # red underline is drawn left to right
-            if pu > 0.02:
-                cw_ = max(2, int(su.width * pu))
-                put(fr, su.crop((0, 0, cw_, su.height)), cx - (su.width - cw_) / 2, cy, 1.0, a)
-        return
-    spr = ov_sprite(ov["kind"], ov["text"], ov.get("mark", ""), pal)
-    q = e_back((tl - t0) / 0.4)
-    a = cl((tl - t0) * 6) * (1 - cl((tl - (t1 - 0.25)) / 0.25))
-    if ov["kind"] == "place":
-        cx, cy = ov_spot(sh, spr, [(50 + spr.width / 2, H - 70 - spr.height / 2), (W - 50 - spr.width / 2, H - 70 - spr.height / 2),
-                                   (50 + spr.width / 2, 60 + spr.height / 2)])
-        cx -= (1 - cl(q)) * 220 * (1 if cx < W / 2 else -1)
-    elif ov["kind"] == "title":
-        cx, cy = ov_spot(sh, spr, [(W / 2, H * 0.30), (W / 2, H * 0.80)])
-        put(fr, spr, cx, cy, 1.18 - 0.18 * cl(q), a)
-        return
-    elif ov["kind"] == "year":
-        cx, cy = ov_spot(sh, spr, [(W / 2, H - 40 - spr.height / 2), (W / 2, 50 + spr.height / 2), (W * 0.2, H - 40 - spr.height / 2), (W * 0.8, H - 40 - spr.height / 2)])
-        cx -= (1 - cl(q)) * 360
-        put(fr, spr, cx, cy, 1.0, a)
-        return
-    elif ov["kind"] == "bubble":
-        try:
-            if "subj" not in sh:
-                sh["subj"] = subject_center(sh["img"]) if sh.get("img") is not None else (0.5, 0.5)
-            sx_, sy_ = sh["subj"]
-        except Exception:  # noqa
-            sx_, sy_ = 0.5, 0.5
-        spk = (ov.get("it") or {}).get("side") or ""
-        ax = {"left": 0.30, "right": 0.70}.get(spk, sx_) * W  # the bubble's tail points at the speaker
-        tail = "R" if (ax > W * 0.62) else "L"
-        spr = ov_sprite("bubble", ov["text"], tail, pal)
-        cx = ax + (spr.width / 2 - 34) if tail == "L" else ax - (spr.width / 2 - 34)
-        cy = max(spr.height / 2 + 20, (sy_ - 0.17) * H - spr.height / 2 - 24)
-        cx = min(max(cx, spr.width / 2 + 14), W - spr.width / 2 - 14)
-    elif ov["kind"] == "note":
-        cx, cy = W - 30 - spr.width / 2, 40 + spr.height / 2 - (1 - cl(q)) * 160
-    else:
-        cx, cy = W - 40 - spr.width / 2 + (1 - cl(q)) * 300, 70 + spr.height / 2
-    put(fr, spr, cx, cy, 0.7 + 0.3 * cl(q) if ov["kind"] == "bubble" else 1.0, a)
-
-
-
-
-WATERMARK = os.environ.get("WATERMARK", "1") != "0"  # reference: a tiny grey "Generative AI" at the lower left of every AI picture (WATERMARK=0 switches it off)
-
-
-def name_ok(text):
-    """A name label is for a PERSON of the story (reference: SUMITRA, JAGDISH SINGH): it must be a character of the visual bible. Never a common word."""
-    t = re.sub(r"\s+", " ", str(text or "").strip().lower())
-    if not t:
-        return False
-    if not (STORY_STYLE and CAST.get("on")):
-        return not STORY_STYLE
-    for c in CAST["chars"].values():
-        for nm in (c.get("name"), c.get("name_hi")):
-            n_ = re.sub(r"\s+", " ", str(nm or "").strip().lower())
-            if n_ and (n_ in t or t in n_):
-                return True
-    return False
-
-
-def draw_watermark(fr):
-    """Reference: a tiny grey "Generative AI" at the lower left of every AI picture (WATERMARK=0 switches it off)."""
-    key = ("wm", W, H)
-    if key not in _VX:
-        _VX[key] = text_layer("Generative AI", font_for("Generative AI", max(14, int(H * 0.021)), "geom"), fill=(235, 235, 235))
-    sp = _VX[key]
-    put(fr, sp, W * 0.012 + sp.width / 2, H * 0.957, 1.0, 0.45)
-
-
-def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):
-    shots = build_shots(sc, dur, speech_dur, ctx, sc.get("tone"))
-    dust = Dust(ctx["rnd"].random())
-    lt = lower_third(sc["headline_hi"], pal) if (PILLS_ON and sc.get("headline_hi")) else None  # orange tag boxes are OFF
-    for sh in shots:
-        sh["lab"] = lower_third(sh["label"], pal) if (PILLS_ON and sh.get("label")) else None
-    for sh in shots[1:]:
-        nm, g = TRANS_SFX.get(sh["trans"], (None, 0))
-        if nm:
-            events.append((sh["t0"], nm, g * 0.6))
-    if lt is not None:
-        events.append((0.25, "pop", 0.55))
-    ends = {}
-    wt_ = sc.get("wt")
-    items = []
-    if sc.get("items") and wt_:
-        rr = ctx["rnd"]
-        for k_, it in enumerate(sc["items"]):
-            if (REF_ONLY and it["kind"] in REF_BLOCK) or (REF_ONLY and it["kind"] == "name" and not name_ok(it.get("text"))) or it["kind"] not in ITEM_KINDS or (it["kind"] in ("explain", "action", "feature") and it.get("png_img") is None) or (it["kind"] == "beforeafter" and it.get("img2") is None):
-                continue
-            w_ = min(it["w"], len(wt_) - 1)
-            t0_ = max(0.1, wt_[w_][0] - (R2_LEAD if REF2 else 0.08))
-            if it.get("at_end"):
-                t0_ = max(0.1, dur - ITEM_KINDS[it["kind"]] - 0.3)
-            items.append({"t0": t0_, "t1": min(dur - 0.1, t0_ + (it.get("span") or ITEM_KINDS[it["kind"]])), "span": it.get("span") or ITEM_KINDS[it["kind"]], "slot": ITEM_SLOT[it["kind"]], "it": it,
-                          "ps": {"phase": rr.uniform(0, 6), "pop_side": -1 if k_ % 2 == 0 else 1, "popup": it.get("popup_img"),
-                                 "ov": None if it["kind"] == "popup" else {"kind": it["kind"], "text": (it["text"] + "|" + it.get("sub", "")) if it["kind"] in ("place", "note") else it.get("text", ""), "mark": it.get("mark", ""), "it": it}}})
-        items = schedule_items(items, dur)  # helpers share the screen only when they use different areas; none is shown shorter than its reading time
-        items.sort(key=lambda x: DRAW_LAYER.get(x["it"]["kind"], 2))  # pictures under, text cards on top
-        for x_ in items:
-            x_["ps"]["dur"] = max(0.4, x_["t1"] - x_["t0"])
-            if x_["it"]["kind"] in ("verdict", "explain", "person", "stat", "action", "feature", "name", "qmark", "compare", "chart", "hl"):
-                events.append((x_["t0"] + (0.22 if REF2 else 0.0), "pop", 0.6))
-
-    def draw(t):
-        idx = 0
-        for k, sh in enumerate(shots):
-            if sh["t0"] <= t:
-                idx = k
-        sh = shots[idx]
-        tl = t - sh["t0"]
-        fr = shot_frame(sh, tl)
-        if idx > 0 and tl < sh["tdur"]:
-            if idx - 1 not in ends:
-                ends[idx - 1] = shot_frame(shots[idx - 1], shots[idx - 1]["dur"])
-            fr = blend_trans(ends[idx - 1], fr, tl / sh["tdur"], sh["trans"])
-        fr = fx_apply(fr, t, int(t * FPS), sh["phase"])
-        dust.draw(fr, t)
-        for k_w in sc.get("kw") or ():  # the picture gives a small punch-in on every key word the narrator says
-            u_ = (t - k_w["t"]) / 0.38
-            if 0 <= u_ < 1:
-                zz_ = 1 + 0.03 * math.sin(math.pi * u_)
-                cw_, ch_ = W / zz_, H / zz_
-                fr = fr.crop((int((W - cw_) / 2), int((H - ch_) / 2), int((W + cw_) / 2), int((H + ch_) / 2))).resize((W, H), Image.BICUBIC)
-                break
-        if lt is not None:
-            q = e_back((t - 0.2) / 0.5)
-            out = 1 - cl((t - (dur - 0.45)) / 0.35)
-            put(fr, lt, 70 + lt.width / 2 - (1 - cl(q)) * 420, 78, 1.0, cl((t - 0.2) * 5) * out)
-        if sh.get("lab") is not None and 0.12 < tl < min(sh["dur"] - 0.1, 3.4):
-            lq = e_back((tl - 0.2) / 0.45)
-            lo = 1 - cl((tl - (min(sh["dur"] - 0.15, 3.2) - 0.3)) / 0.3)
-            lab = sh["lab"]
-            put(fr, lab, 60 + lab.width / 2 - (1 - cl(lq)) * 380, H - 190, 1.0, cl((tl - 0.2) * 5) * lo)
-        pu = sh.get("pulse")
-        if pu and tl < 0.55:
-            fr.paste(Image.blend(fr, Image.new("RGB", fr.size, pu), 0.34 * (1 - tl / 0.55) ** 1.5))
-        draw_popup(fr, sh, tl)
-        draw_ov(fr, sh, tl, pal)
-        def _items_pass(post):
-            for x_ in items:
-                if x_["t0"] <= t < x_["t1"] and ((x_["it"]["kind"] in POST_KINDS) == post):
-                    ov_ = x_["ps"].get("ov")
-                    if x_["ps"].get("_idx") != idx:  # the picture under this item changed: re-measure the subject
-                        x_["ps"]["_idx"] = idx
-                        x_["ps"]["img"] = sh.get("img")
-                        x_["ps"].pop("subj", None)
-                    if ov_ and ov_["kind"] in ("note", "verdict", "explain", "action", "feature") and "side" not in ov_:
-                        ov_["side"] = empty_side(fr)  # keep the text off the person / subject
-                    draw_popup(fr, x_["ps"], t - x_["t0"])
-                    draw_ov(fr, x_["ps"], t - x_["t0"], pal)
-        _items_pass(False)  # everything that lives ON the photo is drawn first ...
-        _items_pass(True)
-        _gr = str(sh.get("grade") or sc.get("grade") or "")
-        if _gr in ("redwash", "dread", "bwred") and t < 1.4:  # reference 464-465 s: the scene arrives under a red wash that relaxes
-            try:
-                _n = _np()
-                _k = 0.42 * (1 - cl(t / 1.4)) ** 1.5
-                fr.paste(Image.fromarray((_n.asarray(fr).astype(_n.float32) * (1 - _k) + _n.array((190, 18, 28), _n.float32) * _k).clip(0, 255).astype(_n.uint8)))
-            except Exception:  # noqa
-                pass
-        if WATERMARK and (CAST["on"] or STORY_STYLE):
-            try:
-                draw_watermark(fr)
-            except Exception:  # noqa
-                pass
-        return fr
-    return draw
-
-
-def _bubbles():
-    return [(soft_circle(r, (255, 255, 255), a), x, y, sp, ph) for (r, a, x, y, sp, ph) in
-            [(150, 0.16, 190, 140, 0.35, 0.0), (95, 0.20, 1090, 210, 0.5, 1.7), (210, 0.12, 980, 560, 0.28, 3.1),
-             (70, 0.22, 330, 600, 0.6, 4.4)]]
-
-
-def _draw_bubbles(frame, bubbles, t):
-    for sp, x, y, speed, ph in bubbles:
-        put(frame, sp, x + 24 * math.sin(t * speed + ph), y + 18 * math.cos(t * speed * 0.8 + ph), 1.0, 1.0)
-
-
-_qt = {}
-
-
-def quick_text(s, size, fill, stroke=0, stroke_fill=(255, 255, 255), role="title", fill2=None):
-    key = (s, size, fill, stroke, stroke_fill, role, fill2)
-    if key not in _qt:
-        if len(_qt) > 600:
-            _qt.clear()
-        _qt[key] = text_layer(s, load_font(size, role), fill=fill, fill2=fill2, stroke=stroke, stroke_fill=stroke_fill,
-                              shadow=(0, 5, 5, 0.35) if stroke else None)
-    return _qt[key]
-
-
-BAR_COLS = [(255, 120, 40), (30, 140, 255), (40, 190, 120), (235, 70, 120)]
-
-
-# ---- render one scene to a silent mp4
-def pick_transition(i, sc, prev_sc, ctx):
-    rnd = ctx["rnd"]
-    if i == 0:
-        return "fade", 0.7
-    hint = sc.get("transition")
-    if hint == "cut":
-        return "none", 0.0
-    if hint in ("slide_l", "slide_r", "slide_u", "slide_d"):
-        return hint, 0.6
-    if hint in ("fade", "zoom", "whip", "wipe", "circle", "flash"):
-        return hint, 0.55 if hint == "flash" else 0.5
-    if i == 1:
-        return "flash", 0.55
-    if sc["type"] in EXPLAINERS or (prev_sc and prev_sc["type"] in EXPLAINERS):
-        return rnd.choice(["wipe", "fade", "fade", "zoom"]), 0.5
-    _k = rnd.choice(TRANS_BY_TONE.get(sc.get("tone"), SLIDE_MIX))
-    return _k, (0.9 if _k == "pandark" else TRANS_DUR.get(_k, 0.6))
-
-
-# ---- map / globe / route animation and layered cross-section (drawn in code, no pictures needed)
-LAND_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson"
-LAND_FALLBACK = [  # crude continent outlines (lon, lat); used only when the real map data cannot be downloaded
-    [(-168, 66), (-162, 70), (-156, 71), (-141, 70), (-128, 70), (-115, 68), (-95, 72), (-85, 69), (-82, 63), (-93, 59), (-88, 56), (-82, 53),
-     (-79, 52), (-78, 58), (-77, 62), (-70, 61), (-65, 60), (-62, 57), (-56, 53), (-60, 48), (-65, 48), (-66, 44), (-70, 43), (-74, 40),
-     (-76, 35), (-81, 31), (-80, 26), (-83, 29), (-85, 30), (-90, 29), (-95, 29), (-97, 26), (-97, 22), (-95, 19), (-91, 19), (-90, 21),
-     (-87, 21), (-88, 16), (-84, 15), (-83, 10), (-79, 9), (-77, 8), (-80, 7), (-84, 9), (-87, 13), (-92, 14), (-96, 16), (-102, 18),
-     (-105, 20), (-106, 23), (-110, 27), (-113, 31), (-115, 30), (-112, 25), (-110, 23), (-112, 26), (-115, 29), (-117, 33), (-121, 35),
-     (-124, 40), (-124, 47), (-128, 51), (-133, 56), (-140, 59), (-148, 60), (-153, 58), (-158, 57), (-164, 55), (-158, 58), (-162, 60),
-     (-166, 62)],
-    [(-77, 8), (-72, 12), (-65, 11), (-60, 8), (-52, 5), (-50, 0), (-44, -2), (-35, -5), (-35, -9), (-39, -14), (-40, -20), (-44, -23),
-     (-48, -26), (-49, -29), (-53, -34), (-58, -35), (-57, -38), (-62, -39), (-65, -42), (-65, -47), (-68, -50), (-69, -52), (-68, -55),
-     (-72, -54), (-75, -50), (-74, -44), (-73, -38), (-71, -30), (-70, -20), (-76, -14), (-81, -6), (-80, -2), (-78, 2)],
-    [(-9, 37), (-9, 43), (-2, 43.5), (-1, 46), (-4, 48), (2, 51), (5, 53), (8, 54), (9, 57), (11, 55), (14, 54), (20, 55), (22, 59), (28, 60),
-     (23, 65), (25, 66), (21, 64), (17, 61), (19, 60), (16, 56), (12, 56), (11, 59), (6, 58), (5, 62), (14, 67), (20, 70), (30, 71), (40, 67),
-     (44, 68), (60, 69), (70, 73), (80, 73), (100, 77), (113, 74), (130, 72), (140, 72), (160, 70), (170, 70), (180, 68), (180, 65), (178, 63),
-     (163, 60), (162, 56), (156, 51), (156, 57), (142, 59), (137, 54), (141, 52), (140, 48), (135, 43), (130, 42), (129, 36), (126, 35),
-     (126, 38), (125, 40), (121, 40), (119, 37), (122, 37), (121, 31), (122, 29), (120, 24), (117, 23), (110, 21), (108, 21), (106, 18),
-     (109, 12), (105, 9), (103, 10), (100, 13), (99, 8), (103, 2), (101, 3), (98, 8), (98, 16), (94, 17), (92, 21), (90, 22), (87, 21),
-     (85, 20), (80, 15), (80, 10), (77, 8), (73, 16), (72, 21), (69, 22), (66, 25), (61, 25), (57, 26), (56, 27), (51, 28), (48, 30),
-     (50, 26), (52, 24), (56, 25), (58, 23), (60, 22), (55, 17), (52, 16), (45, 13), (43, 13), (39, 21), (35, 28), (34.5, 29.5), (35, 33),
-     (36, 36), (30, 36), (27, 37), (26, 40), (23, 40), (24, 38), (22, 37), (21, 40), (19, 42), (14, 45), (12, 44), (16, 41), (18, 40),
-     (16, 38), (12, 42), (9, 44), (5, 43), (3, 43), (0, 39), (-2, 37), (-5, 36)],
-    [(-17, 21), (-16, 28), (-10, 30), (-6, 36), (0, 36), (10, 37), (11, 33), (20, 31), (25, 32), (32, 31), (34, 28), (38, 21), (43, 12),
-     (51, 12), (48, 5), (41, -2), (40, -10), (40, -16), (35, -22), (32, -28), (27, -34), (20, -35), (18, -32), (14, -23), (12, -17),
-     (13, -9), (9, -1), (9, 4), (5, 6), (-4, 5), (-8, 4), (-13, 8), (-17, 14)],
-    [(114, -22), (122, -18), (130, -12), (137, -12), (136, -15), (141, -17), (142, -11), (146, -19), (153, -26), (151, -34), (147, -38),
-     (140, -38), (135, -34), (131, -31), (124, -33), (115, -34)],
-    [(-73, 78), (-60, 82), (-30, 83), (-18, 79), (-20, 70), (-35, 66), (-43, 60), (-50, 64), (-55, 70), (-65, 76)],
-    [(-180, -72), (-120, -74), (-60, -65), (-60, -75), (0, -70), (60, -67), (120, -66), (180, -70), (180, -90), (-180, -90)],
-    [(-5, 50), (1, 51), (2, 53), (-2, 56), (-3, 58.5), (-6, 58), (-5, 55), (-3, 54), (-5, 52)],
-    [(-10, 52), (-6, 52), (-6, 55), (-10, 54)],
-    [(130, 31), (132, 34), (135, 34), (140, 36), (142, 40), (141, 45), (139, 40), (136, 36), (131, 34)],
-    [(44, -25), (47, -25), (50, -15), (49, -12), (44, -17)],
-    [(95, 5), (98, 4), (105, -5), (102, -4), (95, 2)], [(109, 1), (117, 7), (119, 1), (116, -4), (110, -3)],
-    [(105, -6), (114, -7.5), (114, -8.5), (106, -7)], [(131, -1), (141, -3), (150, -10), (142, -9), (138, -8), (132, -4)],
-    [(172, -34), (178, -38), (175, -41), (172, -41)], [(167, -46), (174, -41), (171, -44.5)], [(80, 9.5), (82, 7), (80.5, 6), (79.8, 8)],
-]
-
-
-def get_land():
-    """Real Natural Earth coastlines (downloaded once, cached); crude built-in outlines if the download is impossible."""
-    if "land" in _C:
-        return _C["land"]
-    np = _np()
-    rings, src = [], "builtin"
-    cache = ROOT / "land.json"
-    data = None
-    try:
-        if cache.exists():
-            data = json.loads(cache.read_text())
-        elif os.environ.get("NO_LAND_DOWNLOAD") != "1":
-            r = requests.get(LAND_URL, timeout=40)
-            if r.ok:
-                data = r.json()
-                try:
-                    cache.write_text(json.dumps(data))
-                except Exception:  # noqa
-                    pass
-        if data:
-            for f in data.get("features", []):
-                g = f.get("geometry") or {}
-                polys = g.get("coordinates", []) if g.get("type") == "MultiPolygon" else [g.get("coordinates", [])] if g.get("type") == "Polygon" else []
-                for poly in polys:
-                    if poly:
-                        rings.append(np.array(poly[0], dtype=np.float64)[:, :2])
-            if rings:
-                src = "natural-earth"
-    except Exception as e:  # noqa
-        log("map data download failed:", type(e).__name__)
-    if not rings:
-        rings = [np.array(r, dtype=np.float64) for r in LAND_FALLBACK]
-    _C["land"], _C["land_src"] = rings, src
-    return rings
-
-
-def gc_points(a, b, n=40):
-    np = _np()
-
-    def vec(la, lo):
-        la, lo = math.radians(la), math.radians(lo)
-        return np.array([math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la)])
-    v1, v2 = vec(*a), vec(*b)
-    om = math.acos(max(-1.0, min(1.0, float(v1 @ v2))))
-    out = []
-    for k in range(n + 1):
-        f = k / n
-        v = v1 if om < 1e-6 else (math.sin((1 - f) * om) * v1 + math.sin(f * om) * v2) / math.sin(om)
-        out.append((math.degrees(math.asin(max(-1, min(1, v[2])))), math.degrees(math.atan2(v[1], v[0]))))
-    return out
-
-
-def hav_km(a, b):
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return 12742 * math.asin(min(1, math.sqrt(h)))
-
-
-def pin_sprite(pal):
-    k = 4
-    s = 44
-    im = Image.new("RGBA", (s * k, s * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.ellipse([4 * k, 4 * k, (s - 4) * k, (s - 4) * k], fill=(255, 255, 255, 255))
-    d.ellipse([9 * k, 9 * k, (s - 9) * k, (s - 9) * k], fill=(230, 40, 60, 255))
-    d.ellipse([s * k / 2 - 4 * k, s * k / 2 - 4 * k, s * k / 2 + 4 * k, s * k / 2 + 4 * k], fill=(255, 255, 255, 255))
-    return im.resize((s, s), Image.LANCZOS)
-
-
-
-# --------------------------------------------------------------------------- split-screen list of real photos with red brush label cards
-# --------------------------------------------------------------------------- 3D terrain map (distance / "from one place to another")
-def fnoise(w, h, seed, octaves=5):
-    np = _np()
-    rng = np.random.RandomState(seed)
-    acc, amp, tot = np.zeros((h, w), np.float32), 1.0, 0.0
-    for o in range(octaves):
-        gw = 4 * 2 ** o
-        gh = max(2, int(gw * h / w))
-        g = rng.rand(gh, gw).astype(np.float32)
-        acc += amp * np.asarray(Image.fromarray(g, mode="F").resize((w, h), Image.BICUBIC), np.float32)
-        tot += amp
-        amp *= 0.5
-    return acc / tot
-
-
-def homography(src, dst):
-    np = _np()
-    A, b = [], []
-    for (x, y), (u, v) in zip(src, dst):
-        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
-        b.append(u)
-        A.append([0, 0, 0, x, y, 1, -v * x, -v * y])
-        b.append(v)
-    h = np.linalg.solve(np.array(A, float), np.array(b, float))
-    return np.append(h, 1.0).reshape(3, 3)
-
-
-def find_word_time(sc, label):
-    wt, wds = sc.get("wt"), sc["narration_hi"].split()
-    if not wt or len(wt) != len(wds):
-        return None
-    toks = [x.strip("।,?!") for x in label.split() if len(x.strip("।,?!")) > 1]
-    for k, w_ in enumerate(wds):
-        if any(tk in w_ or (len(w_) > 2 and w_.strip("।,?!") in tk) for tk in toks):
-            return max(0.8, wt[k][0] - 0.05)
-    return None
-
-
-
-ISO3 = {"IN": "IND", "PK": "PAK", "BD": "BGD", "NP": "NPL", "LK": "LKA", "BT": "BTN", "AF": "AFG", "CN": "CHN", "ID": "IDN", "US": "USA",
-        "GB": "GBR", "CA": "CAN", "AU": "AUS", "NZ": "NZL", "ZA": "ZAF", "KE": "KEN", "NG": "NGA", "EG": "EGY", "ET": "ETH", "TZ": "TZA",
-        "BR": "BRA", "AR": "ARG", "MX": "MEX", "CL": "CHL", "PE": "PER", "CO": "COL", "FR": "FRA", "DE": "DEU", "IT": "ITA", "ES": "ESP",
-        "RU": "RUS", "JP": "JPN", "KR": "KOR", "TH": "THA", "VN": "VNM", "MY": "MYS", "PH": "PHL", "TR": "TUR", "IR": "IRN", "SA": "SAU",
-        "MM": "MMR", "NL": "NLD", "SE": "SWE", "NO": "NOR", "PL": "POL", "UA": "UKR", "MG": "MDG", "CD": "COD", "UG": "UGA", "GH": "GHA"}
-
-
-def real_terrain_ground(pts, regs, CW, CH, to_px, lon_lat_of):
-    """REAL ground: NASA GIBS satellite relief (public domain) + real district/state borders from geoBoundaries.
-    Returns (RGBA canvas, [(label, px, py)] or None on any problem -> caller falls back to the drawn terrain."""
-    np = _np()
-    try:
-        lo_a, la_a = lon_lat_of(0, 0)
-        lo_b, la_b = lon_lat_of(CW, CH)
-        lonmin, lonmax, latmin, latmax = min(lo_a, lo_b), max(lo_a, lo_b), min(la_a, la_b), max(la_a, la_b)
-        url = ("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1"
-               f"&LAYERS=BlueMarble_ShadedRelief&STYLES=&SRS=EPSG:4326&BBOX={lonmin:.5f},{latmin:.5f},{lonmax:.5f},{latmax:.5f}"
-               "&WIDTH=1400&HEIGHT=%d&FORMAT=image/jpeg" % max(300, int(1400 * (CH / CW))))
-        r = requests.get(url, timeout=60)
-        if not r.ok or "image" not in r.headers.get("content-type", ""):
-            raise RuntimeError("gibs " + str(r.status_code))
-        sat = Image.open(io.BytesIO(r.content)).convert("RGB").resize((CW, CH), Image.LANCZOS)
-        a = np.asarray(sat, np.float32)
-        a = a * (0.80 + 0.40 * fnoise(CW, CH, 21, 6))[..., None]  # fine ground detail on top of the soft satellite relief
-        a = np.clip((a - 128) * 1.18 + 128 + 6, 0, 255)
-        img = Image.fromarray(a.astype(np.uint8)).convert("RGBA")
-    except Exception as e:  # noqa
-        log("real map: satellite failed:", type(e).__name__, str(e)[:80])
-        return None
-    names = []
-    try:  # borders
-        cc = requests.get(f"https://nominatim.openstreetmap.org/reverse?format=json&zoom=3&lat={pts[0][0]}&lon={pts[0][1]}",
-                          headers={"User-Agent": "story-video-bot/1.0"}, timeout=25).json().get("address", {}).get("country_code", "").upper()
-        iso = ISO3.get(cc)
-        feats = None
-        for lvl in ("ADM2", "ADM1"):
-            if not iso:
-                break
-            cache = ROOT / f"gb_{iso}_{lvl}.json"
-            if cache.exists():
-                feats = json.loads(cache.read_text()).get("features")
-            else:
-                meta = requests.get(f"https://www.geoboundary.org/api/current/gbOpen/{iso}/{lvl}/", timeout=40).json()
-                if isinstance(meta, list):
-                    meta = meta[0]
-                u = meta.get("simplifiedGeometryGeoJSON") or meta.get("gjDownloadURL")
-                gj = requests.get(u, timeout=120).json()
-                try:
-                    cache.write_text(json.dumps(gj))
-                except Exception:  # noqa
-                    pass
-                feats = gj.get("features")
-            if feats:
-                break
-        if feats:
-            tint = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
-            td = ImageDraw.Draw(tint)
-            edge = Image.new("L", (CW, CH), 0)
-            ed = ImageDraw.Draw(edge)
-            cols = [(70, 160, 60), (215, 140, 40), (120, 120, 110), (110, 170, 80), (190, 110, 50)]
-            n_used = 0
-            for fi, f in enumerate(feats):
-                g = f.get("geometry") or {}
-                polys = g.get("coordinates", []) if g.get("type") == "MultiPolygon" else [g.get("coordinates", [])] if g.get("type") == "Polygon" else []
-                for poly in polys:
-                    if not poly:
-                        continue
-                    ring = np.array(poly[0], np.float64)[:, :2]
-                    if ring[:, 0].max() < lonmin or ring[:, 0].min() > lonmax or ring[:, 1].max() < latmin or ring[:, 1].min() > latmax:
-                        continue
-                    xy = [to_px(la, lo) for lo, la in ring]
-                    td.polygon(xy, fill=cols[hash(str((f.get("properties") or {}).get("shapeName", fi))) % len(cols)] + (95,))
-                    ed.line(xy + [xy[0]], fill=255, width=7)
-                    n_used += 1
-                    nm = (f.get("properties") or {}).get("shapeName")
-                    if nm:
-                        xs_, ys_ = zip(*xy)
-                        names.append((nm, sum(xs_) / len(xs_), sum(ys_) / len(ys_), xy))
-            if n_used:
-                img.alpha_composite(tint)
-                glow = edge.filter(ImageFilter.GaussianBlur(6)).point(lambda v: min(255, int(v * 1.1)))
-                wl = Image.new("RGBA", (CW, CH), (255, 255, 255, 0))
-                wl.putalpha(glow)
-                img.alpha_composite(wl)
-                ln = Image.new("RGBA", (CW, CH), (255, 255, 255, 0))
-                ln.putalpha(edge.filter(ImageFilter.MinFilter(3)).point(lambda v: int(v * 0.95)))
-                img.alpha_composite(ln)
-    except Exception as e:  # noqa
-        log("real map: borders failed:", type(e).__name__, str(e)[:80])
-    log("real map: satellite OK, border regions drawn:", len(names))
-    return img, names
-
-
-TERRAIN_COLS = [(84, 134, 50), (178, 118, 44), (112, 108, 98), (122, 142, 68), (150, 98, 58), (96, 120, 88)]
-
-
-MAP_AVATARS = os.environ.get("MAP_AVATARS", "1") != "0"
-_AVATAR_CACHE = {}
-
-
-def _avatar_sprite(path, d=132):
-    """Round portrait with an orange ring and a soft shadow (reference map pins)."""
-    key = (str(path), d)
-    if key in _AVATAR_CACHE:
-        return _AVATAR_CACHE[key]
-    im = Image.open(path).convert("RGB")
-    w_, h_ = im.size
-    sq = min(w_, h_)
-    im = im.crop(((w_ - sq) // 2, max(0, int((h_ - sq) * 0.15)), (w_ - sq) // 2 + sq, max(0, int((h_ - sq) * 0.15)) + sq)).resize((d, d), Image.LANCZOS)
-    ring = 10
-    sp = Image.new("RGBA", (d + 2 * ring + 12, d + 2 * ring + 12), (0, 0, 0, 0))
-    dr = ImageDraw.Draw(sp)
-    c = sp.width // 2
-    dr.ellipse([c - d // 2 - ring + 5, c - d // 2 - ring + 7, c + d // 2 + ring + 5, c + d // 2 + ring + 7], fill=(0, 0, 0, 90))
-    dr.ellipse([c - d // 2 - ring, c - d // 2 - ring, c + d // 2 + ring, c + d // 2 + ring], fill=(240, 138, 40, 255))
-    m = Image.new("L", (d, d), 0)
-    ImageDraw.Draw(m).ellipse([0, 0, d - 1, d - 1], fill=255)
-    sp.paste(im, (c - d // 2, c - d // 2), m)
-    _AVATAR_CACHE[key] = sp
-    return sp
-
-
-def make_terrain_draw(sc, dur, speech_dur, pal, events):
-    """Tilted satellite-style terrain map: coloured regions with white borders and big place names lying on the ground,
-    two tagged places, an animated arc arrow between them and the distance written along it; the camera follows each point."""
-    np = _np()
-    m = sc["map"]
-    pins = m["pins"][:5]
-    pts = [(p["lat"], p["lon"]) for p in pins]
-    regs = [dict(r) for r in (m.get("regions") or [])][:5]
-    allp = pts + [(r["lat"], r["lon"]) for r in regs]
-    lat0 = sum(a for a, _ in allp) / len(allp)
-    lon0 = sum(o for _, o in allp) / len(allp)
-    kx = math.cos(math.radians(lat0))
-    xs = [(o - lon0) * kx for _, o in allp]
-    ys = [-(a - lat0) for a, _ in allp]
-    span = max(max(xs) - min(xs), max(ys) - min(ys), 0.04)
-    CW, CH = 1800, 1100
-    sc_ = min(CW * 0.5, CH * 0.5) / (span / 2 * 1.0 + 1e-9) * 0.62
-    xc, yc = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-
-    def to_px(a, o):
-        return CW / 2 + ((o - lon0) * kx - xc) * sc_, CH / 2 + (-(a - lat0) - yc) * sc_
-    pp = [to_px(*q) for q in pts]
-    centres = [to_px(r["lat"], r["lon"]) for r in regs]
-    names = [r.get("label_hi") for r in regs]
-    rnd = random.Random(int(abs(lat0 * 1000 + lon0 * 77)))
-    while len(centres) < 4:  # anonymous extra patches so the ground never looks like one flat block
-        a_ = rnd.random() * 6.28
-        centres.append((CW / 2 + math.cos(a_) * CW * 0.45, CH / 2 + math.sin(a_) * CH * 0.45))
-        names.append(None)
-    def lon_lat_of(px, py):
-        return lon0 + ((px - CW / 2) / sc_ + xc) / kx, lat0 - ((py - CH / 2) / sc_ + yc)
-    real = real_terrain_ground(pts, regs, CW, CH, to_px, lon_lat_of) if os.environ.get("REAL_MAP", "1" if STORY_STYLE else "0") == "1" else None
-    if real:  # region names come from the real polygons that contain the named points
-        img, polys = real
-        for r_i, r_ in enumerate(regs):
-            cxy = to_px(r_["lat"], r_["lon"])
-            best_ = None
-            for nm_, cx_, cy_, xy_ in polys:
-                xs_, ys_ = zip(*xy_)
-                if min(xs_) <= cxy[0] <= max(xs_) and min(ys_) <= cxy[1] <= max(ys_):
-                    d_ = math.hypot(cx_ - cxy[0], cy_ - cxy[1])
-                    if best_ is None or d_ < best_[0]:
-                        best_ = (d_, cx_, cy_)
-            if best_:
-                centres[r_i] = (best_[1], best_[2])
-    # --- ground: warped nearest-region fields with fractal terrain texture
-    if not real:
-        LW, LH = CW // 4, CH // 4
-        gx, gy = np.meshgrid(np.arange(LW, dtype=np.float32) * 4, np.arange(LH, dtype=np.float32) * 4)
-        wx = (fnoise(LW, LH, 11, 4) - 0.5) * 220
-        wy = (fnoise(LW, LH, 12, 4) - 0.5) * 220
-        d = np.stack([(gx + wx - cx) ** 2 + (gy + wy - cy) ** 2 for cx, cy in centres])
-        lab_s = d.argmin(0).astype(np.uint8)
-        lab = np.asarray(Image.fromarray(lab_s).resize((CW, CH), Image.NEAREST))
-        tex = fnoise(CW, CH, 5, 6)
-        gyy, gxx = np.gradient(tex)
-        shade = np.clip(1.0 + (gxx + gyy) * 60, 0.6, 1.5)
-        ground = np.zeros((CH, CW, 3), np.float32)
-        for k in range(len(centres)):
-            col = np.array(TERRAIN_COLS[k % len(TERRAIN_COLS)], np.float32)
-            ground[lab == k] = col
-        ground = ground * (0.55 + 0.9 * tex)[..., None] * shade[..., None]
-        ground *= np.clip(1.15 - 0.35 * np.hypot((np.arange(CW)[None, :] - CW / 2) / CW, (np.arange(CH)[:, None] - CH / 2) / CH), 0.6, 1.1)[..., None]
-        img = Image.fromarray(np.clip(ground, 0, 255).astype(np.uint8)).convert("RGBA")
-        edge = np.zeros((CH, CW), np.uint8)
-        edge[:, 1:] |= (lab[:, 1:] != lab[:, :-1]).astype(np.uint8)
-        edge[1:, :] |= (lab[1:, :] != lab[:-1, :]).astype(np.uint8)
-        em = Image.fromarray(edge * 255).filter(ImageFilter.MaxFilter(5))
-        glow = em.filter(ImageFilter.GaussianBlur(7)).point(lambda v: min(255, int(v * 1.2)))
-        wl = Image.new("RGBA", (CW, CH), (255, 255, 255, 0))
-        wl.putalpha(glow)
-        img.alpha_composite(wl)
-        line = Image.new("RGBA", (CW, CH), (255, 255, 255, 0))
-        line.putalpha(em.point(lambda v: int(v * 0.9)))
-        img.alpha_composite(line)
-    for (cx, cy), nm in zip(centres, names):  # big region names lying on the ground
-        if not nm:
-            continue
-        for (px_, py_) in pp:  # keep the big name clear of the tags
-            dd = math.hypot(cx - px_, cy - py_)
-            if dd < 330:
-                ux_, uy_ = ((cx - px_) / dd, (cy - py_) / dd) if dd > 1 else (0.0, -1.0)
-                cx, cy = px_ + ux_ * 340, py_ + uy_ * 340
-        lay = text_layer(nm.upper() if nm.isascii() else nm, load_font(150, "title"), fill=(255, 255, 255), stroke=3, stroke_fill=(30, 30, 30))
-        lay = lay.rotate(-10 if int(cx) % 2 else 8, expand=True, resample=Image.BICUBIC)
-        sh = Image.new("RGBA", lay.size, (0, 0, 0, 0))
-        sh.putalpha(lay.getchannel("A").filter(ImageFilter.GaussianBlur(6)).point(lambda v: int(v * 0.6)))
-        pos = (int(cx - lay.width / 2), int(cy - lay.height / 2))
-        img.alpha_composite(sh, (pos[0] + 6, pos[1] + 8))
-        img.alpha_composite(lay, pos)
-    # --- tilt (perspective): far edge narrower, like a camera looking down at an angle
-    OW, OH = 1800, 1012
-    quad = [(300, 70), (1500, 70), (1960, OH), (-160, OH)]
-    Hm = homography([(0, 0), (CW, 0), (CW, CH), (0, CH)], quad)
-    Hi = np.linalg.inv(Hm)
-    Hi = Hi / Hi[2, 2]
-    tilt = img.transform((OW, OH), Image.PERSPECTIVE, tuple(Hi.flatten()[:8]), Image.BICUBIC)
-    back = Image.new("RGBA", (OW, OH), (22, 26, 32, 255))
-    fog = np.linspace(0.75, 0.0, int(OH * 0.4)).astype(np.float32)
-    back.alpha_composite(tilt)
-    ti = np.asarray(back.convert("RGB"), np.float32).copy()
-    ti[:len(fog)] = ti[:len(fog)] * (1 - fog[:, None, None]) + np.array([30, 34, 40], np.float32) * fog[:, None, None]
-    TI = Image.fromarray(ti.astype(np.uint8))
-
-    def proj(x, y):
-        v = Hm @ np.array([x, y, 1.0])
-        return float(v[0] / v[2]), float(v[1] / v[2])
-    P_ = [proj(*q) for q in pp]
-    NP = len(P_)
-    A_, B_ = P_[0], P_[-1]
-
-    def make_arc(a_pt, b_pt):
-        c_ = ((a_pt[0] + b_pt[0]) / 2, (a_pt[1] + b_pt[1]) / 2 - (0.42 * math.hypot(b_pt[0] - a_pt[0], b_pt[1] - a_pt[1]) + 70))
-        return [((1 - f) ** 2 * a_pt[0] + 2 * (1 - f) * f * c_[0] + f * f * b_pt[0], (1 - f) ** 2 * a_pt[1] + 2 * (1 - f) * f * c_[1] + f * f * b_pt[1])
-                for f in [k / 70 for k in range(71)]]
-    arcs = [make_arc(P_[k], P_[k + 1]) for k in range(NP - 1)]
-    arc = arcs[0] if arcs else [(0.0, 0.0)] * 71
-    km = hav_km(pts[0], pts[-1])
-    ktxt = (f"{km:.1f}" if km < 10 else f"{km:,.0f}") + " किमी दूर"
-    mid_i = 38
-    ang = math.degrees(math.atan2(arc[mid_i + 2][1] - arc[mid_i - 2][1], arc[mid_i + 2][0] - arc[mid_i - 2][0]))
-    if ang > 90:
-        ang -= 180  # always readable, never upside down
-    elif ang < -90:
-        ang += 180
-    ktxt_sp = quick_text(ktxt, 46, (255, 255, 255), stroke=5, stroke_fill=(25, 25, 25), role="label")  # reference "15 km away": small white text along the arrow, never bigger than the place names
-    ktxt_sp = ktxt_sp.rotate(-ang, expand=True, resample=Image.BICUBIC)
-    nx, ny = -(arc[mid_i + 2][1] - arc[mid_i - 2][1]), (arc[mid_i + 2][0] - arc[mid_i - 2][0])
-    nn = math.hypot(nx, ny) or 1
-    kpos = (arc[mid_i][0] + nx / nn * 44, arc[mid_i][1] + ny / nn * 44)
-    if kpos[1] > arc[mid_i][1]:
-        kpos = (arc[mid_i][0] - nx / nn * 44, arc[mid_i][1] - ny / nn * 44)  # keep the text above the line
-    tags = []
-    for p_ in pins:
-        lay = text_layer('"' + p_["label_hi"] + '"', load_font(34, "label"), fill=(40, 30, 0))
-        w_, h_ = lay.width + 34, lay.height + 18
-        tg = Image.new("RGBA", (w_, h_), (0, 0, 0, 0))
-        bx = Image.new("RGBA", (w_, h_), (255, 214, 10, 255))
-        bx.putalpha(rounded_mask((w_, h_), 8))
-        tg.alpha_composite(bx)
-        tg.alpha_composite(lay, ((w_ - lay.width) // 2, (h_ - lay.height) // 2 - 1))
-        tags.append(tg)
-    # --- timing: each place appears exactly when it is named; an arrow runs from each place to the next
-    tp_ = []
-    for k_, p_ in enumerate(pins):
-        t_ = find_word_time(sc, p_["label_hi"])
-        gap_ = min(1.4, max(0.45, (dur - 1.4) / max(1, len(pins) - 1)))
-        floor_ = (tp_[-1] + gap_) if tp_ else min(1.2, 0.15 * dur)
-        tp_.append(t_ if (t_ is not None and t_ >= floor_) else floor_ + (min(1.0, gap_) if tp_ else 0.0))
-    if tp_[-1] > dur - 1.0 and dur > 1.5:  # the whole animation must end inside the sentence's time slot
-        f_ = max(0.3, (dur - 1.0) / tp_[-1])
-        tp_ = [t_ * f_ for t_ in tp_]
-    kk = min(1.0, max(0.3, dur / (tp_[-1] + 2.2)))  # shorter sentence -> shorter camera moves
-    t1, t2 = tp_[0], tp_[-1]
-    t_arr0 = t1 + 0.5 * kk
-    t_text = t2 + 0.15
-    events += [(0.2, "whoosh_soft", 0.8)] + [(t_, "pop", 0.8) for t_ in tp_] + ([(t_text, "ding", 0.7)] if NP == 2 else [])
-    pin_img = pin_sprite(pal)
-    ext = max(abs(A_[0] - B_[0]) * 1.6, abs(A_[1] - B_[1]) * 2.2, 160.0)
-    z_far, z_near = 1.0, max(1.5, min(3.0, OW * 0.62 / ext))
-    z_end = max(1.2, min(2.6, OW * 0.8 / ext))
-    if NP == 1:  # a single named place: the camera dives to it and pulls back
-        kfs = [(0.0, z_far, OW / 2, OH / 2), (max(0.05, t1 - 0.6 * kk), 1.7, A_[0], A_[1] - 40), (max(t1 + 0.6, min(t1 + 2.6, dur - 0.3)), 1.35, A_[0], A_[1] - 90)]
-    elif NP == 2:
-        kfs = [(0.0, z_far, OW / 2, OH / 2), (max(0.05, t1 - 0.7 * kk), z_near, A_[0], A_[1] - 40), (t_arr0 + 0.3 * kk, z_near, A_[0], A_[1] - 40),
-               (max(t_arr0 + 0.35 * kk, t2 - 0.1), z_near * 0.95, B_[0], B_[1] - 60), (max(t2 + 0.5 * kk, min(t2 + 2.0, dur - 0.3)), z_end, (A_[0] + B_[0]) / 2 - 40, (A_[1] + B_[1]) / 2 - 120)]
-    else:  # several places: the camera follows every pin in turn, then pulls back to show them all
-        xs2, ys2 = [q[0] for q in P_], [q[1] for q in P_]
-        ext2 = max((max(xs2) - min(xs2)) * 1.5, (max(ys2) - min(ys2)) * 2.1, 200.0)
-        zq = max(1.2, min(2.4, OW * 0.8 / ext2))
-        z_pin = max(1.5, min(2.4, zq * 1.25))
-        kfs = [(0.0, z_far, OW / 2, OH / 2)]
-        for k_, q_ in enumerate(P_):
-            kfs.append((max(kfs[-1][0] + 0.1, tp_[k_] - 0.5 * kk), z_pin, q_[0], q_[1] - 50))
-            kfs.append((kfs[-1][0] + 0.9 * kk, z_pin, q_[0], q_[1] - 50))
-        kfs.append((max(kfs[-1][0] + 0.3, min(tp_[-1] + 2.0, dur - 0.3)), zq, (min(xs2) + max(xs2)) / 2, (min(ys2) + max(ys2)) / 2 - 100))
-
-    def cam(t):
-        if t <= kfs[0][0]:
-            return kfs[0][1:]
-        for a_, b_ in zip(kfs, kfs[1:]):
-            if t <= b_[0]:
-                q = e_io(cl((t - a_[0]) / max(1e-3, b_[0] - a_[0])))
-                return math.exp(lerp(math.log(a_[1]), math.log(b_[1]), q)), lerp(a_[2], b_[2], q), lerp(a_[3], b_[3], q)
-        return kfs[-1][1:]
-
-    def draw(t):
-        z, cx, cy = cam(t)
-        vw = OW / z
-        vh = vw * H / W
-        cx = min(OW - vw / 2, max(vw / 2, cx))
-        cy = min(OH - vh / 2, max(vh / 2, cy))
-        l, tp = cx - vw / 2, cy - vh / 2
-        fr = TI.crop((int(l), int(tp), int(l + vw), int(tp + vh))).resize((W, H), Image.BILINEAR)
-        k = W / vw
-
-        def sp(x, y):
-            return (x - l) * k, (y - tp) * k
-        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        d = ImageDraw.Draw(ov)
-        for li, arc_l in enumerate(arcs):
-            a0 = tp_[li] + 0.5 * kk
-            a1 = tp_[li + 1] - 0.1
-            prog = cl((t - a0) / max(0.4, a1 - a0))
-            n = int(prog * 70)
-            if n >= 1:
-                ptsl = [sp(*q) for q in arc_l[:n + 1]]
-                d.line(ptsl, fill=(255, 255, 255, 70), width=int(20 * k), joint="curve")
-                d.line(ptsl, fill=(255, 255, 255, 255), width=max(4, int(9 * k)), joint="curve")
-                (x1, y1), (x2, y2) = ptsl[-2] if len(ptsl) > 1 else ptsl[-1], ptsl[-1]
-                a_ = math.atan2(y2 - y1, x2 - x1)
-                hs = 34 * k
-                d.polygon([(x2 + math.cos(a_) * hs * 0.9, y2 + math.sin(a_) * hs * 0.9),
-                           (x2 + math.cos(a_ + 2.5) * hs, y2 + math.sin(a_ + 2.5) * hs),
-                           (x2 + math.cos(a_ - 2.5) * hs, y2 + math.sin(a_ - 2.5) * hs)], fill=(255, 255, 255, 255))
-        fr = fr.convert("RGBA")
-        fr.alpha_composite(ov)
-        for i, (pt_, tt) in enumerate(zip(P_, tp_)):
-            q = t - tt
-            if q < 0:
-                continue
-            x, y = sp(*pt_)
-            sz = max(0.75, min(1.3, k))
-            ring = 1.0 + (q % 1.4) / 1.4 * 1.8
-            put(fr, soft_circle(22, (255, 255, 255), 0.5), x, y, ring * sz, 0.6 * (1 - (q % 1.4) / 1.4) * cl(q * 3))
-            put(fr, pin_img, x, y - 10 * sz, sz * e_back(q / 0.4), cl(q * 6))
-            put(fr, tags[i], x, y - (62 + lerp(-40, 0, e_out(q / 0.35))) * sz, sz, cl((q - 0.1) * 4))
-            if MAP_AVATARS and CAST.get("order") and i < len(CAST["order"]) and CAST["order"][i] in CAST.get("refs", {}):
-                try:  # the main people of the story stand at their places: first pin = the main person, second pin = the second person
-                    av_ = _avatar_sprite(CAST["refs"][CAST["order"][i]])
-                    put(fr, av_, x, y - (62 + 30 + av_.height / 2 + lerp(-30, 0, e_out(q / 0.45))) * sz, sz * e_back(cl(q / 0.5)), cl((q - 0.05) * 4) * (1 - cl((q - 2.2) / 0.5)))  # the portrait pops up with its place, then leaves so that close pins do not pile up
-                except Exception:  # noqa
-                    pass
-        if NP == 2 and t > t_text:  # distance is written only when exactly two places were named
-            x, y = sp(*kpos)
-            put(fr, ktxt_sp, x, y, max(0.7, min(1.0, k * 0.8)) * (0.9 + 0.1 * e_out(cl((t - t_text) / 0.4))), cl((t - t_text) * 4))
-        return fr.convert("RGB")
-    return draw
-
-
-def make_map_draw(sc, dur, speech_dur, pal, events):
-    np = _np()
-    m = sc["map"]
-    try:
-        spread_ = max([hav_km((a_["lat"], a_["lon"]), (b_["lat"], b_["lon"])) for a_ in m["pins"] for b_ in m["pins"]] or [0.0])
-    except Exception:  # noqa
-        spread_ = 0.0
-    if m["pins"] and spread_ < 6000 and os.environ.get("TERRAIN_ONLY", "1") != "0":  # only the tilted terrain map, no satellite / globe look
-        m2 = dict(m, mode="terrain", route=len(m["pins"]) >= 2)
-        return make_terrain_draw(dict(sc, map=m2), dur, speech_dur, pal, events)
-    if m.get("mode") == "terrain" and len(m["pins"]) >= 2:
-        return make_terrain_draw(sc, dur, speech_dur, pal, events)
-    pins = m["pins"]
-    route = m["route"] and len(pins) >= 2
-    mode = m["mode"]
-    pts = [(p["lat"], p["lon"]) for p in pins]
-    lats, lons = [p[0] for p in pts], [p[1] for p in pts]
-    span_lon = max(lons) - min(lons)
-    if mode == "globe" and (span_lon > 110 or (max(lats) - min(lats)) > 90):
-        mode = "flat"
-    land = get_land()
-    base = bg_base(tuple(pal["top"]), tuple(pal["bottom"]))
-    bubbles = _bubbles()
-    head = head_sprite(sc["headline_hi"], pal) if sc.get("headline_hi") else None
-    pin_img = pin_sprite(pal)
-    labels = [lower_third(p["label_hi"], pal) if False else text_layer(p["label_hi"], load_font(34, "label"), fill=(255, 255, 255)) for p in pins]
-    label_pills = []
-    for lay in labels:
-        w, h = lay.width + 36, lay.height + 14
-        pl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        col = Image.new("RGBA", (w, h), tuple(pal["ink"]) + (255,))
-        col.putalpha(rounded_mask((w, h), h // 2))
-        pl.alpha_composite(col)
-        pl.alpha_composite(lay, ((w - lay.width) // 2, (h - lay.height) // 2))
-        label_pills.append(pl)
-    # path through the pins
-    path = []
-    for a, b in zip(pts, pts[1:]):
-        path += gc_points(a, b, 40)[(1 if path else 0):]
-    seg_len = [0.0]
-    for a, b in zip(path, path[1:]):
-        seg_len.append(seg_len[-1] + hav_km(a, b))
-    total_km = seg_len[-1] if route else 0.0
-    pin_km = [0.0]
-    for a, b in zip(pts, pts[1:]):
-        pin_km.append(pin_km[-1] + hav_km(a, b))
-    first_pin = min(1.2, 0.18 * dur)
-    if dur < 6.0:  # the sentence is short: the whole animation must finish inside it
-        t_start, t_end = min(1.9, 0.22 * dur), max(min(1.9, 0.22 * dur) + 0.7, min(dur - 0.5, speech_dur * 0.85))
-    else:
-        t_start, t_end = 1.9, max(3.2, min(dur - 1.2, speech_dur * 0.85))
-    if route:
-        pin_t = [first_pin] + [t_start + (t_end - t_start) * (k / max(1.0, total_km)) for k in pin_km[1:]]
-    else:
-        pin_t = [first_pin + min(0.8, 0.6 * dur / max(1, len(pts))) * i for i in range(len(pts))]
-        wt_m, nw_m = sc.get("wt"), sc["narration_hi"].split()
-        if wt_m and len(wt_m) == len(nw_m):  # each pin drops exactly when its place name is spoken
-            got, last_k = [], -1
-            for p_ in pins:
-                toks = [x.strip("।,?!") for x in p_["label_hi"].split() if len(x.strip("।,?!")) > 1]
-                hit = next((k for k, w_ in enumerate(nw_m) if k > last_k and any(tk in w_ or (len(w_) > 2 and w_.strip("।,?!") in tk) for tk in toks)), None)
-                if hit is None:
-                    got = None
-                    break
-                got.append(max(min(0.9, 0.2 * dur), wt_m[hit][0] - 0.05))
-                last_k = hit
-            if got:
-                pin_t = got
-    if pin_t[-1] > dur - 1.0 and dur > 1.5:  # never let a pin drop after the sentence is over
-        f_ = max(0.3, (dur - 1.0) / pin_t[-1])
-        pin_t = [t_ * f_ for t_ in pin_t]
-    for t in pin_t:
-        events.append((t, "pop", 0.8))
-    events.append((0.2, "whoosh_soft", 0.8))
-    if route:
-        for k in range(int((t_end - t_start) / 0.12)):
-            events.append((t_start + k * 0.12, "tick", 0.12))
-        events.append((t_end, "ding", 0.7))
-    # view geometry
-    mid_lat = sum(lats) / len(lats)
-    ux = sum(math.cos(math.radians(a)) * math.cos(math.radians(o)) for a, o in pts)
-    uy = sum(math.cos(math.radians(a)) * math.sin(math.radians(o)) for a, o in pts)
-    mid_lon = math.degrees(math.atan2(uy, ux))
-    R, gcx, gcy = 228, W / 2, 322
-    PW, PH, PX, PY = 1160, 428, 60, 94
-    ocean_sprite = {}
-    if mode == "globe":
-        D = 2 * R + 40
-        gg = np.mgrid[0:2 * R, 0:2 * R].astype(np.float32)
-        d = np.sqrt((gg[0] - R) ** 2 + (gg[1] - R) ** 2) / R
-        shade = np.clip(1.0 - 0.55 * d ** 2.2, 0.35, 1.0)
-        c_in, c_out = np.array([90, 175, 235], np.float32), np.array([20, 70, 150], np.float32)
-        col = (c_out[None, None, :] + (c_in - c_out)[None, None, :] * (1 - d ** 1.5)[..., None])
-        ocean = Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)).convert("RGBA")
-        am = Image.new("L", (2 * R * 3, 2 * R * 3), 0)
-        ImageDraw.Draw(am).ellipse([0, 0, 2 * R * 3 - 1, 2 * R * 3 - 1], fill=255)
-        ocean.putalpha(am.resize((2 * R, 2 * R), Image.LANCZOS))
-        ocean_sprite["img"] = ocean
-        ocean_sprite["glow"] = glow_sprite(2 * R + 150, (255, 255, 255), 0.55)
-        hl = np.clip(1 - np.sqrt((gg[0] - R * 0.65) ** 2 + (gg[1] - R * 0.6) ** 2) / (R * 0.9), 0, 1) ** 1.6 * 70
-        edge = np.clip((d - 0.55) / 0.45, 0, 1) ** 1.6 * 120
-        sh = np.zeros((2 * R, 2 * R, 4), np.uint8)
-        sh[..., 0:3] = 255
-        sh[..., 3] = np.clip(hl, 0, 255).astype(np.uint8)
-        sh2 = np.zeros((2 * R, 2 * R, 4), np.uint8)
-        sh2[..., 0:3] = (5, 20, 60)
-        sh2[..., 3] = np.clip(edge, 0, 255).astype(np.uint8)
-        ocean_sprite["shade"] = Image.alpha_composite(Image.fromarray(sh), Image.fromarray(sh2))
-        ocean_sprite["mask"] = ocean.getchannel("A")
-
-    def centre(t):
-        # globe spins in, then turns to face each pin as it is named, finally settles on the middle of all of them
-        wp = [(0.0, mid_lat * 0.7 + 8, mid_lon + 85)]
-        for k_, (la_, lo_) in enumerate(pts):
-            wp.append((max(wp[-1][0] + 0.3, pin_t[k_] - 0.6), la_ * 0.85, lo_))
-        wp.append((max(wp[-1][0] + 0.8, pin_t[-1] + 1.8), mid_lat * 0.8, mid_lon))
-        if t <= wp[0][0]:
-            return wp[0][1:]
-        for a_, b_ in zip(wp, wp[1:]):
-            if t <= b_[0]:
-                q = e_io(cl((t - a_[0]) / max(1e-3, b_[0] - a_[0])))
-                dl = (b_[2] - a_[2] + 180) % 360 - 180
-                return lerp(a_[1], b_[1], q), a_[2] + dl * q
-        return wp[-1][1:]
-
-    def proj_globe(lat, lon, c):
-        p0, l0 = math.radians(c[0]), math.radians(c[1])
-        la, lo = np.radians(lat), np.radians(lon)
-        dl = lo - l0
-        x = R * np.cos(la) * np.sin(dl)
-        y = R * (math.cos(p0) * np.sin(la) - math.sin(p0) * np.cos(la) * np.cos(dl))
-        cc = math.sin(p0) * np.sin(la) + math.cos(p0) * np.cos(la) * np.cos(dl)
-        return x, y, cc
-
-    # flat view bounds
-    asp = PW / PH
-    h_lon = max(max(span_lon / 2 + 14, (max(lats) - min(lats)) / 2 * asp + 12), 24.0)
-    r_c = ((min(lons) + max(lons)) / 2 if span_lon < 180 else mid_lon, (min(lats) + max(lats)) / 2)
-
-    # camera keyframes: wide world -> zoom onto each pin the moment it is named -> pull back to show all of them
-    follow_hl = max(8.0, min(30.0, h_lon * (0.55 if route else 0.4)))
-    t_out = pin_t[-1] + 1.8
-    kf_view = [(0.0, 0.0, 12.0, 185.0)]
-    for k_, (la_, lo_) in enumerate(pts):
-        kf_view.append((max(kf_view[-1][0] + 0.2, pin_t[k_] - 0.7), lo_, la_, follow_hl * (1.35 if k_ == 0 else 1.0)))
-    kf_view.append((max(kf_view[-1][0] + 0.8, t_out), r_c[0], r_c[1], h_lon))
-
-    def view_kf(t):
-        if t <= kf_view[0][0]:
-            return kf_view[0][1:]
-        for a_, b_ in zip(kf_view, kf_view[1:]):
-            if t <= b_[0]:
-                q = e_io(cl((t - a_[0]) / max(1e-3, b_[0] - a_[0])))
-                return lerp(a_[1], b_[1], q), lerp(a_[2], b_[2], q), math.exp(lerp(math.log(a_[3]), math.log(b_[3]), q))
-        return kf_view[-1][1:]
-
-    def flat_view(t):
-        return view_kf(t)
-
-    def draw(t):
-        fr = base.copy()
-        _draw_bubbles(fr, bubbles, t)
-        if head is not None:
-            put(fr, head, W / 2, 62, 1.0, cl(t * 2.5))
-        screen = []  # (x, y, visible) of each pin at 1x
-        route_pts = []
-        if mode == "globe":
-            c = centre(t)
-            put(fr, ocean_sprite["glow"], gcx, gcy, 1.0, 0.8)
-            k = 2
-            cv = Image.new("RGBA", (2 * R * k, 2 * R * k), (0, 0, 0, 0))
-            dr = ImageDraw.Draw(cv)
-            for gl in range(-60, 61, 30):  # graticule
-                la = np.full(60, float(gl))
-                lo = np.linspace(-180, 180, 60)
-                x, y, cc = proj_globe(la, lo, c)
-                seg = []
-                for xi, yi, ci in zip(x, y, cc):
-                    if ci > 0:
-                        seg.append((R + xi * 1, R - yi * 1))
-                    else:
-                        if len(seg) > 1:
-                            dr.line([(a * k, b * k) for a, b in seg], fill=(255, 255, 255, 70), width=2)
-                        seg = []
-                if len(seg) > 1:
-                    dr.line([(a * k, b * k) for a, b in seg], fill=(255, 255, 255, 70), width=2)
-            for gl in range(-180, 180, 30):
-                la = np.linspace(-85, 85, 40)
-                lo = np.full(40, float(gl))
-                x, y, cc = proj_globe(la, lo, c)
-                seg = []
-                for xi, yi, ci in zip(x, y, cc):
-                    if ci > 0:
-                        seg.append((R + xi, R - yi))
-                    else:
-                        if len(seg) > 1:
-                            dr.line([(a * k, b * k) for a, b in seg], fill=(255, 255, 255, 70), width=2)
-                        seg = []
-                if len(seg) > 1:
-                    dr.line([(a * k, b * k) for a, b in seg], fill=(255, 255, 255, 70), width=2)
-            for ring in land:
-                x, y, cc = proj_globe(ring[:, 1], ring[:, 0], c)
-                if not (cc > 0).any():
-                    continue
-                n = np.hypot(x, y)
-                n[n < 1e-6] = 1e-6
-                hid = cc <= 0
-                x = np.where(hid, x / n * R * 0.999, x)
-                y = np.where(hid, y / n * R * 0.999, y)
-                poly = [((R + a) * k, (R - b) * k) for a, b in zip(x, y)]
-                if len(poly) > 2:
-                    dr.polygon(poly, fill=(120, 196, 96, 255), outline=(70, 140, 70, 255))
-            if route and len(path) > 1:
-                prog = cl((t - t_start) / (t_end - t_start)) * total_km
-                seg = []
-                for (la, lo), dist in zip(path, seg_len):
-                    if dist > prog:
-                        break
-                    x, y, cc = proj_globe(np.array([la]), np.array([lo]), c)
-                    if cc[0] > 0:
-                        seg.append(((R + x[0]) * k, (R - y[0]) * k))
-                    else:
-                        if len(seg) > 1:
-                            dr.line(seg, fill=(255, 255, 255, 255), width=14)
-                            dr.line(seg, fill=tuple(pal["accent"]) + (255,), width=8)
-                        seg = []
-                if len(seg) > 1:
-                    dr.line(seg, fill=(255, 255, 255, 255), width=14)
-                    dr.line(seg, fill=tuple(pal["accent"]) + (255,), width=8)
-                if t >= t_start and seg:
-                    route_pts.append(((seg[-1][0]) / k + gcx - R, (seg[-1][1]) / k + gcy - R))
-            cv = cv.reduce(k)
-            sphere = ocean_sprite["img"].copy()
-            sphere.alpha_composite(cv)
-            sphere.alpha_composite(ocean_sprite["shade"])
-            a = ImageChops.multiply(sphere.getchannel("A"), ocean_sprite["mask"])
-            sphere.putalpha(a)
-            put(fr, sphere, gcx, gcy, 1.0, 1.0)
-            for la, lo in pts:
-                x, y, cc = proj_globe(np.array([la]), np.array([lo]), c)
-                screen.append((gcx + x[0], gcy - y[0], cc[0] > 0.08))
-        else:
-            cx_, cy_, hl_ = flat_view(t)
-            sc_ = (PW / 2) / hl_
-            k = 2
-            cv = Image.new("RGB", (PW * k, PH * k), (150, 205, 245))
-            dr = ImageDraw.Draw(cv, "RGBA")
-
-            def fp(lat, lon):
-                return ((PW / 2 + (lon - cx_) * sc_) * k, (PH / 2 - (lat - cy_) * sc_) * k)
-            step = 30 if hl_ > 60 else (10 if hl_ > 20 else 5)
-            for gl in range(-90, 91, step):
-                dr.line([fp(gl, -180), fp(gl, 180)], fill=(255, 255, 255, 90), width=2)
-            for gl in range(-180, 181, step):
-                dr.line([fp(-90, gl), fp(90, gl)], fill=(255, 255, 255, 90), width=2)
-            for ring in land:
-                poly = [fp(b, a) for a, b in ring]
-                xs = [p[0] for p in poly]
-                ys = [p[1] for p in poly]
-                if max(xs) < 0 or min(xs) > PW * k or max(ys) < 0 or min(ys) > PH * k:
-                    continue
-                dr.polygon(poly, fill=(120, 196, 96, 255), outline=(70, 140, 70, 255))
-            if route and len(path) > 1:
-                prog = cl((t - t_start) / (t_end - t_start)) * total_km
-                seg = []
-                for (la, lo), dist in zip(path, seg_len):
-                    if dist > prog:
-                        break
-                    seg.append(fp(la, lo))
-                if len(seg) > 1:
-                    dr.line(seg, fill=(255, 255, 255, 255), width=14, joint="curve")
-                    dr.line(seg, fill=tuple(pal["accent"]) + (255,), width=8, joint="curve")
-                if t >= t_start and seg:
-                    route_pts.append((PX + seg[-1][0] / k, PY + seg[-1][1] / k))
-            panel = cv.reduce(k).convert("RGBA")
-            pm = rounded_mask((PW, PH), 30)
-            panel.putalpha(pm)
-            border = Image.new("RGBA", (PW + 12, PH + 12), (255, 255, 255, 255))
-            border.putalpha(rounded_mask((PW + 12, PH + 12), 36))
-            put(fr, border, PX + PW / 2, PY + PH / 2, 1.0, 1.0)
-            put(fr, panel, PX + PW / 2, PY + PH / 2, 1.0, 1.0)
-            for la, lo in pts:
-                x, y = fp(la, lo)
-                inside = 0 <= x <= PW * k and 0 <= y <= PH * k
-                screen.append((PX + x / k, PY + y / k, inside))
-        for i, (x, y, vis) in enumerate(screen):
-            q = t - pin_t[i]
-            if q < 0 or not vis:
-                continue
-            drop = lerp(-70, 0, e_out(q / 0.35))
-            ring_r = 1.0 + (q % 1.4) / 1.4 * 1.6
-            nxt = pin_t[i + 1] if i + 1 < len(pin_t) else None
-            old = 0.0 if nxt is None else cl((t - nxt) / 0.5) * (1 - cl((t - t_out + 0.2) / 0.6))  # earlier pins shrink away while the camera follows the new one
-            put(fr, soft_circle(22, (255, 255, 255), 0.5), x, y - 18, ring_r, 0.6 * (1 - (q % 1.4) / 1.4) * cl(q * 3) * (1 - old))
-            put(fr, pin_img, x, y - 20 + drop, e_back(q / 0.4) * (1 - 0.3 * old), cl(q * 6))
-            ly = y - 62 if i % 2 == 0 else y + 22
-            put(fr, label_pills[i], x, ly + drop * 0.3, 1.0 - 0.25 * old, cl((q - 0.15) * 4) * (1 - 0.85 * old))
-        for (x, y) in route_pts:
-            put(fr, soft_circle(14, (255, 255, 255), 1.0), x, y, 1.0 + 0.1 * math.sin(t * 9), 1.0)
-        if route:
-            prog = cl((t - t_start) / (t_end - t_start)) * total_km
-            if t > t_start - 0.1:
-                txt = f"≈ {prog:,.0f} किमी"
-                put(fr, quick_text(txt, 54, tuple(pal["accent"]), stroke=8, stroke_fill=(255, 255, 255), role="label"),
-                    230 if mode == "globe" else W / 2, 505 if mode == "globe" else 92 + PH - 28, 1.0, cl((t - t_start + 0.1) * 4))
-        return fr
-    return draw
-
-
-LAYER_COLS = [(255, 196, 60), (255, 130, 50), (230, 70, 60), (170, 40, 110), (90, 40, 140)]
-
-
-# --------------------------------------------------------------------------- SKETCH scenes: animated line-art diagrams that EXPLAIN (parchment / dark paper, drawn on stroke by stroke)
-SK_WU, SK_HU = 100.0, 56.25
-SK_THEMES = {
-    "paper": {"top": (236, 224, 200), "bot": (214, 196, 160), "ink": (58, 40, 28), "accent": (188, 34, 34), "soft": (226, 205, 168), "rays": (170, 140, 100), "dark": False},
-    "dark": {"top": (9, 11, 22), "bot": (20, 24, 44), "ink": (240, 204, 124), "accent": (255, 122, 52), "soft": (60, 54, 40), "rays": (120, 100, 60), "dark": True},
-}
-
-
-def _make_draw(sc, dur, sp, pal, ctx, events):
-    typ = sc["type"]
-    if typ == "map":
-        return make_map_draw(sc, dur, sp, pal, events)
-    return make_photo_draw(sc, dur, sp, ctx, events, pal)
-
-
-def render_scene(i, sc, out, pal, ctx, prev_sc, last):
-    dur, sp = sc["dur"], sc["speech_dur"]
-    events = []
-    draw = _make_draw(sc, dur, sp, pal, ctx, events)
-    subs = make_subtrack(sc["narration_hi"], sp, dur, pal, sc.get("wt"))
-    trans, tdur = pick_transition(i, sc, prev_sc, ctx)
-    nm, g = TRANS_SFX.get(trans, (None, 0))
-    if nm and i > 0:
-        events.append((0.0, nm, g))
-    if i == 0:
-        events.append((0.3, "impact", 0.8))
-        events.append((max(0.5, dur - 2.7), "riser", 0.75))
-    n = max(2, int(round((ctx["t0"] + dur) * FPS)) - ctx["frames"])
-    ctx["frames"] += n
-    cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", str(out)]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    pre = None
-    try:
-        for k in range(n):
-            t = k / FPS
-            fr = draw(t)
-            if t < tdur and trans != "none":
-                fr = blend_trans(ctx["prev"], fr, t / tdur, trans)
-            pre = fr
-            out_fr = fr.copy()
-            draw_sub(out_fr, subs, t)
-            if last:
-                a = cl((t - (dur - 0.9)) / 0.9)
-                if a > 0:
-                    out_fr = Image.blend(out_fr, Image.new("RGB", (W, H), (0, 0, 0)), a)
-            proc.stdin.write(out_fr.tobytes())
-        proc.stdin.close()
-        err = proc.stderr.read().decode(errors="ignore")
-        if proc.wait() != 0:
-            raise RuntimeError("scene encode failed: " + err[-800:])
-    except BrokenPipeError:
-        raise RuntimeError("scene encode failed (pipe): " + proc.stderr.read().decode(errors="ignore")[-800:])
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-    ctx["prev"] = pre
-    for t, nm_, g_ in events:
-        ctx["sfx"].append((ctx["t0"] + t, nm_, g_))
-    ctx["t0"] += dur
-
-
-_RENDER = {}
-
-
-def _scene_plan(scenes):
-    t0, frames, plan = 0.0, 0, []
-    for sc in scenes:
-        n = max(2, int(round((t0 + sc["dur"]) * FPS)) - frames)
-        plan.append((t0, frames, n))
-        frames += n
-        t0 += sc["dur"]
-    return plan
-
-
-def _last_frame(i):
-    """The last picture of scene i (the next scene blends from it); drawn again in the worker that needs it."""
-    scenes, pal, plan = _RENDER["scenes"], _RENDER["pal"], _RENDER["plan"]
-    sc = scenes[i]
-    ctx = {"prev": Image.new("RGB", (W, H), (0, 0, 0)), "t0": plan[i][0], "frames": plan[i][1], "sfx": [], "imgs": {}, "rnd": random.Random(i), "last_cam": None}
-    return _make_draw(sc, sc["dur"], sc["speech_dur"], pal, ctx, [])((plan[i][2] - 1) / FPS)
-
-
-def _render_chunk(rng):
-    lo, hi = rng
-    scenes, tdir, pal, plan = _RENDER["scenes"], _RENDER["tdir"], _RENDER["pal"], _RENDER["plan"]
-    ctx = {"prev": _last_frame(lo - 1) if lo else Image.new("RGB", (W, H), (0, 0, 0)), "t0": plan[lo][0], "frames": plan[lo][1], "sfx": [],
-           "imgs": {}, "rnd": random.Random(1000 + lo), "last_cam": None}
-    for i in range(lo, hi):
-        sc = scenes[i]
-        render_scene(i, sc, tdir / f"scene_{i:03d}.mp4", pal, ctx, scenes[i - 1] if i else None, i == len(scenes) - 1)
-        keep = {x.get("image") for x in sc.get("shots", [])} | {sc.get("image")}
-        ctx["imgs"] = {k: v for k, v in ctx["imgs"].items() if k[0] in keep}
-        log(f"video scene {i + 1}/{len(scenes)} ({sc['type']}) done")
-    return ctx["sfx"]
-
-
-def build_video(scenes, tdir, pal):
+def build_video(scenes, tdir):
+    """One picture / clip per spoken sentence. Between two different pictures the camera keeps moving (push-in, whip-pan or tilt with motion blur) and the
+    next picture arrives out of the same move, so the change never looks like a cut. A picture that stays for several sentences is ONE shot."""
+    _np()
     tdir.mkdir(parents=True, exist_ok=True)
-    workers = int(os.environ.get("RENDER_WORKERS", str(min(4, os.cpu_count() or 1))))
-    plan = _scene_plan(scenes)
-    parts = [tdir / f"scene_{i:03d}.mp4" for i in range(len(scenes))]
-    if workers <= 1 or len(scenes) < 4:
-        ctx = {"prev": Image.new("RGB", (W, H), (0, 0, 0)), "t0": 0.0, "frames": 0, "sfx": [], "imgs": {},
-               "rnd": random.Random(), "last_cam": None}
-        for i, sc in enumerate(scenes):
-            render_scene(i, sc, parts[i], pal, ctx, scenes[i - 1] if i else None, i == len(scenes) - 1)
-            keep = {s_.get("image") for s_ in sc.get("shots", [])} | {sc.get("image")}
-            ctx["imgs"] = {k: v for k, v in ctx["imgs"].items() if k[0] in keep}
-            if i % 4 == 0:
-                log(f"video scene {i + 1}/{len(scenes)} ({sc['type']})")
-        sfx = ctx["sfx"]
-    else:
-        import multiprocessing
-        from concurrent.futures import ProcessPoolExecutor
-        _RENDER.update(scenes=scenes, tdir=tdir, pal=pal, plan=plan)
-        total, chunks, lo, acc = sum(sc["dur"] for sc in scenes), [], 0, 0.0
-        for i, sc in enumerate(scenes):
-            acc += sc["dur"]
-            if len(chunks) < workers - 1 and acc >= total / workers * (len(chunks) + 1) and i + 1 < len(scenes):
-                chunks.append((lo, i + 1))
-                lo = i + 1
-        chunks.append((lo, len(scenes)))
-        log(f"rendering {len(scenes)} scenes in {len(chunks)} parallel chunks: {chunks}")
-        with ProcessPoolExecutor(max_workers=len(chunks), mp_context=multiprocessing.get_context("fork")) as ex:
-            sfx = sorted([e for part in ex.map(_render_chunk, chunks) for e in part], key=lambda e: e[0])
+    segs, T = [], 0.0
+    for sc in scenes:
+        for sh, s0, s1 in _shot_slots(sc):
+            clip, img = sh.get("clip"), sh.get("image")
+            media = ("clip", str(clip)) if clip else ("img", str(img)) if img else None
+            t1 = T + s1
+            if segs and (media is None or (media == segs[-1]["media"] and media[0] == "img")):
+                segs[-1]["t1"] = t1  # same picture continues (or nothing new to show): the previous shot is simply longer
+            else:
+                segs.append({"media": media, "clip": clip and str(clip), "img": img and str(img), "t1": t1})
+        T += sc["dur"]
+    if not segs or any(s["media"] is None for s in segs):
+        raise RuntimeError("no picture for the first shot of the video")
+    for s in segs:
+        if not s["clip"]:
+            s["img"] = str(_prep_still(s["img"], tdir))
+    N = int(round(T * FPS))
+    fb, prev = [], 0
+    for s in segs[:-1]:  # frame number of every boundary between two shots
+        f = max(int(round(s["t1"] * FPS)), prev + 6)
+        fb.append(f)
+        prev = f
+    if fb and fb[-1] > N - 6:
+        fb = [min(f, N - 6 * (len(fb) - i)) for i, f in enumerate(fb)]
+    bounds = [0] + fb + [N]
+    half = int(round(TRANSITION_SEC * FPS / 2))
+    hf = []  # half length (frames) of the transition at every boundary: never more than a third of the shorter neighbouring shot
+    for k in range(len(fb)):
+        lenA, lenB = bounds[k + 1] - bounds[k], bounds[k + 2] - bounds[k + 1]
+        hf.append(max(0, min(half, int(0.33 * min(lenA, lenB)))))
+    kinds, last = ["push", "pan_r", "pan_l", "rise_up", "rise_down"], ""
+    rnd = random.Random(7)
+    body, trans = [], []
+    for k, s in enumerate(segs):
+        a = bounds[k] + (hf[k - 1] if k > 0 else 0)          # first frame of the shot's own part
+        b = bounds[k + 1] - (hf[k] if k < len(fb) else 0)    # frame after its last
+        origin = bounds[k] - (hf[k - 1] if k > 0 else 0)     # frame where this shot's clip time 0 is
+        s["clip_off"] = (a - origin) / FPS
+        s["origin"] = origin
+        body.append((s, b - a, tdir / f"shot_{k:04d}.mp4"))
+        if k < len(fb) and hf[k] > 0:
+            kind = rnd.choice([x for x in kinds if x != last])
+            last = kind
+            nxt = segs[k + 1]
+            A = ("still", s["img"]) if not s["clip"] else ("clip", s["clip"], (bounds[k + 1] - hf[k] - origin) / FPS)
+            Bm = ("still", nxt["img"]) if not nxt["clip"] else ("clip", nxt["clip"], 0.0)
+            trans.append({"kind": kind, "A": A, "B": Bm, "n": 2 * hf[k], "out": tdir / f"move_{k:04d}.mp4", "k": k})
+    from concurrent.futures import ThreadPoolExecutor
+    workers = max(1, min(4, os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_encode_segment, s, n, p) for s, n, p in body if n > 0]
+        futs += [ex.submit(_render_transition, j) for j in trans]
+        for k, f in enumerate(futs):
+            f.result()
+            if k % 20 == 0:
+                log(f"video part {k + 1}/{len(futs)} done")
+    tmap = {j["k"]: j["out"] for j in trans}
+    order = []
+    for k, (s, n, p) in enumerate(body):
+        if n > 0:
+            order.append(p)
+        if k in tmap:
+            order.append(tmap[k])
     lst = tdir / "shots.txt"
-    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
+    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in order), encoding="utf-8")
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
-    return silent, sfx
+    log(f"video built: {len(segs)} shots, {len(trans)} camera-move transitions, {N / FPS:.1f}s")
+    return silent
 
 
-def mux_final(silent, voice, music, sfx, out, max_mb=None):
+def mux_final(silent, voice, music, out, max_mb=None):
+    """Voice (untouched, only a fixed level of 0.9 so the sum never clips) + quiet constant music. No ducking, no loudness processing, no fades on the voice."""
     dur = ffprobe_dur(voice)
-    fc = ("[1:a]highpass=f=70,aresample=44100,asplit=2[v][vsc];"
-          "[2:a]volume=0.062[m];"
-          "[m][vsc]sidechaincompress=threshold=0.03:ratio=12:attack=12:release=600[duck];"
-          + ("[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.55[fx];" if sfx else "")
-          + "[v]aformat=channel_layouts=stereo[vst];"
-          + ("[vst][duck][fx]amix=inputs=3:" if sfx else "[vst][duck]amix=inputs=2:")
-          + "duration=first:dropout_transition=0:normalize=0[mix];"
-          f"[mix]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={max(0.5, dur - 2.0):.2f}:d=2.0[a]")
-    hq = ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-x264-params", "aq-mode=3:deblock=-1,-1"]
-    run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music, *(["-i", sfx] if sfx else []), "-filter_complex", fc,
-         "-map", "0:v", "-map", "[a]", "-vf", f"fade=t=out:st={max(0.5, dur - 1.6):.2f}:d=1.6", *hq, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-         "-movflags", "+faststart", "-shortest", out])
+    fc = ("[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.9[v];"
+          f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME}[m];"
+          "[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
+    run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music, "-filter_complex", fc,
+         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
     # the full-quality file stays in out/ (GitHub artifact, 3 days). Telegram only takes 50 MB: a smaller copy is made for it, never by lowering the master.
     if max_mb and Path(out).stat().st_size > max_mb * 1024 * 1024:
         log("master is bigger than the Telegram limit: making a smaller Telegram copy (master kept in artifacts)")
@@ -9118,7 +3063,6 @@ def mux_final(silent, voice, music, sfx, out, max_mb=None):
 MASTER_NOTE = [""]
 
 
-# --------------------------------------------------------------------------- thumbnails
 def grade_photo(im):
     """Punchy colour grade: contrast, saturation, teal shadows / warm highlights."""
     im = ImageOps.autocontrast(im, cutoff=1)
@@ -9221,6 +3165,8 @@ def pill(text, size, bg, border=(255, 255, 255), fg=(255, 255, 255), role="label
 
 
 THUMB_FONTS = ["Mukta-ExtraBold.ttf"]  # plain, normal bold Hindi font (no decorative fonts)
+
+
 THUMB_ACCENT = [(255, 224, 0), (255, 86, 70), (90, 225, 255), (150, 240, 90), (255, 160, 40)]
 
 
@@ -9447,8 +3393,9 @@ def make_thumb_clean(img, text, out, layout="bottom", accent=None, size=(1920, 1
         q -= 4
 
 
-# --------------------------------------------------------------------------- AI thumbnails: Gemini plans the thumbnail, Cloudflare paints a clear photo of the story's subject, 4 reference styles rotate
 THUMB_STYLES = ["hero_right", "top_title", "banner_zoom", "doc_tag"]
+
+
 T_YEL, T_RED, T_WHITE, T_BLK, T_GREEN = (255, 214, 0), (222, 24, 32), (255, 255, 255), (14, 14, 16), (28, 164, 72)
 
 
@@ -9726,7 +3673,6 @@ def real_thumb_image(script, topic_en, imgdir, fallback):
     return fallback
 
 
-# --------------------------------------------------------------------------- delivery
 def tg_api(method, **kw):
     return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/{method}", timeout=300, **kw)
 
@@ -9763,9 +3709,9 @@ def _srt_t(t):
 
 
 def write_subtitles(scenes, outdir):
-    """Subtitle file (NOT burned into the video) + an edit plan, so an editor can read what is said when and what was placed there."""
-    srt, plan, t0, n = [], [], 0.0, 0
-    for i, sc in enumerate(scenes):
+    """Subtitle file (NOT burned into the video), only for an editor / for uploading as captions."""
+    srt, t0, n = [], 0.0, 0
+    for sc in scenes:
         wds, wt = sc["narration_hi"].split(), sc.get("wt")
         sd = sc.get("speech_dur") or sc.get("dur") or 1.0
         if not wt or len(wt) != len(wds):
@@ -9781,33 +3727,10 @@ def write_subtitles(scenes, outdir):
             n += 1
             srt.append(f"{n}\n{_srt_t(t0 + wt[k][0])} --> {_srt_t(t0 + wt[e - 1][1])}\n{' '.join(wds[k:e])}\n")
             k = e
-        what = {"photo": "PHOTO", "map": "MAP", "multi": "SPLIT-SCREEN", "counter": "COUNTER"}.get(sc.get("type"), str(sc.get("type")).upper())
-        m = sc.get("map") or {}
-        if sc.get("type") == "map":
-            what += f" ({m.get('mode', 'flat')}: " + ", ".join(p_.get("label_hi", "") for p_ in m.get("pins", [])) + ")"
-        plan.append(f"[{fmt_time(t0)}-{fmt_time(t0 + sc.get('dur', 0))}] SCENE {i + 1} - {what} - tone {sc.get('tone')}\n  SAYS: {sc['narration_hi']}")
-        for it in sc.get("items", []) if sc.get("type") == "multi" else []:
-            plan.append(f"  split item @{it.get('t', 0):.1f}s: {it.get('label_hi')} ({it.get('entity_en') or it.get('query_en')})")
-        wlen = 0
-        for sh in sc.get("shots", []):
-            nw_ = len(str(sh.get("text_hi") or "").split())
-            ts = t0 + (wt[min(wlen, len(wt) - 1)][0] if wt else 0)
-            wlen += nw_
-            if sh.get("prompt_en") or sh.get("clip"):
-                plan.append(f"  {_srt_t(ts)[:8]} PICTURE: {sh.get('entity_en') or sh.get('query_en') or sh.get('prompt_en', '')[:60]}"
-                            + (f" | clip: {sh['clip_en']}" if sh.get("clip") else "") + (f" | camera: {sh.get('cam')}" if sh.get("cam") else "")
-                            + (f" | transition: {sh.get('trans')}" if sh.get("trans") else ""))
-            elif sh.get("kf"):
-                plan.append(f"  {_srt_t(ts)[:8]} CAMERA moves to a detail of the same picture")
-        for it in sc.get("items", []):
-            if isinstance(it, dict) and it.get("kind") and sc.get("type") == "photo":
-                ts = t0 + (wt[min(it.get("w", 0), len(wt) - 1)][0] if wt else 0)
-                plan.append(f"  {_srt_t(ts)[:8]} {str(it['kind']).upper()}: {str(it.get('text') or it.get('popup_en') or '')[:80]}" + (f" (source: {it.get('sub')})" if it["kind"] == "note" else ""))
         t0 += sc.get("dur", 0)
-    a, b = Path(outdir) / "subtitles.srt", Path(outdir) / "edit_plan.txt"
+    a = Path(outdir) / "subtitles.srt"
     a.write_text("\n".join(srt), encoding="utf-8")
-    b.write_text("EDIT PLAN (time = minute:second in the video)\n\n" + "\n".join(plan), encoding="utf-8")
-    return a, b
+    return a
 
 
 def sanitize_yt(s, n):
@@ -9872,106 +3795,32 @@ def facebook_upload(video, meta):
     return None
 
 
-# --------------------------------------------------------------------------- main pipeline
 def fmt_time(sec):
     return f"{int(sec // 60)}:{int(sec % 60):02d}"
 
 
-def cutout_sticker(path, maxside=360):
-    """Pop-up PNG: cut the object out of its white background, add a white sticker outline and a soft shadow."""
-    np = _np()
-    im = Image.open(path).convert("RGB")
-    a = None
-    try:
-        from rembg import remove  # best quality if available (optional)
-        a = remove(im).getchannel("A")
-    except Exception:  # noqa
-        a = None
-    if a is None:
-        from scipy import ndimage
-        arr = np.asarray(im, dtype=np.int16)
-        near_white = (arr.min(2) > 222) & ((arr.max(2) - arr.min(2)) < 34)
-        lab, n = ndimage.label(near_white)
-        border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
-        bg = np.isin(lab, list(border)) if border else np.zeros_like(near_white)
-        fg = ndimage.binary_fill_holes(~bg)
-        fg = ndimage.binary_opening(fg, iterations=2)
-        a = Image.fromarray((fg * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))
-    bb = a.point(lambda v: 255 if v > 40 else 0).getbbox()
-    if not bb or (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.04 * im.width * im.height:
-        return None
-    bbox_area = (bb[2] - bb[0]) * (bb[3] - bb[1])
-    if bbox_area > 0.80 * im.width * im.height:  # background was not removed: reject ugly square stickers
-        return None
-    ar = np.asarray(a.crop(bb).point(lambda v: 255 if v > 40 else 0), dtype=np.float32) / 255.0
-    if ar.mean() > 0.93:  # object fills its whole box = a square picture, not a cut-out
-        return None
-    im, a = im.crop(bb), a.crop(bb)
-    sc = maxside / max(im.size)
-    im, a = im.resize((int(im.width * sc), int(im.height * sc)), Image.LANCZOS), a.resize((int(a.width * sc), int(a.height * sc)), Image.LANCZOS)
-    pad = 26
-    W2, H2 = im.width + 2 * pad, im.height + 2 * pad
-    A = Image.new("L", (W2, H2), 0)
-    A.paste(a, (pad, pad))
-    outline = A.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(1.5)).point(lambda v: 255 if v > 90 else 0)
-    out = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
-    shadow = Image.new("RGBA", (W2, H2), (0, 0, 0, 255))
-    shadow.putalpha(outline.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.55)))
-    out.alpha_composite(shadow, (6, 10))
-    white = Image.new("RGBA", (W2, H2), (255, 255, 255, 255))
-    white.putalpha(outline)
-    out.alpha_composite(white)
-    obj = im.convert("RGBA")
-    ob = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
-    obj.putalpha(a)
-    ob.alpha_composite(obj, (pad, pad))
-    out.alpha_composite(ob)
-    return out
-
-
-VERDICT_MAX = [int(os.environ.get("MAX_VERDICT_PICS", "4" if TEST_SEC else "10"))]
-
-
-def person_photo(title, out):
-    """Openly licensed photo of a REAL notable person from Wikipedia/Commons (licence checked on Commons; credit is listed in the caption)."""
-    title = (title or "").strip()
-    if not title:
-        return False
-    r = requests.get("https://en.wikipedia.org/w/api.php", headers=WIKI_UA, timeout=25, params={
-        "action": "query", "format": "json", "redirects": 1, "titles": title, "prop": "pageimages|pageprops", "piprop": "name|original", "ppprop": "disambiguation"})
-    pg = list(((r.json().get("query") or {}).get("pages") or {}).values())
-    if not pg or "pageprops" in pg[0] or not pg[0].get("pageimage"):
-        return False
-    fname = pg[0]["pageimage"]
-    ci = requests.get("https://commons.wikimedia.org/w/api.php", headers=WIKI_UA, timeout=25, params={
-        "action": "query", "format": "json", "titles": "File:" + fname, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 900})
-    cp = list(((ci.json().get("query") or {}).get("pages") or {}).values())
-    ii = ((cp[0].get("imageinfo") or [{}])[0]) if cp else {}
-    meta = ii.get("extmetadata", {})
-    if not ii or ii.get("mime") not in ("image/jpeg", "image/png") or not _lic_ok(meta) or (ii.get("width") or 0) < 300:
-        return False
-    data = requests.get(ii.get("thumburl") or ii.get("url"), headers=WIKI_UA, timeout=60).content
-    im = Image.open(io.BytesIO(data)).convert("RGB")
-    im.save(out)
-    IMG_CREDITS.append(f"{fname[:60]} - {_strip_html(meta.get('Artist', {}).get('value'))[:40] or 'Wikimedia'} ({meta.get('LicenseShortName', {}).get('value', 'open licence')}) {ii.get('descriptionurl', '')}".strip())
-    return True
-
-
 CLIPS_MAX = [int(os.environ.get("MAX_CLIPS", "8" if TEST_SEC else "30"))]
-POPUPS_MAX = [int(os.environ.get("MAX_POPUPS", "0"))]  # sticker pop-ups are off: every subject gets its own full-screen picture
 
 
-# =========================================================================== CAST: the same people and the same village in EVERY picture (true-story videos)
-# Flux / SD cannot "remember" a face between pictures. So: (1) one visual bible (style, characters, locations) is written ONCE for the story,
-# (2) every sentence's picture prompt is rebuilt from the SAME word-for-word descriptions + what happens in that sentence,
-# (3) one reference portrait per main character is made first and, when the Gemini image model is available, handed to it as a reference for every picture with that person.
 CAST_ON = os.environ.get("CAST", "1") != "0"
+
+
 CAST = {"on": False, "style": "", "chars": {}, "locs": {}, "refs": {}, "gem_dead": False, "gem_fail": 0, "gem_ok": 0}
+
+
 GEMINI_IMG_MODELS = [m.strip() for m in os.environ.get("GEMINI_IMAGE_MODELS", "gemini-2.5-flash-image").split(",") if m.strip()]
+
+
 CAST_REF_MAX = int(os.environ.get("CAST_REF_MAX", "4"))
+
+
 CAST_REF_USE = os.environ.get("CAST_REF_USE", "1") != "0"
+
+
 CAST_SUFFIX = ("photorealistic cinematic film still, natural real human faces and skin, shallow depth of field, 35mm lens, moody natural light, "
                "highly detailed, no text, no letters, no watermark, no logo")
+
+
 CAST_FRAMING = ("close-up", "medium", "wide", "over-the-shoulder", "low-angle", "detail")
 
 
@@ -10181,7 +4030,6 @@ def emergency_picture(out, seed=0):
     vig = 1 - 0.55 * (((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2)[..., None]
     im = im * np.clip(vig, 0.25, 1) + rng.randn(h, w, 1).astype(np.float32) * 3.0
     Image.fromarray(np.clip(im, 0, 255).astype(np.uint8)).save(out)
-    NATIVE[str(out)] = 1920.0
     return out
 
 
@@ -10196,7 +4044,7 @@ def pick_fill(pool, uses, prev_img, same_scene):
 
 
 def make_visuals(scenes, imgdir):
-    """Generate every picture the plan asks for. Returns (failed, requested)."""
+    """Generate the picture / clip of every shot (one per spoken sentence). Returns (failed, requested)."""
     failed = requested = 0
     prev_img = None
     pool, uses = [], {}  # every picture made in this run (to refill missing ones)
@@ -10206,2725 +4054,61 @@ def make_visuals(scenes, imgdir):
         if el_ > 100 and not VERIFY["off"]:
             VERIFY["off"] = True
             log(f"time guard ({el_:.0f} min used): picture checks off")
-        if el_ > 110 and (EXPLAIN_MAX[0] > 0 or VERDICT_MAX[0] > 0):
-            EXPLAIN_MAX[0] = VERDICT_MAX[0] = 0
-            log("time guard: no more cut-out / circle pictures")
         if el_ > 125 and not LOCAL_SD["dead"]:
             LOCAL_SD["dead"] = True
             log("time guard: slow local AI pictures off")
-        if sc["type"] == "photo":
-            for n_, it in enumerate(sc.get("items") or []):
-                if it["kind"] == "person" and it.get("photo_img") is None:
-                    try:
-                        pp_ = imgdir / f"{i:03d}_i{n_}_person.png"
-                        if person_photo(it.get("entity_en", ""), pp_):
-                            it["photo_img"] = Image.open(pp_).convert("RGB")
-                    except Exception as e:  # noqa
-                        log("person photo failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "feature" and it.get("png_img") is None and EXPLAIN_MAX[0] > 1:
-                    EXPLAIN_MAX[0] -= 2
-                    try:
-                        build_feature(it, imgdir / f"{i:03d}_i{n_}_feat.png")
-                    except Exception as e:  # noqa
-                        log("feature build failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "action" and it.get("png_img") is None and EXPLAIN_MAX[0] > 0:
-                    EXPLAIN_MAX[0] -= 1
-                    try:
-                        it["png_img"] = action_png(it.get("query_en", ""), it.get("pose", ""), it.get("verb", "run"), imgdir / f"{i:03d}_i{n_}_act.png")
-                    except Exception as e:  # noqa
-                        log("action png failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "explain" and it.get("png_img") is None and EXPLAIN_MAX[0] > 0:
-                    EXPLAIN_MAX[0] -= 1
-                    try:
-                        it["png_img"] = explain_png(it.get("query_en", ""), imgdir / f"{i:03d}_i{n_}_png.png")
-                    except Exception as e:  # noqa
-                        log("explain png failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "verdict":
-                    for c_, cdef in enumerate(it.get("circles") or []):
-                        if cdef.get("img") is not None or VERDICT_MAX[0] <= 0:
-                            continue
-                        VERDICT_MAX[0] -= 1
-                        try:
-                            cp_ = imgdir / f"{i:03d}_i{n_}_v{c_}.png"
-                            if gen_image("a realistic photo of " + cdef["query_en"], cp_, "photo", query=cdef["query_en"]):
-                                cdef["img"] = Image.open(cp_).convert("RGB")
-                        except Exception as e:  # noqa
-                            log("verdict picture failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "beforeafter" and it.get("img2") is None and it.get("after_en") and VERDICT_MAX[0] > 0:
-                    VERDICT_MAX[0] -= 1
-                    try:
-                        bp_ = imgdir / f"{i:03d}_i{n_}_after.png"
-                        if gen_image("a realistic photo of " + it["after_en"], bp_, "photo", query=it["after_en"]):
-                            it["img2"] = Image.open(bp_).convert("RGB")
-                    except Exception as e:  # noqa
-                        log("before/after picture failed:", type(e).__name__, str(e)[:100])
-                if it["kind"] == "popup" and POPUPS_MAX[0] > 0:
-                    POPUPS_MAX[0] -= 1
-                    try:
-                        po = imgdir / f"{i:03d}_i{n_}_pop.png"
-                        if gen_image(it["popup_en"], po, "obj"):
-                            it["popup_img"] = cutout_sticker(po)
-                    except Exception as e:  # noqa
-                        log("popup failed:", type(e).__name__, str(e)[:100])
-            for k, sh in enumerate(sc["shots"]):
-                p = imgdir / f"{i:03d}_s{k}.png"
-                if elapsed_min() > 140 and prev_img:  # out of time: keep the previous picture (the camera still moves), finish the video
-                    sh["image"] = prev_img
-                    continue
-                pp = (sh.get("popup_en") or "").strip()
-                if pp and POPUPS_MAX[0] > 0:
-                    POPUPS_MAX[0] -= 1
-                    try:
-                        po = imgdir / f"{i:03d}_s{k}_pop.png"
-                        if gen_image(pp, po, "obj"):
-                            sh["popup_img"] = cutout_sticker(po)
-                    except Exception as e:  # noqa
-                        log("popup failed:", type(e).__name__, str(e)[:100])
-                if sh.get("motion") and sh.get("clip_en") and (PIXABAY_KEY or PEXELS_KEY) and CLIPS_MAX[0] > 0:
-                    CLIPS_MAX[0] -= 1
-                    try:
-                        cp = imgdir / f"{i:03d}_s{k}.mp4"
-                        if find_clip(english_search(sh["clip_en"]), cp):
-                            fp = imgdir / f"{i:03d}_s{k}_clip.png"
-                            run(["ffmpeg", "-y", "-i", cp, "-vf", "select=eq(n\\,10)", "-frames:v", "1", fp])
-                            if not fp.exists():
-                                run(["ffmpeg", "-y", "-i", cp, "-frames:v", "1", fp])
-                            sh["clip"] = str(cp)
-                            sh["image"] = fp
-                            prev_img = fp
-                            continue
-                    except Exception as e:  # noqa
-                        log("stock clip failed:", type(e).__name__, str(e)[:100])
-                if sh.get("motion") and sh.get("clip_en") and not sh["prompt_en"].strip():
-                    sh["prompt_en"] = "a realistic cinematic photo of " + sh["clip_en"]  # no clip found: a picture of the same subject
-                    sh["query_en"] = sh.get("query_en") or sh["clip_en"].split()[0]
-                if not sh["prompt_en"].strip() and prev_img:
-                    sh["image"] = prev_img  # same picture, camera moves to the part being spoken about
-                    continue
-                if not sh["prompt_en"].strip():
-                    sh["prompt_en"] = FALLBACK_SCENE
-                if prev_img and CF_STATE["used"] >= MAX_IMAGES and not PIXABAY_KEY:
-                    prev_img = pick_fill(pool, uses, prev_img, scene_imgs) or prev_img  # free-quota saver: reuse a picture of this video (the least used one) with a new camera move
-                    sh["image"] = prev_img
-                    continue
-                requested += 1
-                CF_STATE["used"] += 1
-                if gen_image(sh["prompt_en"], p, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=bool(sh.get("ai_only")),
-                             refs=[CAST["refs"][c_] for c_ in (sh.get("cast_ids") or []) if c_ in CAST["refs"]]):
-                    sh["image"] = p
-                    prev_img = p
-                    pool.append(p)
-                    scene_imgs.append(p)
-                else:  # the picture could not be made (quota used up): the video is still made - a picture of this video is used again with a new camera move
-                    failed += 1
-                    fill = pick_fill(pool, uses, prev_img, scene_imgs)
-                    if fill is None and CAST["refs"]:
-                        fill = list(CAST["refs"].values())[0]
-                    if fill is None:
-                        fill = emergency_picture(p, i)
-                    sh["image"] = fill
-                    prev_img = fill
+        for k, sh in enumerate(sc["shots"]):
+            p = imgdir / f"{i:03d}_s{k}.png"
+            if elapsed_min() > 140 and prev_img:  # out of time: keep the previous picture, finish the video
+                sh["image"] = prev_img
+                continue
+            if sh.get("motion") and sh.get("clip_en") and (PIXABAY_KEY or PEXELS_KEY) and CLIPS_MAX[0] > 0:
+                CLIPS_MAX[0] -= 1
+                try:
+                    cp = imgdir / f"{i:03d}_s{k}.mp4"
+                    if find_clip(english_search(sh["clip_en"]), cp):
+                        fp = imgdir / f"{i:03d}_s{k}_clip.png"
+                        run(["ffmpeg", "-y", "-i", cp, "-vf", "select=eq(n\\,10)", "-frames:v", "1", fp])
+                        if not fp.exists():
+                            run(["ffmpeg", "-y", "-i", cp, "-frames:v", "1", fp])
+                        sh["clip"] = str(cp)
+                        sh["image"] = fp
+                        prev_img = fp
+                        continue
+                except Exception as e:  # noqa
+                    log("stock clip failed:", type(e).__name__, str(e)[:100])
+            if sh.get("motion") and sh.get("clip_en") and not sh["prompt_en"].strip():
+                sh["prompt_en"] = "a realistic cinematic photo of " + sh["clip_en"]  # no clip found: a picture of the same subject
+                sh["query_en"] = sh.get("query_en") or sh["clip_en"].split()[0]
+            if not sh["prompt_en"].strip() and prev_img:
+                sh["image"] = prev_img  # nothing new to show: the same picture stays
+                continue
+            if not sh["prompt_en"].strip():
+                sh["prompt_en"] = FALLBACK_SCENE
+            if prev_img and CF_STATE["used"] >= MAX_IMAGES and not PIXABAY_KEY:
+                prev_img = pick_fill(pool, uses, prev_img, scene_imgs) or prev_img  # free-quota saver: reuse a picture of this video (the least used one)
+                sh["image"] = prev_img
+                continue
+            requested += 1
+            CF_STATE["used"] += 1
+            if gen_image(sh["prompt_en"], p, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=bool(sh.get("ai_only")),
+                         refs=[CAST["refs"][c_] for c_ in (sh.get("cast_ids") or []) if c_ in CAST["refs"]]):
+                sh["image"] = p
+                prev_img = p
+                pool.append(p)
+                scene_imgs.append(p)
+            else:  # the picture could not be made (quota used up): the video is still made - a picture of this video is used again
+                failed += 1
+                fill = pick_fill(pool, uses, prev_img, scene_imgs)
+                if fill is None and CAST["refs"]:
+                    fill = list(CAST["refs"].values())[0]
+                if fill is None:
+                    fill = emergency_picture(p, i)
+                sh["image"] = fill
+                prev_img = fill
         if i % 4 == 0:
             log(f"visuals scene {i + 1}/{len(scenes)} (failed pictures so far: {failed}/{requested})")
     return failed, requested
-
-
-# =========================================================================== V8: REFERENCE-2 techniques (documentary explainer with a host and rich overlays)
-# Everything below is ADDED on top of the earlier techniques: nothing above is removed or replaced. REF2=0 switches this whole block off.
-# New overlays (kinds): tag, stamp, recbug, icon, count, thought, tbubble, network, pinboard, radar, clock, subscribe, social, teaser, bigtitle
-# New transitions: brush, tiles, glitch, flip, polaroid, blinds, clock      New grades: sepia, bwyellow, duoteal
-# Each one is chosen by WHAT THE NARRATOR SAYS (Hindi cue words, see R2_CUES) and by a Gemini pass that reads the same words.
-REF2 = os.environ.get("REF2", "1") != "0"
-SOCIAL_HANDLE = os.environ.get("SOCIAL_HANDLE", "").strip()  # e.g. "@mychannel": switches the "JOIN US ON ..." badges on
-SOCIAL_PLATFORMS = [p.strip().lower() for p in os.environ.get("SOCIAL_PLATFORMS", "whatsapp,instagram,youtube,facebook,x").split(",") if p.strip()]
-SOCIAL_EVERY = float(os.environ.get("SOCIAL_EVERY", "75"))  # seconds between two social badges
-TEASER_TEXT = os.environ.get("TEASER_TEXT", "आगे देखिए").strip()  # small "COMING UP NEXT" tag during the hook; "-" or "off" switches it off
-if TEASER_TEXT.lower() in ("-", "off", "none", "no", "0"):
-    TEASER_TEXT = ""
-TEASER_SEC = float(os.environ.get("TEASER_SEC", "55"))
-R2_KINDS = ("tag", "stamp", "recbug", "icon", "count", "thought", "tbubble", "network", "pinboard", "radar", "clock", "subscribe", "social", "teaser", "bigtitle")
-R2_TRANS = ("brush", "tiles", "glitch", "flip", "polaroid", "blinds", "clock")
-R2_GRADES = ("sepia", "bwyellow", "duoteal")
-_R2 = {}      # sprite cache
-_R2ERR = {}   # a drawing error is logged once, the video continues
-R2_STATE = {"last_t": {}}
-
-if REF2:
-    ITEM_KINDS.update({"tag": 3.4, "stamp": 3.2, "recbug": 4.6, "icon": 3.0, "count": 3.6, "thought": 3.8, "tbubble": 3.8, "network": 5.6, "pinboard": 5.0, "radar": 4.0,
-                       "clock": 3.4, "subscribe": 4.2, "social": 4.0, "teaser": 14.0, "bigtitle": 4.2})
-    ITEM_SLOT.update({k: "N" for k in R2_KINDS})
-    ITEM_PRI.update({"tag": 3, "stamp": 6, "recbug": 3, "icon": 3, "count": 5, "thought": 3, "tbubble": 3, "network": 6, "pinboard": 6, "radar": 4, "clock": 3, "subscribe": 2, "social": 2, "teaser": 1, "bigtitle": 5})
-    ITEM_MIN.update({"tag": 2.4, "stamp": 2.4, "recbug": 3.0, "icon": 2.2, "count": 2.8, "thought": 2.6, "tbubble": 2.8, "network": 4.2, "pinboard": 4.0, "radar": 3.0, "clock": 2.6,
-                     "subscribe": 3.0, "social": 3.0, "teaser": 3.0, "bigtitle": 2.8})
-    OV_MAXT.update({"tag": 4.6, "stamp": 4.0, "recbug": 6.0, "icon": 4.0, "count": 4.6, "thought": 4.6, "tbubble": 4.8, "network": 7.0, "pinboard": 6.4, "radar": 5.2, "clock": 4.4,
-                    "subscribe": 5.0, "social": 5.0, "teaser": 60.0, "bigtitle": 5.0})
-    DRAW_LAYER.update({"tag": 2, "stamp": 3, "recbug": 0, "icon": 2, "count": 2, "thought": 3, "tbubble": 3, "network": 1, "pinboard": 1, "radar": 1, "clock": 2, "subscribe": 3, "social": 3, "teaser": 3, "bigtitle": 0})
-    V2_KINDS = tuple(V2_KINDS) + R2_KINDS
-    NEW_KINDS = tuple(NEW_KINDS) + R2_KINDS
-    ON_PHOTO = set(ON_PHOTO) | set(R2_KINDS)
-    QUICK_KINDS = set(QUICK_KINDS) | {"tag", "stamp", "icon", "count", "thought", "tbubble", "clock", "subscribe", "social", "radar"}
-    for _t in R2_TRANS:
-        if _t not in TRANS_NAMES:
-            TRANS_NAMES.append(_t)
-    for _g in R2_GRADES:
-        if _g not in GRADES:
-            GRADES.append(_g)
-    TRANS_DUR.update({"brush": 0.8, "tiles": 0.85, "glitch": 0.55, "flip": 0.7, "polaroid": 0.85, "blinds": 0.8, "clock": 0.85})
-    TRANS_SFX.update({"brush": ("whoosh_soft", 0.8), "tiles": ("whoosh", 0.55), "glitch": ("glitch", 0.9), "flip": ("whoosh", 0.55), "polaroid": ("pop", 0.7),
-                      "blinds": ("whoosh_soft", 0.8), "clock": ("tick", 0.8)})
-
-
-def _r2txt(text, size, fill=(255, 255, 255), role="title", stroke=0, stroke_fill=(0, 0, 0), shadow=True, fill2=None, max_w=None, align="center"):
-    key = ("t", text, size, fill, role, stroke, stroke_fill, shadow, fill2, max_w, align)
-    sp = _R2.get(key)
-    if sp is None:
-        if len(_R2) > 900:
-            _R2.clear()
-        sp = text_layer(text, font_for(text, size, role), fill=fill, fill2=fill2, stroke=stroke, stroke_fill=stroke_fill, shadow=(0, 5, 8, 0.7) if shadow else None, max_w=max_w, align=align)
-        _R2[key] = sp
-    return sp
-
-
-def _seed(s):
-    import zlib
-    return zlib.crc32(str(s).encode("utf-8")) & 0xffff
-
-
-# --------------------------------------------------------------------------- 7 new transitions (all take / return RGB pictures of the frame size)
-def _tr_brush(prev, cur, p):
-    """Brush strokes: 7 wide paint strokes sweep across, each with a wavy, slightly dark leading edge, and leave the next picture behind."""
-    np = _np()
-    key = ("brush", W, H)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        band = np.minimum((yy / H * 7).astype(np.int32), 6)
-        rng = np.random.default_rng(31)
-        delay = rng.uniform(0.0, 0.35, 7).astype(np.float32)
-        ph = rng.uniform(0, 6.28, 7).astype(np.float32)
-        wave = np.sin(yy / 11.0 + ph[band]) * 14 + np.sin(yy / 4.3 + ph[band] * 2) * 5
-        _C[key] = (xx, band, delay, wave)
-    xx, band, delay, wave = _C[key]
-    q = np.clip((p * 1.45 - delay[band]) / 0.9, 0, 1)
-    q = q * q * (3 - 2 * q)
-    edge = q * (W + 160) - 80 + wave
-    a_arr = np.asarray(prev).astype(np.float32)
-    b_arr = np.asarray(cur).astype(np.float32)
-    m = xx < edge
-    out = np.where(m[..., None], b_arr, a_arr)
-    streak = np.clip(1 - np.abs(xx - edge) / 22.0, 0, 1)[..., None] * (q[..., None] > 0.01) * (q[..., None] < 0.99)
-    out = out * (1 - 0.55 * streak) + np.array([14, 12, 12], np.float32) * 0.55 * streak
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def _tr_tiles(prev, cur, p):
-    """Jigsaw / collage tiles: the next picture arrives as a grid of small tiles, each dropping in (slightly larger, then settling) in a random order."""
-    nx, ny = 10, 6
-    tw, th = int(math.ceil(W / nx)), int(math.ceil(H / ny))
-    rng = random.Random(77)
-    order = list(range(nx * ny))
-    rng.shuffle(order)
-    out = prev.copy()
-    for rank, idx in enumerate(order):
-        q = cl((p * 1.7 - rank / (nx * ny) * 0.75) / 0.25)
-        if q <= 0:
-            continue
-        cx_, cy_ = idx % nx, idx // nx
-        x0, y0 = cx_ * tw, cy_ * th
-        x1, y1 = min(W, x0 + tw), min(H, y0 + th)
-        tile = cur.crop((x0, y0, x1, y1))
-        z = 1.0 + 0.30 * (1 - e_out(q))
-        if z > 1.01:
-            tile = tile.resize((int((x1 - x0) * z), int((y1 - y0) * z)), Image.BILINEAR)
-            ox, oy = (tile.width - (x1 - x0)) // 2, (tile.height - (y1 - y0)) // 2
-            tile = tile.crop((ox, oy, ox + (x1 - x0), oy + (y1 - y0)))
-        if q < 1:
-            tile = Image.blend(out.crop((x0, y0, x1, y1)), tile, e_out(q))
-        out.paste(tile, (x0, y0))
-        if q < 1:  # thin light gap line while the tile lands
-            ImageDraw.Draw(out).rectangle([x0, y0, x1 - 1, y1 - 1], outline=(236, 232, 220), width=1)
-    return out
-
-
-def _tr_glitch(prev, cur, p):
-    """Digital glitch: horizontal slices jump sideways, red / blue channels split; the picture changes at the peak (radio, signals, surveillance)."""
-    np = _np()
-    base = np.asarray(prev if p < 0.5 else cur).astype(np.float32)
-    k = math.sin(math.pi * p) ** 0.8
-    rng = np.random.default_rng(int(p * 40) + 5)
-    out = base.copy()
-    y = 0
-    while y < H:
-        h = int(rng.integers(8, 70))
-        if rng.random() < 0.55 * k + 0.05:
-            sh = int(rng.integers(-int(W * 0.12 * k) - 1, int(W * 0.12 * k) + 2))
-            out[y:y + h] = np.roll(out[y:y + h], sh, axis=1)
-        y += h
-    s = int(14 * k)
-    if s:
-        out[..., 0] = np.roll(out[..., 0], s, axis=1)
-        out[..., 2] = np.roll(out[..., 2], -s, axis=1)
-    if k > 0.3:
-        scan = (np.arange(H) % 4 < 2)[:, None, None]
-        out = np.where(scan, out * 0.82, out)
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-def _tr_flip(prev, cur, p):
-    """Page / card flip around the vertical middle line (a page is turned, a document is flipped over)."""
-    e = e_io(p)
-    img, sx = (prev, 1 - 2 * e) if e < 0.5 else (cur, 2 * e - 1)
-    bg = Image.blend(prev if e < 0.5 else cur, Image.new("RGB", (W, H), (16, 14, 14)), 0.82)
-    w2 = max(2, int(W * max(0.02, sx)))
-    sq = img.resize((w2, H), Image.BILINEAR)
-    shade = 1 - 0.35 * (1 - sx)
-    if shade < 0.999:
-        sq = ImageEnhance.Brightness(sq).enhance(shade)
-    bg.paste(sq, ((W - w2) // 2, 0))
-    return bg
-
-
-def _tr_polaroid(prev, cur, p):
-    """The next picture lands on top as a tilted white-bordered photograph that straightens and grows until it fills the screen (a memory, a photo, a family)."""
-    e = e_out(p)
-    dim = ImageEnhance.Brightness(prev).enhance(1 - 0.5 * e_io(min(1.0, p * 1.6)))
-    s = lerp(0.58, 1.0, e)
-    ang = (1 - e) * -9.0
-    bw = int(lerp(26, 0, cl((p - 0.55) / 0.45)))
-    pw, ph = max(8, int(W * s)), max(8, int(H * s))
-    pic = cur.resize((pw, ph), Image.BILINEAR)
-    if bw > 1:
-        card = Image.new("RGBA", (pw + 2 * bw, ph + 2 * bw + int(bw * 1.6)), (246, 244, 238, 255))
-        card.paste(pic, (bw, bw))
-    else:
-        card = pic.convert("RGBA")
-    if abs(ang) > 0.2:
-        card = card.rotate(ang, resample=Image.BICUBIC, expand=True)
-    if bw > 1:
-        sh = Image.new("RGBA", card.size, (0, 0, 0, 0))
-        sh.putalpha(card.getchannel("A").point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(14)))
-        dim.paste(sh, (int((W - card.width) / 2 + 10), int((H - card.height) / 2 + 16)), sh)
-    dim.paste(card, (int((W - card.width) / 2), int((H - card.height) / 2)), card)
-    return dim
-
-
-def _tr_blinds(prev, cur, p):
-    """Window blinds: 8 slats turn one after another; each slat squeezes to a line (showing black) and opens again with the next picture."""
-    n = 8
-    sh = int(math.ceil(H / n))
-    out = Image.new("RGB", (W, H), (6, 6, 8))
-    for i in range(n):
-        q = cl((p * 1.6 - i * 0.075) / 0.6)
-        y0, y1 = i * sh, min(H, (i + 1) * sh)
-        src, k = (prev, 1 - 2 * q) if q < 0.5 else (cur, 2 * q - 1)
-        hh = max(1, int((y1 - y0) * max(0.0, k)))
-        if k <= 0.02:
-            continue
-        slat = src.crop((0, y0, W, y1)).resize((W, hh), Image.BILINEAR)
-        out.paste(slat, (0, y0 + ((y1 - y0) - hh) // 2))
-    return out
-
-
-def _tr_clock(prev, cur, p):
-    """Clock wipe: a radial hand sweeps once round the screen from 12 o'clock and reveals the next picture (time passing, hours later)."""
-    np = _np()
-    key = ("clockw", W, H)
-    if key not in _C:
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        ang = (np.arctan2(xx - W / 2, -(yy - H / 2)) % (2 * math.pi)) / (2 * math.pi)
-        _C[key] = ang
-    ang = _C[key]
-    e = e_io(p) * 1.02
-    a_arr = np.asarray(prev).astype(np.float32)
-    b_arr = np.asarray(cur).astype(np.float32)
-    m = ang < e
-    out = np.where(m[..., None], b_arr, a_arr)
-    line = (np.abs(ang - e) < 0.004) & (e < 1.0) & (e > 0.0)
-    out = np.where(line[..., None], np.array([255, 255, 255], np.float32), out)
-    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
-
-
-_R2_TRFN = {"brush": _tr_brush, "tiles": _tr_tiles, "glitch": _tr_glitch, "flip": _tr_flip, "polaroid": _tr_polaroid, "blinds": _tr_blinds, "clock": _tr_clock}
-_r2_blend_orig = blend_trans
-
-
-def blend_trans(prev, cur, p, kind):  # noqa: F811  (wraps the earlier version: every old transition still works exactly as before)
-    if REF2 and kind in _R2_TRFN:
-        try:
-            return _R2_TRFN[kind](prev, cur, cl(p))
-        except Exception as e:  # noqa
-            if not _R2ERR.get("tr_" + kind):
-                _R2ERR["tr_" + kind] = 1
-                log(f"transition {kind} failed once (cut used): {type(e).__name__} {str(e)[:100]}")
-            return cur
-    return _r2_blend_orig(prev, cur, p, kind)
-
-
-_r2_pick_orig = pick_transition
-
-
-def pick_transition(i, sc, prev_sc, ctx):  # noqa: F811
-    if REF2 and i > 0 and sc.get("transition") in R2_TRANS:
-        return sc["transition"], TRANS_DUR.get(sc["transition"], 0.7)
-    return _r2_pick_orig(i, sc, prev_sc, ctx)
-
-
-# --------------------------------------------------------------------------- 3 new colour grades (old photo / archive / cold surveillance)
-_r2_grade_orig = apply_grade
-
-
-def apply_grade(im, grade):  # noqa: F811
-    if not (REF2 and grade in R2_GRADES):
-        return _r2_grade_orig(im, grade)
-    np = _np()
-    a = np.asarray(im.convert("RGB"), dtype=np.float32)
-    lum = a.mean(2, keepdims=True)
-    if grade == "sepia":  # old photograph: warm brown monochrome with a soft fade
-        out = lum * np.array([1.07, 0.92, 0.72], np.float32)
-        out = (out - 128) * 0.94 + 134
-    elif grade == "bwyellow":  # archive look: black and white lit with a yellow-olive wash (reference: yellow tinted flash-back pictures)
-        out = lum * np.array([1.05, 1.03, 0.62], np.float32)
-        out = (out - 128) * 1.08 + 126
-    else:  # duoteal: cold teal shadows, pale highlights (night, surveillance, tension)
-        t = lum / 255.0
-        out = np.array([14, 46, 54], np.float32) * (1 - t) + np.array([196, 230, 224], np.float32) * t
-        out = (out - 128) * 1.06 + 126
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
-
-
-# --------------------------------------------------------------------------- new overlays: drawing
-def _fade(tl, t0, t1, a, d_in=0.35, d_out=0.3):
-    return e_out(cl((tl - t0) / d_in)) * (1 - cl((tl - (t1 - d_out)) / d_out)) * (1.0 if a > 0.01 else 0.0)
-
-
-def _brush_sprite(w, h, col, seed):
-    key = ("brush", w, h, col, seed)
-    sp = _R2.get(key)
-    if sp is None:
-        rnd = random.Random(seed)
-        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sp)
-        top = [(int(i * w / 12), int(rnd.uniform(0, h * 0.13))) for i in range(13)]
-        bot = [(int(i * w / 12), int(h - rnd.uniform(0, h * 0.13))) for i in range(12, -1, -1)]
-        d.polygon(top + bot, fill=tuple(col) + (255,))
-        for _ in range(6):
-            y = rnd.randint(int(h * 0.2), int(h * 0.8))
-            d.line([(int(w * rnd.uniform(0.0, 0.25)), y), (int(w * rnd.uniform(0.75, 1.0)), y + rnd.randint(-2, 2))], fill=(0, 0, 0, 38), width=2)
-        _R2[key] = sp
-    return sp
-
-
-def draw_tag(fr, sh, tl, t0, t1, a, ov):
-    """Red brush-stroke label on the picture (reference: 'Strategic Maps', 'Microdot technique', 'Use of invisible ink'): wipes in from the left, optional leader line + dot to the detail."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    lab = _r2txt(text, int(H * 0.052), (255, 255, 255), shadow=False)
-    bw, bh = lab.width + int(H * 0.07), lab.height + int(H * 0.03)
-    card = _brush_sprite(bw, bh, (206, 26, 42), _seed(text)).copy()
-    card.alpha_composite(lab, ((bw - lab.width) // 2, (bh - lab.height) // 2))
-    q = e_out(cl((tl - t0) / 0.42))
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    slot = int(it.get("slot") or 0) % 4
-    fx, fy = it.get("fx"), it.get("fy")
-    if fx is not None and fy is not None:
-        px, py = fx * W, fy * H
-        cx = min(max(px + (bw / 2 + 36) * (1 if px < W * 0.5 else -1), bw / 2 + 24), W - bw / 2 - 24)
-        cy = min(max(py - bh * 1.5, bh / 2 + 24), H - bh / 2 - 110)
-        d = ImageDraw.Draw(fr, "RGBA")
-        la = int(220 * q * out * a)
-        d.line([(cx, cy + bh / 2), (px, py)], fill=(255, 255, 255, la), width=3)
-        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=(206, 26, 42, la), outline=(255, 255, 255, la), width=2)
-    else:
-        cands = [(W * 0.24, H * 0.16 + slot * 0), (W * 0.76, H * 0.16), (W * 0.24, H * 0.70), (W * 0.76, H * 0.70)]
-        cands = cands[slot:] + cands[:slot]
-        cx, cy = ov_spot(sh, card, cands[:2])
-    wc = max(2, int(card.width * q))
-    put(fr, card.crop((0, 0, wc, card.height)), cx - (card.width - wc) / 2, cy, 1.0, a * out)
-
-
-def _stamp_sprite(text, col):
-    key = ("stamp", text, col)
-    sp = _R2.get(key)
-    if sp is None:
-        size = int(H * 0.115)
-        lab = _r2txt(text, size, col, shadow=False)
-        pad = int(size * 0.26)
-        w, h = lab.width + 2 * pad, lab.height + 2 * pad
-        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sp)
-        bw = max(5, int(size * 0.07))
-        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=int(size * 0.12), outline=tuple(col) + (255,), width=bw)
-        d.rounded_rectangle([bw * 2, bw * 2, w - 1 - bw * 2, h - 1 - bw * 2], radius=int(size * 0.08), outline=tuple(col) + (255,), width=max(2, bw // 2))
-        sp.alpha_composite(lab, (pad, pad))
-        np = _np()
-        rng = np.random.default_rng(_seed(text))
-        al = np.asarray(sp.getchannel("A")).astype(np.float32)
-        al = al * (rng.random(al.shape) > 0.09)  # worn ink
-        sp.putalpha(Image.fromarray(al.astype(np.uint8)))
-        _R2[key] = sp
-    return sp
-
-
-def draw_stamp(fr, sh, tl, t0, t1, a, ov):
-    """Rubber stamp slammed onto the picture (reference: REJECTED / SELECTED / RECOMMENDED / RESIGNED / FAILURE): big and transparent at first, lands with a short shake."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    col = {"green": (46, 172, 82), "blue": (52, 108, 205)}.get(str(it.get("tone") or ""), (214, 32, 44))
-    sp = _stamp_sprite(text, col)
-    u = cl((tl - t0) / 0.2)
-    s = 2.4 - 1.4 * e_out(u)
-    shake = math.sin((tl - t0) * 60) * 9 * (1 - cl((tl - t0 - 0.2) / 0.3)) if tl - t0 > 0.2 else 0.0
-    out = 1 - cl((tl - (t1 - 0.4)) / 0.4)
-    r = sp.rotate(-7, resample=Image.BICUBIC, expand=True)
-    put(fr, r, W * 0.5 + shake, H * 0.52 + shake * 0.6, s, min(1.0, u * 1.5) * out * a)
-
-
-def draw_recbug(fr, sh, tl, t0, t1, a, ov):
-    """Surveillance camera view (reference 'REC FPS 25'): the picture goes grey with scan lines, corner brackets, a blinking red REC dot and a running time code."""
-    it = ov.get("it") or {}
-    q = a
-    g = ImageOps.grayscale(fr).convert("RGB")
-    fr.paste(Image.blend(fr, g, 0.8 * q))
-    d = ImageDraw.Draw(fr, "RGBA")
-    for y in range(0, H, 4):
-        d.line([(0, y), (W, y)], fill=(0, 0, 0, int(26 * q)), width=1)
-    m, L = int(W * 0.04), int(W * 0.05)
-    col = (255, 255, 255, int(220 * q))
-    for (x, y, sx, sy) in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
-        d.line([(x, y), (x + sx * L, y)], fill=col, width=3)
-        d.line([(x, y), (x, y + sy * L)], fill=col, width=3)
-    on = int((tl - t0) * 2) % 2 == 0
-    if on:
-        rr = int(H * 0.018)
-        d.ellipse([m + 12, m + 14, m + 12 + 2 * rr, m + 14 + 2 * rr], fill=(230, 30, 30, int(255 * q)))
-    put(fr, _r2txt("REC", int(H * 0.05), (255, 255, 255), role="geom", shadow=False), m + 12 + int(H * 0.036) + 40, m + 14 + int(H * 0.018), 1.0, q)
-    put(fr, _r2txt("FPS 25", int(H * 0.04), (255, 255, 255), role="geom", shadow=False), W - m - 80, m + 20, 1.0, q)
-    s0 = int(it.get("tc0") or 24)
-    sec = s0 + int(tl - t0)
-    put(fr, _r2txt("00:00:%02d" % (sec % 60), int(H * 0.042), (255, 255, 255), role="geom", shadow=False), W - m - 80, H - m - 18, 1.0, q)
-    base = H - m - 26
-    for i in range(14):  # tiny audio-level bars, bottom left
-        hh = 4 + int(14 * abs(math.sin((tl * 7.0) + i * 1.3)))
-        d.rectangle([m + 12 + i * 9, base - hh, m + 17 + i * 9, base], fill=(255, 255, 255, int(200 * q)))
-
-
-def _icon_sprite(name, S):
-    key = ("icon", name, S)
-    sp = _R2.get(key)
-    if sp is not None:
-        return sp
-    k = 3
-    big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(big)
-    s = S * k
-    white, red = (255, 255, 255, 255), (222, 40, 50, 255)
-    if name == "warning":
-        d.polygon([(s * 0.5, s * 0.05), (s * 0.97, s * 0.90), (s * 0.03, s * 0.90)], fill=red)
-        d.line([(s * 0.5, s * 0.05), (s * 0.97, s * 0.90), (s * 0.03, s * 0.90), (s * 0.5, s * 0.05)], fill=white, width=int(s * 0.04), joint="curve")
-        d.rounded_rectangle([s * 0.455, s * 0.32, s * 0.545, s * 0.62], radius=int(s * 0.04), fill=white)
-        d.ellipse([s * 0.45, s * 0.68, s * 0.55, s * 0.78], fill=white)
-    else:
-        d.ellipse([s * 0.02, s * 0.02, s * 0.98, s * 0.98], fill=(18, 20, 28, 230), outline=white, width=int(s * 0.03))
-        if name == "eye":
-            d.ellipse([s * 0.18, s * 0.33, s * 0.82, s * 0.67], fill=white)
-            d.ellipse([s * 0.40, s * 0.38, s * 0.60, s * 0.62], fill=(24, 24, 30, 255))
-            d.ellipse([s * 0.47, s * 0.43, s * 0.53, s * 0.49], fill=white)
-            d.line([(s * 0.22, s * 0.78), (s * 0.78, s * 0.22)], fill=red, width=int(s * 0.07))
-        elif name == "lock":
-            d.arc([s * 0.33, s * 0.18, s * 0.67, s * 0.58], 180, 360, fill=white, width=int(s * 0.07))
-            d.rounded_rectangle([s * 0.27, s * 0.42, s * 0.73, s * 0.78], radius=int(s * 0.05), fill=white)
-            d.ellipse([s * 0.46, s * 0.52, s * 0.54, s * 0.60], fill=(18, 20, 28, 255))
-            d.rectangle([s * 0.485, s * 0.58, s * 0.515, s * 0.70], fill=(18, 20, 28, 255))
-        elif name == "signal":
-            d.ellipse([s * 0.45, s * 0.58, s * 0.55, s * 0.68], fill=white)
-            for r in (0.16, 0.28, 0.40):
-                d.arc([s * (0.5 - r), s * (0.63 - r), s * (0.5 + r), s * (0.63 + r)], 215, 325, fill=white, width=int(s * 0.05))
-            d.line([(s * 0.5, s * 0.68), (s * 0.5, s * 0.84)], fill=white, width=int(s * 0.05))
-        elif name == "phone":
-            d.rounded_rectangle([s * 0.33, s * 0.17, s * 0.67, s * 0.83], radius=int(s * 0.06), fill=white)
-            d.rounded_rectangle([s * 0.37, s * 0.24, s * 0.63, s * 0.70], radius=int(s * 0.02), fill=(18, 20, 28, 255))
-            d.ellipse([s * 0.47, s * 0.73, s * 0.53, s * 0.79], fill=(18, 20, 28, 255))
-        elif name == "money":
-            d.ellipse([s * 0.18, s * 0.18, s * 0.82, s * 0.82], fill=(242, 190, 40, 255))
-            d.ellipse([s * 0.26, s * 0.26, s * 0.74, s * 0.74], outline=(160, 110, 10, 255), width=int(s * 0.025))
-            d.line([(s * 0.5, s * 0.30), (s * 0.5, s * 0.70)], fill=(120, 80, 6, 255), width=int(s * 0.04))
-            d.arc([s * 0.38, s * 0.34, s * 0.62, s * 0.52], 90, 330, fill=(120, 80, 6, 255), width=int(s * 0.05))
-            d.arc([s * 0.38, s * 0.48, s * 0.62, s * 0.66], 270, 150, fill=(120, 80, 6, 255), width=int(s * 0.05))
-        elif name == "camera":
-            d.rounded_rectangle([s * 0.20, s * 0.36, s * 0.80, s * 0.72], radius=int(s * 0.05), fill=white)
-            d.rectangle([s * 0.36, s * 0.28, s * 0.56, s * 0.38], fill=white)
-            d.ellipse([s * 0.38, s * 0.40, s * 0.62, s * 0.68], fill=(18, 20, 28, 255))
-            d.ellipse([s * 0.43, s * 0.45, s * 0.57, s * 0.63], fill=(90, 130, 200, 255))
-        elif name == "key":
-            d.ellipse([s * 0.18, s * 0.34, s * 0.44, s * 0.60], outline=white, width=int(s * 0.06))
-            d.line([(s * 0.44, s * 0.47), (s * 0.82, s * 0.47)], fill=white, width=int(s * 0.06))
-            d.line([(s * 0.70, s * 0.47), (s * 0.70, s * 0.60)], fill=white, width=int(s * 0.05))
-            d.line([(s * 0.80, s * 0.47), (s * 0.80, s * 0.58)], fill=white, width=int(s * 0.05))
-    sp = big.resize((S, S), Image.LANCZOS)
-    _R2[key] = sp
-    return sp
-
-
-R2_ICONS = ("warning", "eye", "lock", "signal", "phone", "money", "camera", "key")
-
-
-def draw_icon(fr, sh, tl, t0, t1, a, ov):
-    """Flat icon that pops up beside the subject (reference: red warning triangle, 'sensitive content' eye): pops with a small overshoot and a gentle wobble."""
-    it = ov.get("it") or {}
-    name = str(it.get("icon") or "warning")
-    if name not in R2_ICONS:
-        name = "warning"
-    S = int(H * 0.23)
-    sp = _icon_sprite(name, S)
-    q = e_back((tl - t0) / 0.4)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    cands = [(W * 0.82, H * 0.24), (W * 0.18, H * 0.24), (W * 0.82, H * 0.62), (W * 0.18, H * 0.62)]
-    cx, cy = ov_spot(sh, sp, cands)
-    wob = math.sin((tl - t0) * 7) * 3 * (1 - cl((tl - t0) / 1.2))
-    r = sp.rotate(wob, resample=Image.BICUBIC, expand=True)
-    put(fr, r, cx, cy, 0.3 + 0.7 * cl(q), a * out)
-    cap = str(it.get("text") or "").strip()
-    if cap:
-        put(fr, _r2txt(cap, int(H * 0.05), (255, 255, 255)), cx, cy + S * 0.68, 1.0, a * out * cl(q))
-
-
-def _parse_count(text):
-    m = re.search(r"([०-९0-9][०-९0-9,\.]*)", str(text or ""))
-    if not m:
-        return None
-    raw = m.group(1)
-    dev = any(c in "०१२३४५६७८९" for c in raw)
-    val = raw.translate(str.maketrans("०१२३४५६७८९", "0123456789")).replace(",", "").rstrip(".")
-    try:
-        num = float(val)
-    except ValueError:
-        return None
-    unit = (str(text)[:m.start()] + " " + str(text)[m.end():]).strip()
-    return num, dev, unit
-
-
-def _fmt_count(n, dev, dec):
-    s = f"{n:,.{dec}f}" if n >= 10000 else f"{n:.{dec}f}"
-    return s.translate(str.maketrans("0123456789", "०१२३४५६७८९")) if dev else s
-
-
-def draw_count(fr, sh, tl, t0, t1, a, ov):
-    """Number that counts up from zero (reference: '23 -> 31 TELEGRAMS', '3900', '500 DOLLARS'): glowing digits in a dark pill, unit below."""
-    it = ov.get("it") or {}
-    pc = _parse_count(it.get("text"))
-    if not pc:
-        return
-    num, dev, unit = pc
-    start = float(it.get("from") or 0.0)
-    u = e_out(cl((tl - t0) / 1.1))
-    cur = start + (num - start) * u
-    dec = 1 if ("." in str(it.get("text") or "") and num != int(num)) else 0
-    money = bool(re.search(r"डॉलर|रुपये|रुपए|पाउंड|यूरो|dollar|rupee", str(it.get("text") or ""), re.I))
-    col = (255, 214, 64) if money else (110, 240, 130)
-    big = _r2txt(_fmt_count(cur if u < 0.999 else num, dev, dec), int(H * 0.15), col, role="geom", stroke=3, stroke_fill=(10, 24, 12))
-    un = _r2txt(unit, int(H * 0.05), (255, 255, 255)) if unit else None
-    pw = max(big.width, un.width if un else 0) + int(H * 0.09)
-    ph = big.height + (un.height if un else 0) + int(H * 0.06)
-    key = ("countpill", pw, ph)
-    pill = _R2.get(key)
-    if pill is None:
-        pill = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        ImageDraw.Draw(pill).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=int(H * 0.035), fill=(8, 14, 12, 205), outline=(255, 255, 255, 120), width=2)
-        _R2[key] = pill
-    card = pill.copy()
-    card.alpha_composite(big, ((pw - big.width) // 2, int(H * 0.02)))
-    if un:
-        card.alpha_composite(un, ((pw - un.width) // 2, int(H * 0.02) + big.height - int(H * 0.012)))
-    q = e_back((tl - t0) / 0.45)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    cx, cy = ov_spot(sh, card, [(W * 0.76, H * 0.40), (W * 0.24, H * 0.40)])
-    put(fr, card, cx, cy, 0.5 + 0.5 * cl(q), a * out)
-
-
-def _cloud(w, h):
-    key = ("cloud", w, h)
-    sp = _R2.get(key)
-    if sp is None:
-        k = 2
-        big = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(big)
-        for outline in (True, False):
-            pad = 0 if outline else 5 * k
-            fill = (60, 62, 72, 255) if outline else (250, 250, 252, 255)
-            d.ellipse([w * k * 0.06 + pad, h * k * 0.18 + pad, w * k * 0.94 - pad, h * k * 0.84 - pad], fill=fill)
-            n = 9
-            for i in range(n):
-                ang = 2 * math.pi * i / n
-                cx = w * k * (0.5 + 0.40 * math.cos(ang))
-                cy = h * k * (0.51 + 0.34 * math.sin(ang))
-                r = h * k * (0.19 + 0.02 * (i % 2))
-                d.ellipse([cx - r + pad, cy - r + pad, cx + r - pad, cy + r - pad], fill=fill)
-        sp = big.resize((w, h), Image.LANCZOS)
-        _R2[key] = sp
-    return sp
-
-
-def draw_thought(fr, sh, tl, t0, t1, a, ov):
-    """Thought cloud with three trailing dots toward the person (a memory, a worry, a dream): used when someone THINKS / remembers something."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    lab = _r2txt(text, int(H * 0.055), (28, 30, 40), shadow=False, max_w=int(W * 0.26))
-    cw, ch = int(lab.width * 1.5) + 70, max(int(lab.height * 2.0) + 50, int((lab.width * 1.5 + 70) * 0.5))
-    cloud = _cloud(cw, ch).copy()
-    cloud.alpha_composite(lab, ((cw - lab.width) // 2, int((ch - lab.height) / 2) - 4))
-    q = e_back((tl - t0) / 0.45)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    sx, sy = _subj(sh)
-    cands = [(W * 0.25, H * 0.20), (W * 0.75, H * 0.20)]
-    cx, cy = ov_spot(sh, cloud, cands)
-    bob = math.sin(tl * 2.2) * 4
-    tx, ty = sx * W, max(H * 0.2, sy * H - H * 0.14)
-    for i, r in enumerate((15, 11, 7)):
-        f = 0.28 + 0.2 * i
-        px, py = cx + (tx - cx) * f, cy + ch * 0.5 + (ty - cy - ch * 0.5) * f
-        put(fr, soft_circle(r, (250, 250, 252), 0.95), px, py + bob, cl(q), a * out)
-    put(fr, cloud, cx, cy + bob, 0.55 + 0.45 * cl(q), a * out)
-
-
-def _bubble_sprite(text, w, h, tail_left):
-    key = ("tbub", text, w, h, tail_left)
-    sp = _R2.get(key)
-    if sp is None:
-        k = 2
-        big = Image.new("RGBA", (w * k, (h + 30) * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(big)
-        d.rounded_rectangle([3 * k, 3 * k, (w - 3) * k, (h - 3) * k], radius=26 * k, fill=(252, 252, 250, 255), outline=(20, 20, 24, 255), width=4 * k)
-        tx = (60 if tail_left else w - 60) * k
-        d.polygon([(tx - 18 * k, (h - 5) * k), (tx + 18 * k, (h - 5) * k), (tx + (-10 if tail_left else 10) * k, (h + 28) * k)], fill=(252, 252, 250, 255), outline=(20, 20, 24, 255))
-        d.rectangle([(tx - 14 * k), (h - 8) * k, (tx + 14 * k), (h - 2) * k], fill=(252, 252, 250, 255))
-        sp = big.resize((w, h + 30), Image.LANCZOS)
-        if len(_R2) > 900:
-            _R2.clear()
-        _R2[key] = sp
-    return sp
-
-
-def draw_tbubble(fr, sh, tl, t0, t1, a, ov):
-    """Speech bubble whose words TYPE themselves one by one while the person speaks (reference: 'Who are you?', 'I need 4 letter of recommendation')."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    words = text.split()
-    if not words:
-        return
-    full = _r2txt(text, int(H * 0.05), (20, 20, 24), shadow=False, max_w=int(W * 0.34), align="left")
-    w, h = full.width + 70, full.height + 44
-    side = str(it.get("side") or "")
-    sx, sy = _subj(sh)
-    ax = {"left": 0.30, "right": 0.70}.get(side, sx)
-    tail_left = ax <= 0.5
-    sp = _bubble_sprite(text, w, h, tail_left).copy()
-    n = min(len(words), int(max(0.0, tl - t0 - 0.2) / 0.24) + 1)
-    part = _r2txt(" ".join(words[:n]), int(H * 0.05), (20, 20, 24), shadow=False, max_w=int(W * 0.34), align="left")
-    sp.alpha_composite(part, ((w - full.width) // 2, (h - full.height) // 2))
-    q = e_back((tl - t0) / 0.35)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    cx = min(max(ax * W + (w / 2 - 50 if tail_left else -(w / 2 - 50)), w / 2 + 16), W - w / 2 - 16)
-    cy = max(sp.height / 2 + 20, (sy - 0.30) * H - sp.height / 2)
-    put(fr, sp, cx, cy, 0.6 + 0.4 * cl(q), a * out)
-
-
-def _dim_frame(fr, col, k):
-    fr.paste(Image.blend(fr, Image.new("RGB", (W, H), col), k))
-
-
-def _silhouette(S, col=(10, 12, 16)):
-    key = ("sil", S, col)
-    sp = _R2.get(key)
-    if sp is None:
-        k = 3
-        big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(big)
-        s = S * k
-        d.ellipse([s * 0.34, s * 0.16, s * 0.66, s * 0.50], fill=col + (255,))
-        d.pieslice([s * 0.14, s * 0.50, s * 0.86, s * 1.30], 180, 360, fill=col + (255,))
-        sp = big.resize((S, S), Image.LANCZOS)
-        _R2[key] = sp
-    return sp
-
-
-def draw_network(fr, sh, tl, t0, t1, a, ov):
-    """Relationship / network diagram on a dark teal board (reference 'BUSINESS COVER', 'LOCAL NETWORK'): a centre node, linked nodes that pop in one by one, lines drawn between them."""
-    it = ov.get("it") or {}
-    center = str(it.get("center") or it.get("text") or "").strip()
-    nodes = [str(x) for x in (it.get("nodes") or [])][:5]
-    if not center or not nodes:
-        return
-    bgk = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    _dim_frame(fr, (10, 34, 40), 0.88 * bgk)
-    d = ImageDraw.Draw(fr, "RGBA")
-    for gx in range(0, W, 64):  # faint grid
-        d.line([(gx, 0), (gx, H)], fill=(120, 200, 200, int(16 * bgk)), width=1)
-    for gy in range(0, H, 64):
-        d.line([(0, gy), (W, gy)], fill=(120, 200, 200, int(16 * bgk)), width=1)
-    cx, cy = W * 0.5, H * 0.50
-    n = len(nodes)
-    R = H * 0.31
-    pts = []
-    for i in range(n):
-        ang = -math.pi / 2 + 2 * math.pi * (i + 0.5) / n if n > 1 else -math.pi / 2
-        pts.append((cx + R * 1.35 * math.cos(ang), cy + R * 0.95 * math.sin(ang)))
-    S0 = int(H * 0.24)
-    S1 = int(H * 0.17)
-    for i, (px, py) in enumerate(pts):
-        qi = cl((tl - t0 - 0.35 - i * 0.28) / 0.35)
-        if qi <= 0:
-            continue
-        ex, ey = cx + (px - cx) * e_out(qi), cy + (py - cy) * e_out(qi)
-        d.line([(cx, cy), (ex, ey)], fill=(110, 220, 230, int(200 * bgk)), width=3)
-    ring = _R2.get(("netring", S0))
-    if ring is None:
-        ring = Image.new("RGBA", (S0 + 8, S0 + 8), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(ring)
-        dd.ellipse([2, 2, S0 + 5, S0 + 5], fill=(196, 160, 80, 255), outline=(255, 236, 170, 255), width=4)
-        dd.ellipse([14, 14, S0 - 7, S0 - 7], fill=(28, 36, 44, 255))
-        ring.alpha_composite(_silhouette(S0 - 24, (210, 216, 220)), (16, 14))
-        _R2[("netring", S0)] = ring
-    put(fr, ring, cx, cy, 1.0, bgk)
-    put(fr, _r2txt(center, int(H * 0.055), (255, 236, 170)), cx, cy + S0 * 0.72, 1.0, bgk)
-    for i, (px, py) in enumerate(pts):
-        qi = e_back(cl((tl - t0 - 0.5 - i * 0.28) / 0.4))
-        if qi <= 0:
-            continue
-        node = _R2.get(("netnode", S1))
-        if node is None:
-            node = Image.new("RGBA", (S1 + 8, S1 + 8), (0, 0, 0, 0))
-            dd = ImageDraw.Draw(node)
-            dd.ellipse([2, 2, S1 + 5, S1 + 5], fill=(210, 190, 140, 255), outline=(255, 255, 255, 255), width=3)
-            dd.ellipse([10, 10, S1 - 3, S1 - 3], fill=(40, 52, 58, 255))
-            node.alpha_composite(_silhouette(S1 - 14, (120, 128, 134)), (11, 9))
-            _R2[("netnode", S1)] = node
-        put(fr, node, px, py, cl(qi), bgk)
-        put(fr, _r2txt(nodes[i], int(H * 0.046), (255, 255, 255)), px, py + S1 * 0.74, 1.0, bgk * cl(qi))
-
-
-def draw_pinboard(fr, sh, tl, t0, t1, a, ov):
-    """Evidence / investigation board (cork wall, pinned photographs, red string joining them): clues, suspects, a case being pieced together."""
-    it = ov.get("it") or {}
-    bgk = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if bgk <= 0.01:
-        return
-    ck = ("pin", id(it))
-    st = _R2.get(ck)
-    if st is None:  # photographs = crops of the picture that is on screen right now (taken once)
-        src = fr.copy()
-        crops = []
-        for (x0, y0, x1, y1) in ((0.00, 0.05, 0.55, 0.65), (0.45, 0.30, 1.00, 0.95), (0.20, 0.00, 0.80, 0.55), (0.35, 0.40, 0.85, 1.00)):
-            crops.append(src.crop((int(W * x0), int(H * y0), int(W * x1), int(H * y1))).resize((int(W * 0.21), int(W * 0.21 * 0.78)), Image.BILINEAR))
-        np = _np()
-        rng = np.random.default_rng(9)
-        cork = np.zeros((H, W, 3), np.float32) + np.array([138, 98, 62], np.float32)
-        cork += rng.normal(0, 9, (H, W, 1)).astype(np.float32)
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        cork *= (1 - 0.45 * (((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) * 2.2))[..., None]
-        st = {"crops": crops, "cork": Image.fromarray(cork.clip(0, 255).astype(np.uint8))}
-        if len(_R2) > 900:
-            _R2.clear()
-        _R2[ck] = st
-    fr.paste(Image.blend(fr, st["cork"], 0.93 * bgk))
-    labels = [str(x) for x in (it.get("labels") or [])][:4]
-    spots = [(0.20, 0.34, -6), (0.52, 0.28, 4), (0.80, 0.40, -3), (0.40, 0.70, 5)]
-    n = min(4, len(st["crops"]))
-    d = ImageDraw.Draw(fr, "RGBA")
-    pins = []
-    for i in range(n):
-        fx, fy, ang = spots[i]
-        qi = e_out(cl((tl - t0 - 0.3 - i * 0.3) / 0.35))
-        if qi <= 0:
-            continue
-        pw = st["crops"][i].width
-        card = Image.new("RGBA", (pw + 24, st["crops"][i].height + 24 + int(H * 0.05)), (246, 243, 236, 255))
-        card.paste(st["crops"][i], (12, 12))
-        if i < len(labels) and labels[i]:
-            card.alpha_composite(_r2txt(labels[i], int(H * 0.034), (30, 30, 36), shadow=False), (16, st["crops"][i].height + 14))
-        card = card.rotate(ang, resample=Image.BICUBIC, expand=True)
-        sh_ = Image.new("RGBA", card.size, (0, 0, 0, 0))
-        sh_.putalpha(card.getchannel("A").point(lambda v: int(v * 0.45)).filter(ImageFilter.GaussianBlur(9)))
-        px, py = W * fx, H * fy + (1 - qi) * -60
-        put(fr, sh_, px + 8, py + 12, 1.0, bgk * qi)
-        put(fr, card, px, py, 0.8 + 0.2 * qi, bgk * qi)
-        pins.append((px, py - card.height * 0.42))
-    for i in range(1, len(pins)):  # red string between the pins, drawn progressively
-        qs = cl((tl - t0 - 0.55 - i * 0.3) / 0.35)
-        if qs > 0:
-            (x0, y0), (x1, y1) = pins[i - 1], pins[i]
-            d.line([(x0, y0), (x0 + (x1 - x0) * qs, y0 + (y1 - y0) * qs)], fill=(200, 30, 40, int(235 * bgk)), width=4)
-    for (px, py) in pins:
-        d.ellipse([px - 9, py - 9, px + 9, py + 9], fill=(206, 30, 40, int(255 * bgk)), outline=(255, 200, 200, int(255 * bgk)), width=2)
-
-
-def _sweep_sprite(R):
-    key = ("sweep", R)
-    sp = _R2.get(key)
-    if sp is None:
-        np = _np()
-        yy, xx = np.mgrid[-R:R, -R:R].astype(np.float32)
-        ang = (np.arctan2(xx, -yy) % (2 * math.pi))
-        r = np.sqrt(xx * xx + yy * yy)
-        wedge = np.clip(1 - ang / 0.9, 0, 1) ** 1.6 * (r < R)
-        arr = np.zeros((2 * R, 2 * R, 4), np.uint8)
-        arr[..., 0], arr[..., 1], arr[..., 2] = 60, 255, 150
-        arr[..., 3] = (wedge * 150).astype(np.uint8)
-        sp = Image.fromarray(arr, "RGBA")
-        _R2[key] = sp
-    return sp
-
-
-def draw_radar(fr, sh, tl, t0, t1, a, ov):
-    """Tracking / search scope: round radar with a rotating sweep, crosshair and a blinking target that LOCKS (reference: radio van tracking the signal)."""
-    it = ov.get("it") or {}
-    sx, sy = _subj(sh)
-    cx = min(max((it.get("fx") if it.get("fx") is not None else sx) * W, 200), W - 200)
-    R = int(H * 0.27)
-    cy = min(max((it.get("fy") if it.get("fy") is not None else sy) * H, R + 60), H - R - 72)
-    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
-    if q <= 0.01:
-        return
-    d = ImageDraw.Draw(fr, "RGBA")
-    g = (90, 255, 170)
-    for r in (R, int(R * 0.66), int(R * 0.33)):
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=g + (int(200 * q),), width=2)
-    d.line([(cx - R - 24, cy), (cx + R + 24, cy)], fill=g + (int(170 * q),), width=2)
-    d.line([(cx, cy - R - 24), (cx, cy + R + 24)], fill=g + (int(170 * q),), width=2)
-    sw = _sweep_sprite(R).rotate(-((tl - t0) * 220) % 360, resample=Image.BILINEAR)
-    fr.paste(sw, (int(cx - R), int(cy - R)), sw)
-    lock = cl((tl - t0 - 1.5) / 0.6)
-    bx, by = cx + R * 0.45, cy - R * 0.38
-    pulse = 1 + 0.35 * math.sin(tl * 9)
-    rr = 8 * pulse + lock * 6
-    d.ellipse([bx - rr, by - rr, bx + rr, by + rr], fill=(240, 50, 50, int(240 * q)))
-    if lock > 0:
-        s_ = int(R * 0.30 * (2.0 - lock))
-        for (sxx, syy) in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-            d.line([(bx + sxx * s_, by + syy * s_), (bx + sxx * (s_ - 18), by + syy * s_)], fill=(255, 70, 70, int(255 * q)), width=3)
-            d.line([(bx + sxx * s_, by + syy * s_), (bx + sxx * s_, by + syy * (s_ - 18))], fill=(255, 70, 70, int(255 * q)), width=3)
-    cap = str(it.get("text") or "").strip() or "सिग्नल मिला"
-    put(fr, _r2txt("LOCKED" if lock >= 1 else "TRACKING", int(H * 0.034), (255, 90, 90) if lock >= 1 else g, role="geom", shadow=False), cx, cy + R + 44, 1.0, q)
-    put(fr, _r2txt(cap, int(H * 0.04), (255, 255, 255)), cx, cy - R - 38, 1.0, q * cl((tl - t0 - 0.5) / 0.4))
-
-
-def _clock_face(S):
-    key = ("clockface", S)
-    sp = _R2.get(key)
-    if sp is None:
-        k = 2
-        big = Image.new("RGBA", (S * k, S * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(big)
-        s = S * k
-        d.ellipse([0, 0, s - 1, s - 1], fill=(248, 246, 240, 255), outline=(30, 30, 34, 255), width=int(s * 0.04))
-        for i in range(12):
-            ang = math.pi * 2 * i / 12
-            r0, r1 = s * (0.40 if i % 3 == 0 else 0.44), s * 0.47
-            d.line([(s / 2 + r0 * math.sin(ang), s / 2 - r0 * math.cos(ang)), (s / 2 + r1 * math.sin(ang), s / 2 - r1 * math.cos(ang))], fill=(30, 30, 34, 255), width=int(s * (0.03 if i % 3 == 0 else 0.015)))
-        sp = big.resize((S, S), Image.LANCZOS)
-        _R2[key] = sp
-    return sp
-
-
-def draw_clock(fr, sh, tl, t0, t1, a, ov):
-    """Analog clock whose hands spin and settle on the time that is spoken (or spin for 'time passes'): reference clock face behind the thinking man."""
-    it = ov.get("it") or {}
-    S = int(H * 0.22)
-    face = _clock_face(S).copy()
-    hh = it.get("hh")
-    mm = it.get("mm")
-    q = e_back((tl - t0) / 0.4)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    p = e_out(cl((tl - t0 - 0.2) / 1.3))
-    if hh is None:  # time passes: the hands keep turning
-        m_ang = ((tl - t0) * 180) % 360
-        h_ang = ((tl - t0) * 15) % 360
-    else:
-        mm = int(mm or 0)
-        m_tgt = mm * 6.0
-        h_tgt = (int(hh) % 12) * 30 + mm * 0.5
-        m_ang = m_tgt + 720 * (1 - p)
-        h_ang = h_tgt + 60 * (1 - p)
-    d = ImageDraw.Draw(face)
-    c = S / 2
-    for ang, ln, wd in ((h_ang, 0.26, 7), (m_ang, 0.38, 4)):
-        r = math.radians(ang)
-        d.line([(c, c), (c + S * ln * math.sin(r), c - S * ln * math.cos(r))], fill=(30, 30, 34, 255), width=wd)
-    d.ellipse([c - 6, c - 6, c + 6, c + 6], fill=(206, 30, 40, 255))
-    cx, cy = ov_spot(sh, face, [(W * 0.09, H * 0.23), (W * 0.91, H * 0.23)])
-    put(fr, face, cx, cy, 0.5 + 0.5 * cl(q), a * out)
-
-
-def _pill(text, size, fg, bg, pad=0.5, icon_w=0):
-    key = ("pill", text, size, fg, tuple(bg), pad, icon_w)
-    sp = _R2.get(key)
-    if sp is None:
-        lab = _r2txt(text, size, fg, shadow=False)
-        w, h = lab.width + int(size * pad * 2) + icon_w, lab.height + int(size * 0.5)
-        sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        ImageDraw.Draw(sp).rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=tuple(bg) + (255,))
-        sp.alpha_composite(lab, (int(size * pad) + icon_w, (h - lab.height) // 2))
-        _R2[key] = sp
-    return sp.copy()
-
-
-def draw_subscribe(fr, sh, tl, t0, t1, a, ov):
-    """Subscribe button that gets pressed: red pill with a bell, turns grey (Subscribed) after a moment and the bell rings."""
-    pressed = (tl - t0) > 1.3
-    text = "सब्सक्राइब हो गया" if pressed else "सब्सक्राइब करें"
-    sp = _pill(text, int(H * 0.045), (255, 255, 255), (112, 112, 118) if pressed else (222, 30, 40), 0.7, int(H * 0.07))
-    dd = ImageDraw.Draw(sp)
-    bx0, by0, bs = int(H * 0.03), int(sp.height * 0.2), int(sp.height * 0.6)
-    dd.ellipse([bx0, by0, bx0 + bs, by0 + bs], fill=(255, 255, 255, 235))
-    bc = (150, 24, 32, 255) if not pressed else (96, 96, 102, 255)
-    dd.pieslice([bx0 + bs * 0.24, by0 + bs * 0.18, bx0 + bs * 0.76, by0 + bs * 0.74], 180, 360, fill=bc)
-    dd.rectangle([bx0 + bs * 0.24, by0 + bs * 0.45, bx0 + bs * 0.76, by0 + bs * 0.66], fill=bc)
-    dd.rectangle([bx0 + bs * 0.16, by0 + bs * 0.62, bx0 + bs * 0.84, by0 + bs * 0.70], fill=bc)
-    dd.ellipse([bx0 + bs * 0.43, by0 + bs * 0.70, bx0 + bs * 0.57, by0 + bs * 0.82], fill=bc)
-    q = e_back((tl - t0) / 0.4)
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    sc = 0.94 if 1.2 < (tl - t0) < 1.4 else 1.0
-    put(fr, sp, W * 0.80 + (1 - cl(q)) * 200, H * 0.74, sc * (0.6 + 0.4 * cl(q)), a * out)
-
-
-SOCIAL_COL = {"whatsapp": ((40, 190, 90), "W"), "instagram": ((214, 52, 130), "I"), "youtube": ((228, 30, 40), "Y"), "facebook": ((36, 100, 220), "f"), "x": ((24, 24, 28), "X"),
-              "telegram": ((40, 150, 220), "T")}
-
-
-def draw_social(fr, sh, tl, t0, t1, a, ov):
-    """'JOIN US ON <platform>' badge with the channel's handle (reference: WhatsApp / Instagram / YouTube / Facebook / X tags, one after another). Only when SOCIAL_HANDLE is set."""
-    it = ov.get("it") or {}
-    plat = str(it.get("platform") or "whatsapp")
-    col, ch = SOCIAL_COL.get(plat, ((60, 60, 70), plat[:1].upper()))
-    handle = str(it.get("text") or SOCIAL_HANDLE or "").strip()
-    if not handle:
-        return
-    line1 = _r2txt("JOIN US ON " + plat.upper(), int(H * 0.026), (255, 255, 255), role="geom", shadow=False)
-    line2 = _r2txt(handle, int(H * 0.03), (255, 255, 255), shadow=False)
-    w, h = max(line1.width, line2.width) + int(H * 0.13), int(H * 0.095)
-    sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(sp)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=(14, 16, 20, 225))
-    d.ellipse([6, 6, h - 7, h - 7], fill=col + (255,))
-    ic = _r2txt(ch, int(h * 0.5), (255, 255, 255), role="geom", shadow=False)
-    sp.alpha_composite(ic, ((h - ic.width) // 2, (h - ic.height) // 2))
-    sp.alpha_composite(line1, (h + 4, int(h * 0.12)))
-    sp.alpha_composite(line2, (h + 4, int(h * 0.50)))
-    q = e_out(cl((tl - t0) / 0.4))
-    out = 1 - cl((tl - (t1 - 0.3)) / 0.3)
-    put(fr, sp, W * 0.80 + (1 - q) * 240, H * 0.66, 1.0, a * out)
-
-
-def draw_teaser(fr, sh, tl, t0, t1, a, ov):
-    """Small 'COMING UP NEXT' tag in the top-left corner during the hook (reference: first minute): red dot + tiny label, stays steady."""
-    text = str((ov.get("it") or {}).get("text") or TEASER_TEXT).strip()
-    if not text:
-        return
-    sp = _pill(text, int(H * 0.036), (255, 255, 255), (16, 16, 20), 0.55, int(H * 0.04))
-    ImageDraw.Draw(sp).ellipse([int(H * 0.014), sp.height // 2 - int(H * 0.009), int(H * 0.014) + int(H * 0.018), sp.height // 2 + int(H * 0.009)], fill=(230, 30, 30, 255))
-    put(fr, sp, W * 0.02 + sp.width / 2, H * 0.04 + sp.height / 2, 1.0, a * 0.92)
-
-
-def draw_bigtitle(fr, sh, tl, t0, t1, a, ov):
-    """Huge name set BEHIND the person (reference: 'ELI COHEN' in giant letters behind the seated man): the person's real outline (GrabCut) is cut out in front of the text."""
-    it_ = ov.get("it") or {}
-    text = str(it_.get("text") or "").strip()
-    if not text:
-        return
-    np = _np()
-    q = e_out(cl((tl - t0) / 0.5)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if q <= 0.01:
-        return
-    lay = _r2txt(text, int(H * 0.30), (250, 248, 240), role="cond", stroke=4, stroke_fill=(30, 20, 20), shadow=False, max_w=int(W * 0.92))
-    cx, cy = _subj(sh)
-    ck = ("btm", id(it_))
-    cache = _R2.setdefault(ck, {})
-    slot_ = int((tl - t0) * 10) // 3
-    if cache.get("k") != slot_:
-        cache["k"], cache["m"] = slot_, _subject_mask(fr, cx)
-    mm = cache["m"]
-    base = fr.copy()
-    top_y = H * 0.42 - (1 - q) * 60
-    put(fr, lay, W * 0.5, top_y, 1.0, 0.96 * q)
-    if mm is not None:
-        out = np.asarray(fr).astype(np.float32) * (1 - mm[..., None]) + np.asarray(base).astype(np.float32) * mm[..., None]
-        fr.paste(Image.fromarray(out.clip(0, 255).astype(np.uint8)))
-
-
-_R2_DRAW = {"tag": draw_tag, "stamp": draw_stamp, "recbug": draw_recbug, "icon": draw_icon, "count": draw_count, "thought": draw_thought, "tbubble": draw_tbubble,
-            "network": draw_network, "pinboard": draw_pinboard, "radar": draw_radar, "clock": draw_clock, "subscribe": draw_subscribe, "social": draw_social,
-            "teaser": draw_teaser, "bigtitle": draw_bigtitle}
-_r2_dnk_orig = draw_new_kind
-
-
-def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (the earlier kinds are drawn by the earlier function, unchanged)
-    k = ov.get("kind")
-    if REF2 and k in _R2_DRAW:
-        try:
-            _R2_DRAW[k](fr, sh, tl, t0, t1, a, ov)
-        except Exception as e:  # noqa
-            if not _R2ERR.get("dr_" + k):
-                _R2ERR["dr_" + k] = 1
-                log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
-        return
-    return _r2_dnk_orig(fr, sh, tl, t0, t1, a, ov)
-
-
-_r2_zones_orig = item_zones
-
-
-def item_zones(it):  # noqa: F811
-    k = it.get("kind")
-    if not REF2 or k not in R2_KINDS:
-        return _r2_zones_orig(it)
-    if k == "tag":
-        return {"TAG%d" % (int(it.get("slot") or 0) % 4)}
-    if k in ("network", "pinboard"):
-        return {"FULL"}
-    if k == "recbug":
-        return {"REC"}
-    if k in ("thought", "tbubble"):
-        return {"T"}
-    if k == "icon":
-        return {"ICON"}
-    if k == "clock":
-        return {"CLK"}
-    if k in ("subscribe", "social"):
-        return {"SUB"}
-    if k == "teaser":
-        return {"TEA"}
-    return {"M"}  # stamp, count, radar, bigtitle
-
-
-# --------------------------------------------------------------------------- choosing the technique from the WORDS of the story
-def _nk(s):
-    return str(s).replace("\u093c", "")  # compare Hindi words without the nukta dot (ख़तरा = खतरा)
-
-
-def _hit(tok, cues):
-    t = _nk(tok)
-    for c in cues:
-        c = _nk(c)
-        if t == c or (len(c) >= 5 and t.startswith(c)):
-            return c
-    return None
-
-
-# technique -> the spoken words that call for it (tokens, matched without punctuation / nukta; stems of 5+ letters also match their endings)
-R2_CUES = {
-    "stamp": {"रद्द": ("रद्द", "red"), "अस्वीकार": ("अस्वीकृत", "red"), "अस्वीकृत": ("अस्वीकृत", "red"), "खारिज": ("खारिज", "red"), "नामंज़ूर": ("नामंज़ूर", "red"), "चयन": ("चयनित", "green"), "चयनित": ("चयनित", "green"),
-              "चुना": ("चयनित", "green"), "चुने": ("चयनित", "green"), "मंज़ूर": ("मंज़ूर", "green"), "मंजूर": ("मंज़ूर", "green"), "गोपनीय": ("गोपनीय", "red"), "इस्तीफ़ा": ("इस्तीफ़ा", "red"),
-              "इस्तीफा": ("इस्तीफ़ा", "red"), "असफल": ("नाकाम", "red"), "नाकाम": ("नाकाम", "red"), "विफल": ("नाकाम", "red"), "बर्खास्त": ("बर्खास्त", "red"), "गिरफ्तार": ("गिरफ़्तार", "red"),
-              "गिरफ़्तार": ("गिरफ़्तार", "red"), "दोषी": ("दोषी", "red"), "धोखा": ("धोखा", "red"), "सफल": ("सफल", "green"), "सफलता": ("सफल", "green"), "निकाल": ("बर्खास्त", "red"), "निकाला": ("बर्खास्त", "red")},
-    "recbug": ("कैमरा", "कैमरे", "रिकॉर्डर", "रिकॉर्डिंग", "टेप", "निगरानी", "सीसीटीवी"),
-    "icon": {"warning": ("खतरा", "खतरे", "खतरनाक", "चेतावनी", "सावधान", "जानलेवा"), "eye": ("खुफिया", "गुप्त", "छिपकर", "चोरी-छिपे", "जासूसी"),
-             "lock": ("ताला", "तिजोरी", "पासवर्ड", "कैद", "जेल", "कालकोठरी"), "signal": ("रेडियो", "सिग्नल", "ट्रांसमीटर", "प्रसारण", "तरंगें", "मोर्स", "वायरलेस", "एंटीना"),
-             "phone": ("फोन", "टेलीफोन", "कॉल"), "money": ("पैसे", "पैसा", "रकम", "रिश्वत", "तनख्वाह", "तनख़्वाह"), "camera": ("फोटो", "माइक्रोफिल्म"), "key": ("चाबी", "चाभी", "कुंजी")},
-    "pinboard": ("सबूत", "सबूतों", "सुराग", "संदिग्ध", "तफ्तीश", "छानबीन", "जांच", "जाँच"),
-    "radar": ("ट्रैक", "ट्रैकिंग", "ट्रेस", "लोकेट", "पीछा", "तलाश", "ढूंढ", "ढूँढ", "ढूंढने", "ढूँढने"),
-    "subscribe": ("सब्सक्राइब", "फॉलो", "बेल"),
-}
-COUNT_UNITS = ("डॉलर", "रुपये", "रुपए", "पाउंड", "यूरो", "टेलीग्राम", "संदेश", "संदेशों", "संदेशें", "लोग", "लोगों", "सैनिक", "सैनिकों", "बार", "बैठकों", "अधिकारी", "अधिकारियों", "तस्वीरें", "पन्ने",
-               "कर्मचारी", "कर्मचारियों", "जवान", "जवानों", "गोलियां", "गोलियाँ", "लड़के", "बच्चों", "गाड़ियां", "गाड़ियाँ", "मौतें", "ट्रक")
-THINK_CUES = ("सोचा", "सोचते", "सोचने", "याद", "सपना", "सपने", "ख्याल", "ख़्याल", "चिंता", "उम्मीद", "सोचकर")
-SAY_CUES = ("कहा", "बोला", "बोली", "पूछा", "बताया", "चिल्लाया", "कहते")
-# technique gaps (seconds between two of the same kind over the whole video) so that nothing feels spammed, and a minimum of words between two of the same kind
-R2_GAP = {"stamp": 9.0, "recbug": 30.0, "icon": 14.0, "count": 5.0, "thought": 10.0, "tbubble": 7.0, "pinboard": 80.0, "radar": 55.0, "clock": 22.0, "subscribe": 400.0, "tag": 6.0, "network": 60.0, "bigtitle": 9999.0}
-# transition cues: which spoken words make the NEXT picture arrive with which transition (generic slides only are replaced; the director's special choices stay)
-R2_TRCUES = {
-    "glitch": ("रेडियो", "सिग्नल", "ट्रांसमीटर", "टेलीग्राम", "मोर्स", "कोड", "तकनीक", "हैक", "वायरलेस", "संदेश", "प्रसारण", "रिकॉर्डर"),
-    "tiles": ("पहेली", "टुकड़े", "कड़ी", "कड़ियाँ", "कड़ियां", "सुराग", "सबूत", "जोड़ा", "जोड़ने", "योजना", "नक्शा", "नक्शे"),
-    "flip": ("पन्ना", "पन्ने", "पन्नों", "पलट", "पलटा", "फ़ाइल", "फाइल", "फाइलों", "दस्तावेज़", "दस्तावेज", "किताब", "अख़बार", "अखबार", "रिपोर्ट"),
-    "polaroid": ("तस्वीर", "तस्वीरें", "फोटो", "यादें", "बचपन", "परिवार", "पुरानी", "अल्बम"),
-    "blinds": ("खिड़की", "पर्दे", "पर्दा", "छिप", "छिपकर", "निगरानी", "कमरे", "इमारत", "अपार्टमेंट"),
-    "clock": ("घंटे", "घंटों", "बजे", "सुबह", "रात", "शाम", "इंतज़ार", "इंतजार", "महीनों", "सालों", "दिनों", "आखिरकार", "आख़िरकार"),
-    "brush": ("सपना", "सपने", "कल्पना", "रंग", "कला", "चित्र", "नई", "शुरुआत", "ख्वाब"),
-}
-R2_GRADECUES = {
-    "sepia": ("बचपन", "अतीत", "यादों", "बीते", "जवानी", "पुराने", "पुरानी"),
-    "bwyellow": ("दस्तावेज़", "दस्तावेज", "अभिलेख", "पुरालेख", "रिकॉर्ड्स", "अख़बार", "अखबार", "फाइलें", "फ़ाइलें"),
-    "duoteal": ("रात", "अंधेरे", "अँधेरे", "निगरानी", "खुफिया", "सन्नाटा", "तहखाने", "चोरी-छिपे"),
-}
-_PLAIN_TRANS = ("", "slide_l", "slide_r", "slide_u", "slide_d", "pandark", "fade", "cut", "zoom", "none")
-
-
-def _scene_t0s(scenes):
-    out, acc = [], 0.0
-    for sc in scenes:
-        out.append(acc)
-        try:
-            acc += float(sc.get("dur") or sc.get("duration") or 8.0)
-        except Exception:  # noqa
-            acc += 8.0
-    return out
-
-
-def _after_words(wds, i, n=6, skip=("कि", "की", "तो")):
-    out = []
-    j = i + 1
-    while j < len(wds) and wds[j].strip("।,?!\"'") in skip and not out:
-        j += 1
-    while j < len(wds) and len(out) < n:
-        out.append(wds[j].strip("\"'“”‘’"))
-        if wds[j] and wds[j][-1] in "।?!":
-            break
-        j += 1
-    txt = " ".join(x for x in out if x)
-    return txt.strip(" ,.।;:-—")
-
-
-def _hi_val(tokens):
-    """Hindi / digit number words immediately before a unit -> integer (पाँच सौ -> 500, 3 हज़ार -> 3000)."""
-    mult = {"सौ": 100, "हज़ार": 1000, "हजार": 1000, "लाख": 100000, "करोड़": 10000000}
-    toks = [_tw(t) for t in tokens][-3:]
-    val, m = None, 1
-    for t in reversed(toks):
-        if t in mult:
-            m = mult[t]
-            continue
-        n_ = _num_val(t) if NUM_RE.match(t or "x") else _HI_UNITS.get(t)
-        if n_ is not None:
-            val = float(n_) * m
-            break
-        break
-    if val is None and m > 1:
-        val = float(m)
-    return int(val) if val and val == int(val) else val
-
-
-def _clock_time(wds, i):
-    """'सुबह साढ़े आठ बजे' -> (8, 30); returns (None, None) when no clear time is spoken."""
-    prev = [_tw(x) for x in wds[max(0, i - 3):i]]
-    if not prev:
-        return None, None
-    h_tok = prev[-1]
-    h = _HI_UNITS.get(h_tok) or (_num_val(h_tok) if NUM_RE.match(h_tok or "x") else None) or {"ग्यारह": 11, "बारह": 12}.get(h_tok)
-    if not h:
-        return None, None
-    h = int(h)
-    mm = 0
-    if len(prev) >= 2:
-        q = prev[-2]
-        if q in ("साढ़े", "साढे"):
-            mm = 30
-        elif q == "सवा":
-            mm = 15
-        elif q == "पौने":
-            mm, h = 45, (h - 1 if h > 1 else 12)
-    return (h if 0 < h <= 12 else None), (mm if 0 < h <= 12 else None)
-
-
-def ref2_det(scenes):
-    """Rule-based: every cue word the narrator says gets its technique, exactly on that word (no Gemini needed)."""
-    n = {k: 0 for k in R2_KINDS}
-    t0s = _scene_t0s(scenes)
-    last_t = R2_STATE["last_t"]
-    side_i = [0]
-    slot_i = [0]
-    for si, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or not sc.get("wt"):
-            continue
-        wds = sc["narration_hi"].split()
-        if len(wds) != len(sc["wt"]):
-            continue
-        have = sc.setdefault("items", [])
-
-        def add(rec, kind=None):
-            k = kind or rec["kind"]
-            t_abs = t0s[si] + float(sc["wt"][rec["w"]][0])
-            if t_abs - last_t.get(k, -1e9) < R2_GAP.get(k, 4.0):
-                return False
-            if any(isinstance(x, dict) and x.get("kind") == k and abs(x.get("w", -99) - rec["w"]) < 5 for x in have):
-                return False
-            if any(isinstance(x, dict) and x.get("w") == rec["w"] and x.get("kind") not in ("note", "year", "place") for x in have):
-                return False
-            have.append(rec)
-            last_t[k] = t_abs
-            n[k] += 1
-            return True
-
-        for i, w_ in enumerate(wds):
-            t_ = _tw(w_)
-            if not t_:
-                continue
-            nxt = _tw(wds[i + 1]) if i + 1 < len(wds) else ""
-            # STAMP: a verdict word (rejected / selected / resigned / failed / arrested / secret)
-            for cue, (lab, tone) in R2_CUES["stamp"].items():
-                if _hit(t_, (cue,)):
-                    add({"w": i, "kind": "stamp", "text": lab, "tone": tone})
-                    break
-            # REC view: camera / recording / surveillance
-            if _hit(t_, R2_CUES["recbug"]):
-                add({"w": i, "kind": "recbug", "text": "", "tc0": 10 + (si * 7) % 40})
-            # ICONS
-            for nm, cues in R2_CUES["icon"].items():
-                if _hit(t_, cues):
-                    if nm == "money" and any(isinstance(x, dict) and x.get("kind") == "count" and abs(x.get("w", -99) - i) < 5 for x in have):
-                        break
-                    add({"w": i, "kind": "icon", "icon": nm, "text": ""})
-                    break
-            # COUNT: a number + unit (money, messages, soldiers, people ...) counts up from zero
-            if t_ in COUNT_UNITS or _hit(t_, ("डॉलर", "रुपये", "रुपए", "पाउंड")):
-                v = _hi_val(wds[max(0, i - 3):i])
-                if v and v >= 2 and not (1000 <= v <= 2100 and t_ not in ("डॉलर", "रुपये", "रुपए", "पाउंड")):
-                    add({"w": max(0, i - 1), "kind": "count", "text": f"{v} {t_}".translate(str.maketrans("0123456789", "०१२३४५६७८९")), "from": 0})
-            # THOUGHT cloud: someone thinks / remembers / dreams
-            if _hit(t_, THINK_CUES):
-                txt = _after_words(wds, i, 6)
-                if len(txt.split()) >= 3:
-                    add({"w": i, "kind": "thought", "text": txt})
-            # typed speech bubble: indirect speech ("उसने कहा कि ...") when no quote-bubble is already there
-            if _hit(t_, SAY_CUES) and nxt in ("कि", "की"):
-                txt = _after_words(wds, i + 1, 6)
-                if len(txt.split()) >= 3 and _free_word(have, i, "bubble", 8):
-                    side_i[0] += 1
-                    add({"w": i, "kind": "tbubble", "text": txt, "side": ("left", "right")[side_i[0] % 2]})
-            # CLOCK: a time is spoken ("आठ बजे") or hours pass
-            if t_ == "बजे":
-                hh, mm = _clock_time(wds, i)
-                if hh:
-                    add({"w": max(0, i - 1), "kind": "clock", "text": "", "hh": hh, "mm": mm})
-            elif t_ in ("घंटे", "घंटों") and i and (NUM_RE.match(_tw(wds[i - 1]) or "x") or _tw(wds[i - 1]) in HI_NUMS):
-                add({"w": i, "kind": "clock", "text": "", "hh": None, "mm": None})
-            # PINBOARD: clues / evidence / suspects / the investigation
-            if _hit(t_, R2_CUES["pinboard"]):
-                add({"w": i, "kind": "pinboard", "text": "", "labels": []})
-            # RADAR: tracking / tracing / searching for a signal or a person
-            if _hit(t_, R2_CUES["radar"]):
-                add({"w": i, "kind": "radar", "text": ""})
-            # SUBSCRIBE: the narrator speaks to the viewer about the channel
-            if _hit(t_, R2_CUES["subscribe"]):
-                add({"w": i, "kind": "subscribe", "text": ""})
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-def ref2_auto(scenes):
-    """Timing-based extras: 'coming up next' tag during the hook, social badges every SOCIAL_EVERY seconds (only with SOCIAL_HANDLE), a subscribe button near the end."""
-    n = {"teaser": 0, "social": 0, "subscribe": 0}
-    t0s = _scene_t0s(scenes)
-    last_social = -1e9
-    ph = [(i, sc) for i, sc in enumerate(scenes) if sc.get("type") == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    for i, sc in ph:
-        have = sc.setdefault("items", [])
-        dur = float(sc.get("dur") or 8.0)
-        if TEASER_TEXT and t0s[i] < TEASER_SEC and dur > 2.0:
-            have.append({"w": 0, "kind": "teaser", "text": TEASER_TEXT, "span": max(2.0, min(dur - 0.4, TEASER_SEC - t0s[i])), "steady": True})
-            n["teaser"] += 1
-        if SOCIAL_HANDLE and SOCIAL_PLATFORMS and t0s[i] > 25 and dur > 6.0:
-            for w in range(len(sc["wt"])):
-                t_abs = t0s[i] + float(sc["wt"][w][0])
-                if t_abs - last_social >= SOCIAL_EVERY and t_abs > 25 and float(sc["wt"][w][0]) < dur - 4.5 and not any(isinstance(x, dict) and x.get("w") == w for x in have):
-                    plat = SOCIAL_PLATFORMS[n["social"] % len(SOCIAL_PLATFORMS)]
-                    have.append({"w": w, "kind": "social", "text": SOCIAL_HANDLE, "platform": plat})
-                    last_social = t_abs
-                    n["social"] += 1
-                    break
-    if ph and not n["subscribe"] and not any(isinstance(x, dict) and x.get("kind") == "subscribe" for _i, sc in ph for x in sc.get("items", [])):
-        i, sc = ph[-1]
-        dur = float(sc.get("dur") or 8.0)
-        w = max([k for k in range(len(sc["wt"])) if float(sc["wt"][k][0]) <= dur - 4.0] or [0])
-        if len(ph) >= 3 and dur > 5.0 and not any(isinstance(x, dict) and x.get("w") == w for x in sc.get("items", [])):
-            sc.setdefault("items", []).append({"w": w, "kind": "subscribe", "text": ""})
-            n["subscribe"] += 1
-    return n
-
-
-def ref2_censor(scenes):
-    """Reference: sensitive English words on screen are written with a star (B*MBS, W*R, DE*TH, N*KED) so the channel stays monetisation-safe. Applies to source-card text."""
-    pat = re.compile(r"\b(bomb\w*|war|wars|death|dead|kill\w*|murder\w*|naked|rape\w*|suicide|explosive\w*|weapon\w*|gun\w*|terror\w*|torture\w*|sex\w*|drug\w*)\b", re.I)
-
-    def star(m):
-        w = m.group(0)
-        for i, c in enumerate(w):
-            if i > 0 and c.lower() in "aeiou":
-                return w[:i] + "*" + w[i + 1:]
-        return w[:-1] + "*"
-    n = 0
-    for sc in scenes:
-        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-            if isinstance(it, dict) and it.get("kind") == "note" and it.get("text") and not it.get("_cens"):
-                new = pat.sub(star, str(it["text"]))
-                if new != it["text"]:
-                    if it.get("mark"):
-                        it["mark"] = pat.sub(star, str(it["mark"]))
-                    it["text"] = new
-                    n += 1
-                it["_cens"] = True
-    return n
-
-
-def ref2_transitions(scenes):
-    """The next picture arrives with the transition its FIRST WORDS call for (radio -> glitch, document -> flip, photograph / memory -> polaroid, window / watching -> blinds,
-    hours pass -> clock wipe, clues -> tiles, dream / new beginning -> brush). Only plain slides / fades are replaced, never the director's own special choice."""
-    n = {t: 0 for t in R2_TRANS}
-    since = [9]
-    last = [None]
-    for si, sc in enumerate(scenes):
-        if sc.get("type") != "photo":
-            continue
-        shots = [s for s in (sc.get("shots") or []) if isinstance(s, dict)]
-        for k, sh in enumerate(shots):
-            since[0] += 1
-            words = [_tw(x) for x in str(sh.get("text_hi") or "").split()[:6]]
-            if not words or since[0] < 4:
-                continue
-            cur = str(sh.get("trans") or "")
-            if k == 0 and si > 0:
-                cur = str(sc.get("transition") or "")
-            if cur not in _PLAIN_TRANS:
-                continue
-            pick = None
-            for tr, cues in R2_TRCUES.items():
-                if tr != last[0] and any(_hit(w, cues) for w in words):
-                    pick = tr
-                    break
-            if not pick:
-                continue
-            if k == 0:
-                if si > 0:
-                    sc["transition"] = pick
-                else:
-                    continue
-            else:
-                sh["trans"] = pick
-            n[pick] += 1
-            last[0] = pick
-            since[0] = 0
-    return n
-
-
-def ref2_grades(scenes):
-    """Flash-back / archive / night cues turn that picture into an old-photo, archive or cold-teal look (only when the director has not chosen a grade; at most one per 6 pictures)."""
-    n = {g: 0 for g in R2_GRADES}
-    since = [6]
-    for sc in scenes:
-        if sc.get("type") != "photo":
-            continue
-        for sh in [s for s in (sc.get("shots") or []) if isinstance(s, dict)]:
-            since[0] += 1
-            if sh.get("grade") or since[0] < 6:
-                continue
-            words = [_tw(x) for x in str(sh.get("text_hi") or "").split()[:8]]
-            for g, cues in R2_GRADECUES.items():
-                if any(_hit(w, cues) for w in words):
-                    sh["grade"] = g
-                    n[g] += 1
-                    since[0] = 0
-                    break
-    return n
-
-
-# --------------------------------------------------------------------------- Gemini reads the same words and plans the richer ones (data-carrying kinds)
-def ref2_prompt(topic, listing):
-    return f"""Film editor task for a Hindi true-story documentary (the polished explainer style with rich on-screen graphics). Hindi narration, every word numbered (index:word). Video topic: {topic}
-Every graphic below says WHY it appears; use it EVERY time its reason is spoken, exactly on the word that calls for it, never two on one word, never invent facts, names or numbers (use only what the narrator says).
-- "tag": a red brush-stroke label for a THING / PART / PLACE the narrator names while it is on screen (an object, a tool, a room, a document, a method). {{"w":..,"kind":"tag","text_hi":"1-4 words as spoken","fx":0.1-0.9,"fy":0.1-0.9}} (fx, fy = where that thing typically sits in the picture, or omit them)
-- "stamp": a verdict word slammed like a rubber stamp: rejected / selected / approved / secret / resigned / failed / arrested. {{"w":..,"kind":"stamp","text_hi":"1-2 Hindi words","tone":"red" or "green"}}
-- "recbug": surveillance / hidden camera / recording / tape / CCTV is mentioned. {{"w":..,"kind":"recbug"}}
-- "icon": a flat icon for the idea just spoken: warning (danger), eye (watching / secret), lock (locked / prison / secure), signal (radio / transmission), phone (a call), money (cash / bribe), camera (photographs), key. {{"w":..,"kind":"icon","icon":"warning|eye|lock|signal|phone|money|camera|key","text_hi":"optional 1-2 word caption"}}
-- "count": a number with its unit that is the point (money, messages, soldiers, people, shots): it counts up from zero. {{"w":..,"kind":"count","text_hi":"number + unit exactly as spoken, e.g. ५०० डॉलर","from":0 or the earlier number}}
-- "thought": someone thinks, remembers, fears or dreams something. {{"w":..,"kind":"thought","text_hi":"the thought, max 6 words"}}
-- "tbubble": a person's words in a speech bubble that types itself (indirect or direct speech without quote marks). {{"w":..,"kind":"tbubble","text_hi":"what was said, max 7 words","side":"left" or "right"}}
-- "network": the narrator lays out WHO IS CONNECTED TO WHOM (a spy network, a company with partners, a family tree, a gang): centre + 3-5 linked parties. {{"w":..,"kind":"network","center_hi":"the central person / body","nodes_hi":["linked party 1","linked party 2","..."]}} at most once per scene.
-- "pinboard": the investigation board: clues, suspects, evidence being pieced together. {{"w":..,"kind":"pinboard","labels_hi":["2-4 short clue words"]}} at most once per 2 minutes.
-- "radar": something or somebody is being tracked / traced / searched for. {{"w":..,"kind":"radar","text_hi":"short status such as सिग्नल मिला"}}
-- "clock": a time of day or the passing of hours is said. {{"w":..,"kind":"clock","hh":1-12 or null,"mm":0-59 or null}} (null = hours simply pass)
-- "bigtitle": the MAIN character's name, said for the very first time in the film, giant behind him. {{"w":..,"kind":"bigtitle","text_hi":"the name, 1-3 words"}} (only once in the whole film)
-Return ONLY JSON: {{"scenes":[{{"i":0,"items":[]}}]}}. If nothing fits a scene, return an empty list for it. Up to 5 graphics per scene.
-{listing}"""
-
-
-def parse_ref2_item(kind, it, w):
-    txt = clean_short(it.get("text_hi"), 60)
-    base = {"w": w, "kind": kind, "text": txt or ""}
-    if kind == "tag":
-        if not txt or len(txt.split()) > 5:
-            return None
-        for k_ in ("fx", "fy"):
-            try:
-                v = float(it.get(k_))
-                if 0.1 <= v <= 0.9:
-                    base[k_] = v
-            except Exception:  # noqa
-                pass
-        if "fx" not in base or "fy" not in base:
-            base.pop("fx", None)
-            base.pop("fy", None)
-        return base
-    if kind == "stamp":
-        if not txt or len(txt.split()) > 3:
-            return None
-        base["tone"] = "green" if str(it.get("tone")) == "green" else "red"
-        return base
-    if kind == "recbug":
-        base["tc0"] = 10 + _TECH_SEQ[0] % 40
-        _TECH_SEQ[0] += 1
-        return base
-    if kind == "icon":
-        nm = str(it.get("icon") or "")
-        if nm not in R2_ICONS:
-            return None
-        base["icon"] = nm
-        return base
-    if kind == "count":
-        if not txt or not _parse_count(txt):
-            return None
-        try:
-            base["from"] = float(it.get("from") or 0)
-        except Exception:  # noqa
-            base["from"] = 0.0
-        return base
-    if kind in ("thought", "tbubble"):
-        if not txt or len(txt.split()) < 2 or len(txt.split()) > 9:
-            return None
-        if kind == "tbubble":
-            base["side"] = "right" if str(it.get("side")) == "right" else "left"
-        return base
-    if kind == "network":
-        c_ = clean_short(it.get("center_hi"), 24)
-        nodes = [clean_short(x, 20) for x in (it.get("nodes_hi") or [])[:5] if clean_short(x, 20)]
-        if not c_ or len(nodes) < 3:
-            return None
-        base.update({"center": c_, "nodes": nodes, "text": c_})
-        return base
-    if kind == "pinboard":
-        base["labels"] = [clean_short(x, 14) for x in (it.get("labels_hi") or [])[:4] if clean_short(x, 14)]
-        return base
-    if kind == "radar":
-        return base
-    if kind == "clock":
-        try:
-            hh = it.get("hh")
-            hh = int(hh) if hh not in (None, "", "null") and 1 <= int(hh) <= 12 else None
-            mm = int(it.get("mm") or 0) if hh else None
-        except Exception:  # noqa
-            hh = mm = None
-        base.update({"hh": hh, "mm": mm})
-        return base
-    if kind == "bigtitle":
-        if not txt or len(txt.split()) > 3:
-            return None
-        return base
-    return None
-
-
-def ref2_gemini(scenes, topic, only=None, per=6):
-    ph = [(i, sc) for i, sc in enumerate(scenes) if sc.get("type") == "photo" and sc.get("wt") and len(sc["wt"]) == len(sc["narration_hi"].split())]
-    n = {k: 0 for k in R2_KINDS}
-    t0s = _scene_t0s(scenes)
-    last_t = R2_STATE["last_t"]
-    slot = [0]
-    for a in range(0, len(ph), per):
-        batch = ph[a:a + per]
-        listing = "\n".join(f"SCENE {i}: {_numbered(sc)}" for i, sc in batch)
-        pr = ref2_prompt(topic, listing)
-        if only:
-            pr += f"\nUSE ONLY THESE KINDS: {', '.join(only)}."
-        try:
-            out = gemini_json_opt(pr, 0.2)
-        except Exception as e:  # noqa
-            log("ref2 gemini pass failed:", str(e)[:100])
-            continue
-        for r in (out.get("scenes") or []):
-            try:
-                i = int(r.get("i"))
-            except Exception:  # noqa
-                continue
-            if not any(i == j for j, _ in batch):
-                continue
-            sc = scenes[i]
-            nwd = len(sc["narration_hi"].split())
-            have = sc.setdefault("items", [])
-            for it in (r.get("items") or [])[:6]:
-                if not isinstance(it, dict):
-                    continue
-                kind = str(it.get("kind") or "")
-                try:
-                    w = int(it.get("w"))
-                except Exception:  # noqa
-                    continue
-                if kind not in R2_KINDS or kind in ("teaser", "social", "subscribe") or not (0 <= w < nwd) or (only and kind not in only):
-                    continue
-                if kind == "bigtitle" and any(isinstance(x, dict) and x.get("kind") == "bigtitle" for s_ in scenes for x in (s_.get("items") or [])):
-                    continue
-                if not _free_word(have, w, kind, 4) or any(isinstance(x, dict) and x.get("w") == w and x.get("kind") not in ("note", "year", "place") for x in have):
-                    continue
-                t_abs = t0s[i] + float(sc["wt"][w][0])
-                if t_abs - last_t.get(kind, -1e9) < R2_GAP.get(kind, 4.0) * 0.6:
-                    continue
-                rec = parse_ref2_item(kind, it, w)
-                if rec:
-                    if kind == "tag":
-                        rec["slot"] = slot[0] % 4
-                        slot[0] += 1
-                    have.append(rec)
-                    last_t[kind] = t_abs
-                    n[kind] += 1
-            have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-def ref2_pass(scenes, topic=""):
-    """One pass that teaches the video every REFERENCE-2 technique, chosen from the words: censor -> word rules -> Gemini reading -> timing extras -> transitions -> grades -> unique ids."""
-    if not REF2:
-        return {}
-    R2_STATE["last_t"] = {}
-    st = {}
-    for name, fn in (("censor", lambda: ref2_censor(scenes)), ("rules", lambda: ref2_det(scenes)), ("gemini", lambda: ref2_gemini(scenes, topic) if GEMINI_KEY else {}),
-                     ("auto", lambda: ref2_auto(scenes)), ("transitions", lambda: ref2_transitions(scenes)), ("grades", lambda: ref2_grades(scenes))):
-        try:
-            st[name] = fn()
-        except Exception as e:  # noqa
-            log(f"ref2 {name} failed:", type(e).__name__, str(e)[:100])
-    slot = 0
-    for sc in scenes:
-        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-            if isinstance(it, dict) and it.get("kind") in R2_KINDS:
-                if it["kind"] == "tag" and "slot" not in it:
-                    it["slot"] = slot % 4
-                    slot += 1
-    tot = {}
-    for sc in scenes:
-        for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-            if isinstance(it, dict) and it.get("kind") in R2_KINDS:
-                tot[it["kind"]] = tot.get(it["kind"], 0) + 1
-    log("reference-2 techniques added:", {k: v for k, v in st.items() if v}, "| overlays in film:", tot)
-    return st
-
-
-# --------------------------------------------------------------------------- engine hooks (wrappers: the earlier versions keep working unchanged)
-R2_SFX = {"stamp": ("impact", 0.7), "icon": ("pop", 0.55), "count": ("tick", 0.6), "thought": ("pop", 0.45), "tbubble": ("pop", 0.45), "tag": ("whoosh_soft", 0.5),
-          "radar": ("ding", 0.5), "recbug": ("glitch", 0.45), "network": ("sparkle", 0.5), "pinboard": ("pop", 0.55), "clock": ("tick", 0.6), "subscribe": ("ding", 0.6), "bigtitle": ("riser", 0.5)}
-_r2_mpd_orig = make_photo_draw
-
-
-def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):  # noqa: F811
-    d = _r2_mpd_orig(sc, dur, speech_dur, ctx, events, pal)
-    if REF2:
-        try:
-            wt = sc.get("wt")
-            if wt:
-                for it in sc.get("items") or []:
-                    if isinstance(it, dict) and it.get("kind") in R2_SFX:
-                        w = min(int(it.get("w", 0)), len(wt) - 1)
-                        nm, g = R2_SFX[it["kind"]]
-                        events.append((max(0.1, wt[w][0]), nm, g))
-        except Exception:  # noqa
-            pass
-    return d
-
-
-_r2_pni_orig = parse_new_item
-
-
-def parse_new_item(kind, it, w):  # noqa: F811
-    if kind in R2_KINDS:
-        return parse_ref2_item(kind, it, w)
-    return _r2_pni_orig(kind, it, w)
-
-
-if REF2:
-    DIRECTOR_RULES = DIRECTOR_RULES + """
-
-=== REFERENCE-2 EXTRA TRANSITIONS AND GRADES (choose them by what the narrator SAYS; same rules: one continuous idea, never the same one three times in a row, never decoration) ===
-"trans" may also be: "glitch" = radio, signal, telegram, code, surveillance, electronic or hacking moments (digital slices shift, red/blue split); "flip" = a page is turned, a file / document / book / newspaper is opened; "polaroid" = a photograph, a memory, a family, childhood (the next picture lands as a tilted white-bordered photo); "blinds" = a window, curtains, watching from a room, spying; "clock" = hours or months pass, "at 8 in the morning", waiting (a clock-hand wipe); "tiles" = a puzzle, clues being pieced together, a plan or map being assembled (the next picture arrives as dropping tiles); "brush" = a dream, an idea, art, a soft new beginning (paint strokes sweep across).
-"grade" may also be: "sepia" = an old photograph / childhood / the distant past; "bwyellow" = archive footage, old records and documents; "duoteal" = night, surveillance, cold tension. Leave grade empty unless the mood truly changes.
-The engine additionally adds, from the same words: red brush tags on named things, rubber stamps (rejected / selected / secret), a REC surveillance view, icons (warning, eye, lock, signal, phone, money, camera, key), counting numbers, thought clouds, typing speech bubbles, network diagrams, an investigation pinboard, a tracking radar, a clock, and a giant name behind the main person, passport / ID cards, a spotlight that visits parts one by one, medallion lists, a neon boxed date, a torn-newspaper frame and a cut-away building with a highlighted floor - you do not plan those, but write narration pictures so they make sense."""
-
-
-
-# =========================================================================== V8b: REFERENCE-2, second set (the remaining on-screen techniques of the reference video)
-# idcards  : passport / ID card / document cards slide in on a dark board, one after the other, each with its label (reference 16:36-16:42)
-# spot     : spotlight list - the picture is dimmed, a bright ring visits 2-4 parts one by one, each with a label (reference suitcase items 18:56-19:10)
-# medal    : a row of round medallions with icon + label popping one by one (reference 38:42 'medical aid / spare parts / jeeps', flags 9:00)
-# datebox  : neon-green boxed date on a greyed picture (reference '24 JANUARY 1965')
-# paperframe: the picture shrinks into a torn-paper frame on newsprint (reference 12:20, 26:28)
-# floors   : cut-away building with the floors lit one by one and one floor highlighted (reference 36:56 'Floor 4 - Eli's floor')
-R3_KINDS = ("idcards", "spot", "medal", "datebox", "paperframe", "floors")
-if REF2:
-    ITEM_KINDS.update({"idcards": 5.4, "spot": 6.2, "medal": 5.0, "datebox": 3.8, "paperframe": 4.2, "floors": 5.2})
-    ITEM_SLOT.update({k: "N" for k in R3_KINDS})
-    ITEM_PRI.update({"idcards": 6, "spot": 5, "medal": 5, "datebox": 6, "paperframe": 4, "floors": 4})
-    ITEM_MIN.update({"idcards": 4.0, "spot": 4.0, "medal": 3.6, "datebox": 2.8, "paperframe": 3.2, "floors": 3.8})
-    OV_MAXT.update({"idcards": 6.6, "spot": 7.4, "medal": 6.0, "datebox": 4.8, "paperframe": 5.2, "floors": 6.2})
-    DRAW_LAYER.update({"idcards": 1, "spot": 1, "medal": 2, "datebox": 2, "paperframe": 0, "floors": 2})
-    R2_KINDS = tuple(R2_KINDS) + R3_KINDS
-    V2_KINDS = tuple(V2_KINDS) + R3_KINDS
-    NEW_KINDS = tuple(NEW_KINDS) + R3_KINDS
-    ON_PHOTO = set(ON_PHOTO) | set(R3_KINDS)
-    QUICK_KINDS = set(QUICK_KINDS) | {"datebox", "medal"}
-    R2_GAP.update({"idcards": 40.0, "spot": 45.0, "medal": 40.0, "datebox": 45.0, "paperframe": 90.0, "floors": 60.0})
-    R2_SFX.update({"idcards": ("whoosh_soft", 0.6), "spot": ("ding", 0.5), "medal": ("pop", 0.55), "datebox": ("impact", 0.6), "paperframe": ("whoosh_soft", 0.6), "floors": ("tick", 0.6)})
-
-
-def _grid():
-    key = ("grid", W, H)
-    g = _C.get(key)
-    if g is None:
-        np = _np()
-        g = np.mgrid[0:H, 0:W].astype(np.float32)
-        _C[key] = g
-    return g
-
-
-def _idcard_sprite(label, photo):
-    key = ("idcard", label, photo.size)
-    sp = _R2.get(key)
-    if sp is not None:
-        return sp
-    lab = str(label)
-    passport = bool(re.search(r"पासपोर्ट|passport", lab, re.I))
-    idc = bool(re.search(r"आईडी|पहचान|कार्ड|लाइसेंस|id\b", lab, re.I))
-    k = 2
-    if passport:
-        w, h = int(W * 0.15), int(W * 0.205)
-        im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=14 * k, fill=(24, 44, 112, 255), outline=(214, 178, 82, 255), width=4 * k)
-        cx, cy = w * k / 2, h * k * 0.40
-        d.ellipse([cx - w * k * 0.22, cy - w * k * 0.22, cx + w * k * 0.22, cy + w * k * 0.22], outline=(214, 178, 82, 255), width=4 * k)
-        d.ellipse([cx - w * k * 0.10, cy - w * k * 0.10, cx + w * k * 0.10, cy + w * k * 0.10], fill=(214, 178, 82, 255))
-        for i in range(3):
-            d.rectangle([w * k * 0.22, h * k * (0.70 + i * 0.07), w * k * 0.78, h * k * (0.725 + i * 0.07)], fill=(214, 178, 82, 190))
-    else:
-        w, h = int(W * 0.23), int(W * 0.15)
-        pink = idc
-        im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        bg = (238, 176, 190, 255) if pink else (240, 232, 210, 255)
-        d.rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=12 * k, fill=bg, outline=(90, 70, 70, 255), width=3 * k)
-        d.rectangle([0, h * k * 0.10, w * k, h * k * 0.22], fill=(196, 70, 96, 255) if pink else (150, 120, 70, 255))
-        if pink:
-            pw, ph = int(w * k * 0.30), int(h * k * 0.56)
-            ph_img = photo.resize((pw, ph), Image.BILINEAR).convert("RGBA")
-            im.alpha_composite(ph_img, (int(w * k * 0.06), int(h * k * 0.30)))
-            d.rectangle([w * k * 0.06, h * k * 0.30, w * k * 0.06 + pw, h * k * 0.30 + ph], outline=(60, 50, 50, 255), width=2 * k)
-            for i in range(5):
-                d.rectangle([w * k * 0.42, h * k * (0.32 + i * 0.11), w * k * (0.92 - 0.08 * (i % 3)), h * k * (0.36 + i * 0.11)], fill=(120, 90, 96, 200))
-        else:
-            for i in range(7):
-                d.rectangle([w * k * 0.08, h * k * (0.30 + i * 0.09), w * k * (0.92 - 0.10 * (i % 4)), h * k * (0.33 + i * 0.09)], fill=(120, 110, 96, 200))
-        d.ellipse([w * k * 0.70, h * k * 0.58, w * k * 0.90, h * k * 0.90], outline=(190, 30, 40, 220), width=3 * k)
-    sp = im.resize((w, h), Image.LANCZOS)
-    _R2[key] = sp
-    return sp
-
-
-def draw_idcards(fr, sh, tl, t0, t1, a, ov):
-    """Passport / ID card / document cards slide onto a dark board one after another, each with its label (reference: 'BLUE PASSPORT', 'PINK PLASTIC-LAMINATED ID CARD')."""
-    it = ov.get("it") or {}
-    labels = [str(x) for x in (it.get("labels") or [it.get("text")]) if x][:3]
-    if not labels:
-        return
-    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if q <= 0.01:
-        return
-    ck = ("idc", id(it))
-    st = _R2.get(ck)
-    if st is None:  # the ID photo is a grey crop of the person on screen right now
-        sx, sy = _subj(sh)
-        cw = int(W * 0.17)
-        x0 = int(min(max(sx * W - cw / 2, 0), W - cw))
-        y0 = int(min(max(sy * H - cw * 0.75, 0), H - int(cw * 1.2)))
-        st = {"photo": ImageOps.grayscale(fr.crop((x0, y0, x0 + cw, y0 + int(cw * 1.2)))).convert("RGB")}
-        _R2[ck] = st
-    _dim_frame(fr, (10, 12, 14), 0.82 * q)
-    d = ImageDraw.Draw(fr, "RGBA")
-    for gy in range(0, H, 7):
-        d.line([(0, gy), (W, gy)], fill=(255, 255, 255, int(5 * q)), width=1)
-    n = len(labels)
-    xs = {1: (0.5,), 2: (0.32, 0.68), 3: (0.20, 0.50, 0.80)}[n]
-    for i, lab in enumerate(labels):
-        qi = e_back(cl((tl - t0 - 0.3 - i * 0.5) / 0.5))
-        if qi <= 0:
-            continue
-        card = _idcard_sprite(lab, st["photo"])
-        ang = (-4, 2, 4)[i % 3] * (1 - 0.5 * cl(qi))
-        rc = card.rotate(ang, resample=Image.BICUBIC, expand=True)
-        py = H * 0.52 + (1 - cl(qi)) * 260
-        shd = Image.new("RGBA", rc.size, (0, 0, 0, 0))
-        shd.putalpha(rc.getchannel("A").point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(10)))
-        put(fr, shd, W * xs[i] + 10, py + 14, 1.0, q * cl(qi))
-        put(fr, rc, W * xs[i], py, 1.0, q * cl(qi))
-        put(fr, _r2txt(lab, int(H * 0.05), (255, 255, 255)), W * xs[i], H * 0.52 - card.height / 2 - 52, 1.0, q * cl(qi - 0.2))
-
-
-def draw_spot(fr, sh, tl, t0, t1, a, ov):
-    """Spotlight list: the picture is dimmed and a bright ring moves from part to part, each with its label (reference: suitcase items - mixer, shaving cream, shaver, camera)."""
-    it = ov.get("it") or {}
-    spots = [s for s in (it.get("spots") or []) if isinstance(s, dict)][:4]
-    if not spots:
-        return
-    q = e_out(cl((tl - t0) / 0.35)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
-    if q <= 0.01:
-        return
-    np = _np()
-    dwell = 1.15
-    k = min(len(spots) - 1, int(max(0.0, tl - t0 - 0.3) / dwell))
-    fx, fy = float(spots[k]["fx"]) * W, float(spots[k]["fy"]) * H
-    if k > 0:
-        u = e_io(cl((tl - t0 - 0.3 - k * dwell) / 0.4))
-        fx = lerp(float(spots[k - 1]["fx"]) * W, fx, u)
-        fy = lerp(float(spots[k - 1]["fy"]) * H, fy, u)
-    R = H * 0.15
-    yy, xx = _grid()
-    mask = np.clip((R * 1.2 - np.sqrt((xx - fx) ** 2 + (yy - fy) ** 2)) / (R * 0.45), 0, 1)
-    arr = np.asarray(fr).astype(np.float32)
-    arr = arr * (1 - 0.66 * q * (1 - mask[..., None]))
-    fr.paste(Image.fromarray(arr.clip(0, 255).astype(np.uint8)))
-    d = ImageDraw.Draw(fr, "RGBA")
-    d.ellipse([fx - R, fy - R, fx + R, fy + R], outline=(255, 176, 40, int(255 * q)), width=4)
-    for j in range(k):  # visited parts keep a small numbered dot
-        px, py = float(spots[j]["fx"]) * W, float(spots[j]["fy"]) * H
-        d.ellipse([px - 15, py - 15, px + 15, py + 15], fill=(255, 176, 40, int(230 * q)))
-        put(fr, _r2txt(str(j + 1), int(H * 0.034), (30, 20, 10), shadow=False), px, py, 1.0, q)
-    lab = str(spots[k].get("label") or "").strip()
-    if lab:
-        ls = _r2txt(lab, int(H * 0.05), (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0))
-        right = fx < W * 0.6
-        lx = fx + R + 24 + ls.width / 2 if right else fx - R - 24 - ls.width / 2
-        put(fr, ls, min(max(lx, ls.width / 2 + 16), W - ls.width / 2 - 16), fy, 1.0, q * cl((tl - t0 - 0.3 - k * dwell) / 0.25 + 0.4))
-
-
-def draw_medal(fr, sh, tl, t0, t1, a, ov):
-    """Row of round medallions that pop in one by one, each with an icon (or initial) and its label under it (reference: medical aid / spare parts / jeeps)."""
-    it = ov.get("it") or {}
-    items = [s for s in (it.get("items") or []) if isinstance(s, dict) and s.get("label")][:4]
-    if len(items) < 2:
-        return
-    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.35)) / 0.35)) * a
-    if q <= 0.01:
-        return
-    gk = ("medalgrad", W, H)
-    g = _R2.get(gk)
-    if g is None:
-        np = _np()
-        yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
-        al = (np.clip((yy - 0.42) / 0.5, 0, 1) * 190).astype(np.uint8)
-        arr = np.zeros((H, W, 4), np.uint8)
-        arr[..., 3] = np.repeat(al, W, axis=1)
-        g = Image.fromarray(arr, "RGBA")
-        _R2[gk] = g
-    gg = g.copy()
-    gg.putalpha(gg.getchannel("A").point(lambda v: int(v * q)))
-    fr.paste(gg, (0, 0), gg)
-    n = len(items)
-    D = int(H * 0.19)
-    xs = [W * (0.5 + (i - (n - 1) / 2) * 0.21) for i in range(n)]
-    for i, s in enumerate(items):
-        qi = e_back(cl((tl - t0 - 0.3 - i * 0.4) / 0.4))
-        if qi <= 0:
-            continue
-        mk = ("medal", D, str(s.get("icon") or ""), str(s["label"])[:1])
-        med = _R2.get(mk)
-        if med is None:
-            med = Image.new("RGBA", (D + 10, D + 10), (0, 0, 0, 0))
-            dd = ImageDraw.Draw(med)
-            dd.ellipse([2, 2, D + 7, D + 7], fill=(236, 196, 98, 255), outline=(255, 244, 200, 255), width=4)
-            dd.ellipse([14, 14, D - 5, D - 5], fill=(28, 36, 44, 255))
-            nm = str(s.get("icon") or "")
-            if nm in R2_ICONS and nm != "warning":
-                ic = _icon_sprite(nm, int(D * 0.62))
-                med.alpha_composite(ic, ((D + 10 - ic.width) // 2, (D + 10 - ic.height) // 2))
-            else:
-                ch = _r2txt(str(s["label"])[:1], int(D * 0.5), (236, 196, 98), shadow=False)
-                med.alpha_composite(ch, ((D + 10 - ch.width) // 2, (D + 10 - ch.height) // 2))
-            _R2[mk] = med
-        put(fr, med, xs[i], H * 0.66, 0.4 + 0.6 * cl(qi), q * cl(qi))
-        put(fr, _r2txt(str(s["label"]), int(H * 0.042), (255, 255, 255), max_w=int(W * 0.2)), xs[i], H * 0.66 + D * 0.82, 1.0, q * cl(qi))
-
-
-def draw_datebox(fr, sh, tl, t0, t1, a, ov):
-    """Neon-green boxed date over a greyed picture (reference: '24 JANUARY 1965'): the box opens from the middle, flickers once, the picture loses its colour meanwhile."""
-    text = str((ov.get("it") or {}).get("text") or "").strip()
-    if not text:
-        return
-    q = e_out(cl((tl - t0) / 0.3)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if q <= 0.01:
-        return
-    g = ImageOps.grayscale(fr).convert("RGB")
-    fr.paste(Image.blend(fr, g, 0.6 * q))
-    lab = _r2txt(text, int(H * 0.085), (110, 255, 130), stroke=2, stroke_fill=(10, 40, 18), shadow=False)
-    pw, ph = lab.width + int(H * 0.10), lab.height + int(H * 0.05)
-    box = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-    d = ImageDraw.Draw(box)
-    d.rounded_rectangle([0, 0, pw - 1, ph - 1], radius=10, fill=(8, 26, 12, 215))
-    for x in range(8, pw - 14, 22):  # dashed neon border
-        d.line([(x, 3), (x + 12, 3)], fill=(110, 255, 130, 255), width=3)
-        d.line([(x, ph - 4), (x + 12, ph - 4)], fill=(110, 255, 130, 255), width=3)
-    for y in range(8, ph - 14, 22):
-        d.line([(3, y), (3, y + 12)], fill=(110, 255, 130, 255), width=3)
-        d.line([(pw - 4, y), (pw - 4, y + 12)], fill=(110, 255, 130, 255), width=3)
-    box.alpha_composite(lab, ((pw - lab.width) // 2, (ph - lab.height) // 2))
-    glow = box.filter(ImageFilter.GaussianBlur(10))
-    u = e_out(cl((tl - t0) / 0.35))
-    fl = 0.55 if (tl - t0) < 0.7 and int((tl - t0) * 16) % 3 == 0 else 1.0
-    cx, cy = ov_spot(sh, box, [(W * 0.30, H * 0.17), (W * 0.70, H * 0.17)])
-    bw = max(8, int(pw * u))
-    put(fr, glow.resize((bw, ph)), cx, cy, 1.0, 0.7 * q * fl)
-    put(fr, box.resize((bw, ph)), cx, cy, 1.0, q * fl)
-
-
-def _news_bg():
-    key = ("newsbg", W, H)
-    bg = _R2.get(key)
-    if bg is None:
-        np = _np()
-        rng = np.random.default_rng(5)
-        base = np.zeros((H, W, 3), np.float32) + np.array([224, 217, 200], np.float32)
-        base += rng.normal(0, 6, (H, W, 1)).astype(np.float32)
-        bg = Image.fromarray(base.clip(0, 255).astype(np.uint8))
-        d = ImageDraw.Draw(bg)
-        rr = random.Random(5)
-        for col in range(5):
-            x0 = int(W * (0.03 + col * 0.19))
-            d.rectangle([x0, int(H * 0.04), x0 + int(W * 0.17), int(H * 0.04) + 18], fill=(70, 66, 60))
-            y = int(H * 0.04) + 40
-            while y < H - 20:
-                d.line([(x0, y), (x0 + int(W * 0.17 * rr.uniform(0.6, 1.0)), y)], fill=(150, 144, 132), width=3)
-                y += 13
-        _R2[key] = bg
-    return bg
-
-
-def _r3_torn_mask(w, h, seed):
-    key = ("torn", w, h, seed)
-    m = _R2.get(key)
-    if m is None:
-        rr = random.Random(seed)
-        pts = []
-        for i in range(0, w, 14):
-            pts.append((i, rr.randint(0, 9)))
-        for j in range(0, h, 14):
-            pts.append((w - rr.randint(1, 9), j))
-        for i in range(w, 0, -14):
-            pts.append((i, h - rr.randint(1, 9)))
-        for j in range(h, 0, -14):
-            pts.append((rr.randint(0, 9), j))
-        m = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(m).polygon(pts, fill=255)
-        _R2[key] = m
-    return m
-
-
-def draw_paperframe(fr, sh, tl, t0, t1, a, ov):
-    """The picture shrinks into a torn-paper frame on a newsprint board with tape on the corners (reference: the narrator inside a torn newspaper frame, 12:20)."""
-    q = e_out(cl((tl - t0) / 0.45)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if q <= 0.01:
-        return
-    s = lerp(1.0, 0.72, q)
-    pw, ph = int(W * s), int(H * s)
-    pic = fr.resize((pw, ph), Image.BILINEAR).convert("RGBA")
-    mask = _r3_torn_mask(pw, ph, 11)
-    paper = Image.new("RGBA", (pw + 24, ph + 24), (0, 0, 0, 0))
-    wm = _r3_torn_mask(pw + 24, ph + 24, 12)
-    paper.paste(Image.new("RGBA", (pw + 24, ph + 24), (246, 242, 232, 255)), (0, 0), wm)
-    paper.paste(pic, (12, 12), mask)
-    paper = paper.rotate(-1.6, resample=Image.BICUBIC, expand=True)
-    bg = _news_bg().convert("RGBA")
-    shd = Image.new("RGBA", paper.size, (0, 0, 0, 0))
-    shd.putalpha(paper.getchannel("A").point(lambda v: int(v * 0.45)).filter(ImageFilter.GaussianBlur(12)))
-    pos = ((W - paper.width) // 2, (H - paper.height) // 2)
-    bg.alpha_composite(shd, (pos[0] + 10, pos[1] + 16))
-    bg.alpha_composite(paper, pos)
-    d = ImageDraw.Draw(bg, "RGBA")
-    for (tx, ty, ang) in ((pos[0] + 30, pos[1] + 10, -35), (pos[0] + paper.width - 30, pos[1] + 12, 35)):
-        tape = Image.new("RGBA", (120, 34), (238, 224, 150, 190))
-        tape = tape.rotate(ang, expand=True, resample=Image.BICUBIC)
-        bg.alpha_composite(tape, (int(tx - tape.width / 2), int(ty - tape.height / 2)))
-    fr.paste(Image.blend(fr, bg.convert("RGB"), q))
-
-
-def _building(n, hi, bw, bh):
-    key = ("bldg", n, hi, bw, bh)
-    sp = _R2.get(key)
-    if sp is None:
-        sp = Image.new("RGBA", (bw + 20, bh + 40), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sp)
-        roof_h = int(bh * 0.06)
-        fh = (bh - roof_h) / n
-        d.rectangle([10, 30 + roof_h, 10 + bw, 30 + bh], fill=(216, 198, 168, 255))
-        d.polygon([(4, 30 + roof_h), (16 + bw, 30 + roof_h), (10 + bw - 14, 30), (24, 30)], fill=(150, 108, 88, 255))
-        for fl in range(1, n + 1):
-            y1 = 30 + bh - (fl - 1) * fh
-            y0 = y1 - fh
-            for wcol in range(3):
-                wx = 10 + bw * (0.12 + wcol * 0.30)
-                d.rectangle([wx, y0 + fh * 0.2, wx + bw * 0.22, y1 - fh * 0.2], fill=(255, 214, 120, 255) if fl != hi else (255, 238, 170, 255), outline=(120, 90, 60, 255), width=2)
-            d.line([(10, y0), (10 + bw, y0)], fill=(120, 96, 70, 255), width=2)
-        y1 = 30 + bh - (hi - 1) * fh
-        d.rectangle([10, y1 - fh, 10 + bw, y1], outline=(226, 38, 42, 255), width=6)
-        _R2[key] = sp
-    return sp
-
-
-def draw_floors(fr, sh, tl, t0, t1, a, ov):
-    """Cut-away building: floors light up from the ground floor upwards and the floor the story is about gets a red frame and a label (reference: 'Floor 4 - Eli's floor')."""
-    it = ov.get("it") or {}
-    n = max(3, min(8, int(it.get("n") or 4)))
-    hi = max(1, min(n, int(it.get("hi") or n)))
-    label = str(it.get("text") or "").strip()
-    q = e_out(cl((tl - t0) / 0.4)) * (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a
-    if q <= 0.01:
-        return
-    bw, bh = int(W * 0.18), int(H * 0.62)
-    sp = _building(n, hi, bw, bh)
-    sx, _sy = _subj(sh)
-    cx = W * (0.28 if sx > 0.55 else 0.72)
-    cy = H * 0.50
-    prog = e_out(cl((tl - t0 - 0.2) / 1.2))
-    vis = max(2, int(sp.height * prog))
-    crop = sp.crop((0, sp.height - vis, sp.width, sp.height))
-    put(fr, crop, cx, cy + (sp.height - vis) / 2, 1.0, q)
-    fh = (bh - int(bh * 0.06)) / n
-    for fl in range(1, n + 1):
-        fy = cy - sp.height / 2 + 30 + bh - (fl - 0.5) * fh
-        if prog > (fl - 1) / n:
-            txt = label if (fl == hi and label) else f"{fl}"
-            size = int(H * (0.042 if fl == hi else 0.03))
-            ts = _r2txt(txt, size, (255, 236, 170) if fl == hi else (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0))
-            lx = cx + (bw / 2 + 24 + ts.width / 2) * (1 if cx > W * 0.5 else -1)
-            put(fr, ts, min(max(lx, ts.width / 2 + 12), W - ts.width / 2 - 12), fy, 1.0, q)
-
-
-_R2_DRAW.update({"idcards": draw_idcards, "spot": draw_spot, "medal": draw_medal, "datebox": draw_datebox, "paperframe": draw_paperframe, "floors": draw_floors})
-_r3_zones_orig = item_zones
-
-
-def item_zones(it):  # noqa: F811
-    k = it.get("kind")
-    if REF2 and k in R3_KINDS:
-        return {"idcards": {"FULL"}, "paperframe": {"FULL"}, "spot": {"FULL"}, "medal": {"BOT"}, "datebox": {"M"}, "floors": {"FLR"}}[k]
-    return _r3_zones_orig(it)
-
-
-# --------------------------------------------------------------------------- word rules for the second set
-HI_MONTHS = ("जनवरी", "फरवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "सितम्बर", "अक्टूबर", "अक्तूबर", "नवंबर", "नवम्बर", "दिसंबर", "दिसम्बर")
-_HI_DAYS = {w: i + 1 for i, w in enumerate("एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस".split())}
-_HI_DAYS.update({"पांच": 5, "छः": 6, "पन्द्रह": 15, "अट्ठाइस": 28, "अठाईस": 28, "सत्ताइस": 27})
-HI_ORD = {"पहली": 1, "दूसरी": 2, "तीसरी": 3, "चौथी": 4, "पाँचवीं": 5, "पांचवीं": 5, "पाँचवी": 5, "पांचवी": 5, "छठी": 6, "सातवीं": 7, "आठवीं": 8}
-_HI99 = {w: i + 1 for i, w in enumerate((
-    "एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस "
-    "इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस "
-    "इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ "
-    "इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी अस्सी "
-    "इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे").split())}
-_HI99.update({"पांच": 5, "छः": 6, "पन्द्रह": 15, "पैसठ": 65, "अठासी": 88, "सत्तावन": 57})
-
-
-def _spoken_year(toks):
-    """['उन्नीस', 'सौ', 'पैंसठ'] -> 1965 ; ['दो', 'हज़ार', 'दस'] -> 2010 ; None when no year is spoken."""
-    t = [_nk(_tw(x)) for x in toks]
-    if len(t) >= 3 and t[1] == "सौ" and t[0] in ("उन्नीस", "अठारह", "सत्रह") and t[2] in {_nk(k) for k in _HI99}:
-        base = {"उन्नीस": 1900, "अठारह": 1800, "सत्रह": 1700}[t[0]]
-        for k, v in _HI99.items():
-            if _nk(k) == t[2]:
-                return base + v
-    if len(t) >= 2 and t[0] == "दो" and t[1] in ("हज़ार", "हजार"):
-        add = 0
-        if len(t) >= 3:
-            for k, v in _HI99.items():
-                if _nk(k) == t[2]:
-                    add = v
-                    break
-        return 2000 + add
-    return None
-
-
-_r3_det_orig = ref2_det
-
-
-def ref2_det(scenes):  # noqa: F811
-    n = _r3_det_orig(scenes)
-    for k in R3_KINDS:
-        n.setdefault(k, 0)
-    t0s = _scene_t0s(scenes)
-    last_t = R2_STATE["last_t"]
-    for si, sc in enumerate(scenes):
-        if sc.get("type") != "photo" or not sc.get("wt"):
-            continue
-        wds = sc["narration_hi"].split()
-        if len(wds) != len(sc["wt"]):
-            continue
-        have = sc.setdefault("items", [])
-
-        def add(rec):
-            k = rec["kind"]
-            t_abs = t0s[si] + float(sc["wt"][rec["w"]][0])
-            if t_abs - last_t.get(k, -1e9) < R2_GAP.get(k, 4.0):
-                return False
-            if any(isinstance(x, dict) and x.get("w") == rec["w"] and x.get("kind") not in ("note", "year", "place") for x in have):
-                return False
-            if any(isinstance(x, dict) and x.get("kind") == k and abs(x.get("w", -99) - rec["w"]) < 5 for x in have):
-                return False
-            have.append(rec)
-            last_t[k] = t_abs
-            n[k] += 1
-            return True
-        for i, w_ in enumerate(wds):
-            t_ = _tw(w_)
-            if not t_:
-                continue
-            nxt = _tw(wds[i + 1]) if i + 1 < len(wds) else ""
-            if _nk(t_) in ("पासपोर्ट", "पासपोर्ट्स"):
-                add({"w": i, "kind": "idcards", "text": "पासपोर्ट", "labels": ["पासपोर्ट"]})
-            elif _nk(t_) in ("आईडी", "लाइसेंस") or (_nk(t_) == "पहचान" and nxt in ("पत्र", "पत्रों")):
-                add({"w": i, "kind": "idcards", "text": "पहचान पत्र", "labels": ["पहचान पत्र"]})
-            if t_ in HI_MONTHS and i >= 1:
-                p = _tw(wds[i - 1])
-                day = _HI_DAYS.get(p) or (int(_num_val(p)) if NUM_RE.match(p or "x") and 1 <= (_num_val(p) or 0) <= 31 else None)
-                if day:
-                    yr = ""
-                    for j in range(i + 1, min(len(wds), i + 4)):
-                        mm_ = re.search(r"\d{4}", _tw(wds[j]).translate(_DEV))
-                        if mm_ and 1000 <= int(mm_.group(0)) <= 2100:
-                            yr = " " + mm_.group(0)
-                            break
-                    if not yr:
-                        y_ = _spoken_year(wds[i + 1:i + 4])
-                        if y_:
-                            yr = f" {y_}"
-                    txt = f"{day} {t_}{yr}".translate(str.maketrans("0123456789", "०१२३४५६७८९"))
-                    add({"w": i - 1, "kind": "datebox", "text": txt})
-            if _nk(t_) in ("मंज़िल", "मंजिल", "मंज़िला", "मंजिला") and i >= 1 and _tw(wds[i - 1]) in HI_ORD:
-                hi = HI_ORD[_tw(wds[i - 1])]
-                add({"w": i - 1, "kind": "floors", "text": f"{_tw(wds[i - 1])} मंज़िल", "n": max(4, hi + 1 if hi >= 4 else 4), "hi": hi})
-            if _nk(t_) in ("अख़बार", "अखबार", "अखबारों", "अख़बारों"):
-                add({"w": i, "kind": "paperframe", "text": ""})
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-_r3_prompt_orig = ref2_prompt
-
-
-def ref2_prompt(topic, listing):  # noqa: F811
-    p = _r3_prompt_orig(topic, listing)
-    extra = """- "idcards": identity papers are shown or forged (passport, ID card, licence, papers): 1-3 labelled cards slide in. {"w":..,"kind":"idcards","labels_hi":["पासपोर्ट","पहचान पत्र"]}
-- "spot": the narrator goes through the PARTS of one thing one by one (items in a suitcase, rooms, weapons, tools): a bright ring visits each. {"w":..,"kind":"spot","spots":[{"label_hi":"as spoken","fx":0.1-0.9,"fy":0.1-0.9},{"label_hi":"..","fx":..,"fy":..}]} (2-4 parts; fx, fy = where that part probably is in the picture)
-- "medal": a short list of 2-4 THINGS demanded / offered / named (aid, supplies, countries, ranks): round medallions pop in one by one. {"w":..,"kind":"medal","items_hi":[{"label_hi":"as spoken","icon":"money|lock|key|phone|camera|signal|eye or null"}]}
-- "datebox": a precise calendar date is the point of the moment (arrest day, execution day, the day it began): neon boxed date. {"w":..,"kind":"datebox","text_hi":"२४ जनवरी १९६५"}
-- "paperframe": a newspaper article / report / headline is being read out: the picture sits inside a torn newspaper frame. {"w":..,"kind":"paperframe"}
-- "floors": a building with floors matters (which floor someone lived on, where the hideout was): cut-away building. {"w":..,"kind":"floors","n":3-8,"hi":the floor number,"text_hi":"short label e.g. एली की मंज़िल"}
-"""
-    return p.replace("Return ONLY JSON:", extra + "Return ONLY JSON:", 1)
-
-
-_r3_parse_orig = parse_ref2_item
-
-
-def parse_ref2_item(kind, it, w):  # noqa: F811
-    if kind not in R3_KINDS:
-        return _r3_parse_orig(kind, it, w)
-    txt = clean_short(it.get("text_hi"), 60)
-    base = {"w": w, "kind": kind, "text": txt or ""}
-    if kind == "idcards":
-        labs = [clean_short(x, 24) for x in (it.get("labels_hi") or [])[:3] if clean_short(x, 24)]
-        if not labs:
-            return None
-        base.update({"labels": labs, "text": labs[0]})
-        return base
-    if kind == "spot":
-        sp = []
-        for s in (it.get("spots") or [])[:4]:
-            try:
-                fx, fy = float(s.get("fx")), float(s.get("fy"))
-            except Exception:  # noqa
-                continue
-            lab = clean_short(s.get("label_hi"), 24)
-            if lab and 0.05 <= fx <= 0.95 and 0.08 <= fy <= 0.92:
-                sp.append({"label": lab, "fx": fx, "fy": fy})
-        if len(sp) < 2:
-            return None
-        base["spots"] = sp
-        return base
-    if kind == "medal":
-        its = []
-        for s in (it.get("items_hi") or [])[:4]:
-            if isinstance(s, dict) and clean_short(s.get("label_hi"), 22):
-                ic = str(s.get("icon") or "")
-                its.append({"label": clean_short(s.get("label_hi"), 22), "icon": ic if ic in R2_ICONS else ""})
-        if len(its) < 2:
-            return None
-        base["items"] = its
-        return base
-    if kind == "datebox":
-        if not txt or len(txt.split()) > 4:
-            return None
-        return base
-    if kind == "paperframe":
-        return base
-    if kind == "floors":
-        try:
-            n_, hi_ = int(it.get("n")), int(it.get("hi"))
-        except Exception:  # noqa
-            return None
-        if not (3 <= n_ <= 8 and 1 <= hi_ <= n_):
-            return None
-        base.update({"n": n_, "hi": hi_})
-        return base
-    return None
-
-
-R2_CUES_NOTE = "R3 kinds: " + ", ".join(R3_KINDS)
-
-
-
-# =========================================================================== V8c: the earlier Vox-style techniques that had parsers, prompts and scheduling but NO drawing code
-# measure, qmark, mark, hl, beforeafter, compare, chart, tline  (items are produced by the old det_techniques / Gemini techniques pass, unchanged)
-# They are drawn here so that the EARLIER techniques and the reference-2 techniques run TOGETHER.   (independent of REF2: always available)
-def _rp(tl, t0, d):
-    return cl((tl - t0) / d)
-
-
-def _panel(w, h, col, border=(30, 26, 22), radius=26, alpha=255):
-    key = ("panel", w, h, tuple(col), tuple(border), radius, alpha)
-    sp = _R2.get(key)
-    if sp is None:
-        k = 2
-        big = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-        ImageDraw.Draw(big).rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=radius * k, fill=tuple(col) + (alpha,), outline=tuple(border) + (255,), width=4 * k)
-        sp = big.resize((w, h), Image.LANCZOS)
-        if len(_R2) > 900:
-            _R2.clear()
-        _R2[key] = sp
-    return sp
-
-
-def draw_measure(fr, sh, tl, t0, t1, a, ov):
-    """Measuring screen (size / length / height / distance said by the narrator): a ruler line with end ticks and arrow heads grows across the picture, the measure sits in a yellow pill in its middle."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    sub = str(it.get("sub") or "").strip()
-    q = e_out(_rp(tl, t0, 0.55))
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    d = ImageDraw.Draw(fr, "RGBA")
-    wcol, scol = (255, 255, 255, int(255 * out)), (0, 0, 0, int(170 * out))
-    sx, sy = _subj(sh)
-    vertical = str(it.get("orient")) == "v"
-    if vertical:
-        x = W * (0.90 if sx < 0.62 else 0.10)
-        y0, y1 = H * 0.20, H * 0.78
-        ym = (y0 + y1) / 2
-        ya, yb = ym - (ym - y0) * q, ym + (y1 - ym) * q
-        for c, wd in ((scol, 10), (wcol, 5)):
-            d.line([(x, ya), (x, yb)], fill=c, width=wd)
-            d.line([(x - 24, ya), (x + 24, ya)], fill=c, width=wd)
-            d.line([(x - 24, yb), (x + 24, yb)], fill=c, width=wd)
-            d.polygon([(x, ya), (x - 12, ya + 24), (x + 12, ya + 24)], fill=c)
-            d.polygon([(x, yb), (x - 12, yb - 24), (x + 12, yb - 24)], fill=c)
-        cx, cy = x, ym
-    else:
-        y = H * (0.76 if sy < 0.66 else 0.20)
-        x0, x1 = W * 0.14, W * 0.86
-        xm = (x0 + x1) / 2
-        xa, xb = xm - (xm - x0) * q, xm + (x1 - xm) * q
-        for c, wd in ((scol, 10), (wcol, 5)):
-            d.line([(xa, y), (xb, y)], fill=c, width=wd)
-            d.line([(xa, y - 24), (xa, y + 24)], fill=c, width=wd)
-            d.line([(xb, y - 24), (xb, y + 24)], fill=c, width=wd)
-            d.polygon([(xa, y), (xa + 24, y - 12), (xa + 24, y + 12)], fill=c)
-            d.polygon([(xb, y), (xb - 24, y - 12), (xb - 24, y + 12)], fill=c)
-        cx, cy = xm, y
-    pill = _pill(text, int(H * 0.06), (24, 20, 10), (255, 214, 64), 0.7)
-    pq = e_back(_rp(tl, t0 + 0.35, 0.4))
-    put(fr, pill, cx, cy, 0.5 + 0.5 * cl(pq), out * cl(pq))
-    if sub:
-        put(fr, _r2txt(sub, int(H * 0.042), (255, 255, 255), stroke=2, stroke_fill=(0, 0, 0)), cx, cy + pill.height * 0.95, 1.0, out * cl(pq))
-
-
-def draw_qmark(fr, sh, tl, t0, t1, a, ov):
-    """Question marks bob around the person's head (the narrator asks a question or a mystery)."""
-    sx, sy = _subj(sh)
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    for i, (dx, dy, sz, col) in enumerate(((-0.17, -0.12, 0.20, (255, 214, 64)), (0.16, -0.08, 0.14, (255, 255, 255)), (-0.04, -0.27, 0.10, (232, 60, 70)))):
-        qi = e_back(_rp(tl, t0 + i * 0.18, 0.4))
-        if qi <= 0:
-            continue
-        sp = _r2txt("?", int(H * sz), col, role="title", stroke=5, stroke_fill=(20, 20, 30))
-        bob = math.sin(tl * 3.0 + i * 2.1) * 9
-        x = min(max((sx + dx) * W, 70), W - 70)
-        y = min(max((sy + dy) * H, 80), H - 120) + bob
-        put(fr, sp.rotate((-1) ** i * (10 + 4 * math.sin(tl * 2 + i)), resample=Image.BICUBIC, expand=True), x, y, 0.4 + 0.6 * cl(qi), out * cl(qi))
-
-
-def draw_mark(fr, sh, tl, t0, t1, a, ov):
-    """Vox marker: a red hand-drawn circle / underline / arrow is drawn ON the important thing, with a short label."""
-    it = ov.get("it") or {}
-    shape = str(it.get("shape") or "circle")
-    text = str(it.get("text") or "").strip()
-    sx, sy = _subj(sh)
-    px = (it.get("fx") if it.get("fx") is not None else sx) * W
-    py = (it.get("fy") if it.get("fy") is not None else min(max(sy, 0.3), 0.6)) * H
-    p = e_out(_rp(tl, t0, 0.65))
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    al = int(255 * out)
-    red = (232, 38, 48)
-    d = ImageDraw.Draw(fr, "RGBA")
-    if shape == "circle":
-        R = H * 0.11
-        for off, wd in ((0, 7), (4, 4)):
-            d.arc([px - R * 1.3 - off, py - R - off, px + R * 1.3 + off, py + R + off], -100, -100 + 380 * p, fill=red + (al,), width=wd)
-        if text:
-            put(fr, _r2txt(text, int(H * 0.058), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), px, py - R - 38, 1.0, out * cl(p * 2 - 0.6))
-    elif shape == "underline":
-        w = W * 0.26
-        x0, yy = px - w / 2, py + H * 0.06
-        n = max(2, int(24 * p))
-        pts = [(x0 + w * i / 24, yy + math.sin(i * 0.9) * 3) for i in range(n + 1)]
-        for off, wd in ((0, 7), (6, 4)):
-            d.line([(x, y + off) for x, y in pts], fill=red + (al,), width=wd)
-        if text:
-            put(fr, _r2txt(text, int(H * 0.055), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), px, yy + 44, 1.0, out * cl(p * 2 - 0.6))
-    else:  # arrow: a curved arrow from the label towards the point
-        sgn = 1 if px < W * 0.55 else -1
-        tail = (px + sgn * W * 0.15, py - H * 0.17)
-        ctrl = (px + sgn * W * 0.14, py + H * 0.02)
-        pts = []
-        for i in range(31):
-            u = i / 30
-            pts.append(((1 - u) ** 2 * tail[0] + 2 * (1 - u) * u * ctrl[0] + u * u * px, (1 - u) ** 2 * tail[1] + 2 * (1 - u) * u * ctrl[1] + u * u * py))
-        k = max(2, int(31 * p))
-        for off, wd in ((0, 8), (4, 4)):
-            d.line([(x, y + off) for x, y in pts[:k]], fill=red + (al,), width=wd)
-        if p > 0.9:
-            ex, ey = pts[-1]
-            ang = math.atan2(pts[-1][1] - pts[-4][1], pts[-1][0] - pts[-4][0])
-            for da in (2.6, -2.6):
-                d.line([(ex, ey), (ex + 34 * math.cos(ang + da), ey + 34 * math.sin(ang + da))], fill=red + (al,), width=7)
-        if text:
-            put(fr, _r2txt(text, int(H * 0.058), (255, 255, 255), stroke=3, stroke_fill=(150, 20, 28)), tail[0] + sgn * 20, tail[1] - 30, 1.0, out * cl(p * 2 - 0.4))
-
-
-def draw_hl(fr, sh, tl, t0, t1, a, ov):
-    """Vox highlight bar: the key claim in big text on a coloured bar that wipes in from the left."""
-    it = ov.get("it") or {}
-    text = str(it.get("text") or "").strip()
-    if not text:
-        return
-    bg, fg = HL_COLS[int(it.get("ci") or 0) % len(HL_COLS)]
-    lab = _r2txt(text, int(H * 0.085), fg, shadow=False, max_w=int(W * 0.72))
-    bw, bh = lab.width + int(H * 0.10), lab.height + int(H * 0.05)
-    key = ("hlbar", text, bw, bh, tuple(bg), tuple(fg))
-    bar = _R2.get(key)
-    if bar is None:
-        bar = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-        ImageDraw.Draw(bar).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=14, fill=tuple(bg) + (255,))
-        bar.alpha_composite(lab, ((bw - lab.width) // 2, (bh - lab.height) // 2))
-        _R2[key] = bar
-    q = e_out(_rp(tl, t0, 0.5))
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    sx, sy = _subj(sh)
-    cy = H * (0.74 if sy < 0.66 else 0.22)
-    wc = max(2, int(bw * q))
-    part = bar.crop((0, 0, wc, bh)).rotate(-2.0, resample=Image.BICUBIC, expand=True)
-    put(fr, part, W * 0.5 - (bw - wc) / 2, cy, 1.0, out)
-
-
-def draw_beforeafter(fr, sh, tl, t0, t1, a, ov):
-    """Before / after slider: the divider sweeps from right to left and uncovers the 'after' picture; both sides get a label."""
-    it = ov.get("it") or {}
-    im2 = it.get("img2")
-    if im2 is None:
-        return
-    ck = ("ba", id(it))
-    pic = _R2.get(ck)
-    if pic is None:
-        pic = ImageOps.fit(im2.convert("RGB"), (W, H), Image.LANCZOS)
-        _R2[ck] = pic
-    span = max(2.5, float(it.get("span") or 5.0))
-    p = e_io(cl((tl - t0 - 0.5) / max(1.0, span - 1.8)))
-    x = int(W * (0.92 - 0.82 * p))
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    if out <= 0.01:
-        return
-    fr.paste(pic.crop((x, 0, W, H)), (x, 0))
-    d = ImageDraw.Draw(fr, "RGBA")
-    d.line([(x, 0), (x, H)], fill=(255, 255, 255, int(255 * out)), width=5)
-    d.ellipse([x - 26, H / 2 - 26, x + 26, H / 2 + 26], fill=(255, 255, 255, int(255 * out)), outline=(30, 30, 30, int(255 * out)), width=3)
-    d.polygon([(x - 13, H / 2), (x - 4, H / 2 - 9), (x - 4, H / 2 + 9)], fill=(30, 30, 30, int(255 * out)))
-    d.polygon([(x + 13, H / 2), (x + 4, H / 2 - 9), (x + 4, H / 2 + 9)], fill=(30, 30, 30, int(255 * out)))
-    la = _pill(str(it.get("label_a") or "पहले"), int(H * 0.045), (255, 255, 255), (24, 24, 30), 0.7)
-    lb = _pill(str(it.get("label_b") or "बाद में"), int(H * 0.045), (24, 20, 10), (255, 214, 64), 0.7)
-    put(fr, la, 40 + la.width / 2, 50, 1.0, out * cl(_rp(tl, t0, 0.3)))
-    put(fr, lb, W - 40 - lb.width / 2, 50, 1.0, out * cl(_rp(tl, t0 + 0.3, 0.3)))
-
-
-def draw_compare(fr, sh, tl, t0, t1, a, ov):
-    """Comparison panel: A against B, row by row, two bars growing out from the middle with their values."""
-    it = ov.get("it") or {}
-    A, B = str(it.get("a_hi") or ""), str(it.get("b_hi") or "")
-    rows = [r for r in (it.get("rows") or []) if isinstance(r, dict)][:3]
-    if not A or not B or not rows:
-        return
-    q = e_out(_rp(tl, t0, 0.4))
-    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
-    pw, ph = int(W * 0.80), int(H * 0.60)
-    panel = _panel(pw, ph, (16, 20, 30), (255, 255, 255), 28, 232)
-    cx, cy = W * 0.5, H * 0.50
-    put(fr, panel, cx, cy, 0.94 + 0.06 * q, out)
-    x0, y0 = cx - pw / 2, cy - ph / 2
-    cA, cB = VOX_CHART_COLS[0], VOX_CHART_COLS[3]
-    put(fr, _pill(A, int(H * 0.06), (255, 255, 255), cA, 0.8), x0 + pw * 0.25, y0 + ph * 0.12, 1.0, out)
-    put(fr, _pill(B, int(H * 0.06), (20, 16, 8), cB, 0.8), x0 + pw * 0.75, y0 + ph * 0.12, 1.0, out)
-    rh = ph * 0.72 / len(rows)
-    d = ImageDraw.Draw(fr, "RGBA")
-    mid = cx
-    maxw = pw * 0.36
-    for i, r in enumerate(rows):
-        ry = y0 + ph * 0.28 + rh * (i + 0.5)
-        ri = e_out(_rp(tl, t0 + 0.45 + i * 0.5, 0.6))
-        na, nb = float(r.get("na") or 0), float(r.get("nb") or 0)
-        mx = max(na, nb, 1e-9)
-        wa, wb = (maxw * na / mx if mx > 1e-8 else maxw * 0.5) * ri, (maxw * nb / mx if mx > 1e-8 else maxw * 0.5) * ri
-        bh_ = rh * 0.34
-        d.rounded_rectangle([mid - 40 - wa, ry - bh_ / 2, mid - 40, ry + bh_ / 2], radius=8, fill=cA + (int(255 * out),))
-        d.rounded_rectangle([mid + 40, ry - bh_ / 2, mid + 40 + wb, ry + bh_ / 2], radius=8, fill=cB + (int(255 * out),))
-        put(fr, _r2txt(str(r.get("label_hi") or ""), int(H * 0.04), (255, 255, 255)), mid, ry - rh * 0.38, 1.0, out * cl(ri * 2))
-        if r.get("a_hi"):
-            put(fr, _r2txt(str(r["a_hi"]), int(H * 0.042), (255, 255, 255)), mid - 40 - wa - 8 - _r2txt(str(r["a_hi"]), int(H * 0.042)).width / 2 - 10, ry, 1.0, out * cl(ri * 2 - 0.5))
-        if r.get("b_hi"):
-            put(fr, _r2txt(str(r["b_hi"]), int(H * 0.042), (255, 255, 255)), mid + 40 + wb + 8 + _r2txt(str(r["b_hi"]), int(H * 0.042)).width / 2 + 10, ry, 1.0, out * cl(ri * 2 - 0.5))
-
-
-def draw_chart(fr, sh, tl, t0, t1, a, ov):
-    """Vox animated chart (numbers said by the narrator): bars grow one after another, or a line is drawn point by point; pastel Vox card with the title on top."""
-    it = ov.get("it") or {}
-    pts = [p for p in (it.get("pts") or []) if isinstance(p, dict)][:6]
-    if len(pts) < 2:
-        return
-    ci = int(it.get("ci") or 0)
-    bg = VOX_BG[ci % len(VOX_BG)]
-    q = e_out(_rp(tl, t0, 0.4))
-    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
-    sx, _sy = _subj(sh)
-    pw, ph = int(W * 0.52), int(H * 0.62)
-    cx, cy = W * (0.72 if sx < 0.55 else 0.28), H * 0.48
-    put(fr, _panel(pw, ph, bg, (30, 26, 22), 24, 250), cx, cy, 0.94 + 0.06 * q, out)
-    x0, y0 = cx - pw / 2, cy - ph / 2
-    dark = (28, 24, 20)
-    if it.get("title"):
-        put(fr, _r2txt(str(it["title"]), int(H * 0.055), dark, shadow=False, max_w=int(pw * 0.9)), cx, y0 + ph * 0.10, 1.0, out)
-    n = len(pts)
-    vmax = max(max(float(p.get("v") or 0) for p in pts), 1e-9)
-    gx0, gx1, gy0, gy1 = x0 + pw * 0.08, x0 + pw * 0.92, y0 + ph * 0.84, y0 + ph * 0.24
-    d = ImageDraw.Draw(fr, "RGBA")
-    d.line([(gx0, gy0), (gx1, gy0)], fill=dark + (int(255 * out),), width=3)
-    slot = (gx1 - gx0) / n
-    prog = []
-    for i, p_ in enumerate(pts):
-        qi = e_out(_rp(tl, t0 + 0.4 + i * 0.35, 0.5))
-        h_ = (gy0 - gy1) * (float(p_.get("v") or 0) / vmax) * qi
-        xc = gx0 + slot * (i + 0.5)
-        col = VOX_CHART_COLS[(ci + i) % len(VOX_CHART_COLS)]
-        if str(it.get("type")) == "line":
-            prog.append((xc, gy0 - h_, qi, p_))
-        else:
-            d.rounded_rectangle([xc - slot * 0.30, gy0 - h_, xc + slot * 0.30, gy0], radius=6, fill=col + (int(255 * out),))
-            if qi > 0.6:
-                put(fr, _r2txt(str(p_.get("show") or p_.get("v")), int(H * 0.042), dark, shadow=False), xc, gy0 - h_ - 26, 1.0, out * cl((qi - 0.6) * 3))
-        put(fr, _r2txt(str(p_.get("label") or ""), int(H * 0.036), dark, shadow=False), xc, gy0 + 28, 1.0, out)
-    if prog:
-        vis = [p for p in prog if p[2] > 0.02]
-        if len(vis) >= 2:
-            d.line([(x, y) for x, y, _q, _p in vis], fill=VOX_CHART_COLS[ci % len(VOX_CHART_COLS)] + (int(255 * out),), width=6)
-        for x, y, qi, p_ in vis:
-            d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=(255, 255, 255, int(255 * out)), outline=dark + (int(255 * out),), width=4)
-            if qi > 0.6:
-                put(fr, _r2txt(str(p_.get("show") or p_.get("v")), int(H * 0.042), dark, shadow=False), x, y - 30, 1.0, out * cl((qi - 0.6) * 3))
-
-
-def draw_tline(fr, sh, tl, t0, t1, a, ov):
-    """Vox multi-event timeline: a line draws itself across a pastel card and 3-5 dated events pop up along it, date above, event below."""
-    it = ov.get("it") or {}
-    ev = [e for e in (it.get("events") or []) if isinstance(e, dict)][:5]
-    if len(ev) < 3:
-        return
-    bg = VOX_BG[int(it.get("ci") or 0) % len(VOX_BG)]
-    q = e_out(_rp(tl, t0, 0.4))
-    out = (1 - cl((tl - (t1 - 0.4)) / 0.4)) * a * q
-    pw, ph = int(W * 0.90), int(H * 0.36)
-    sx, sy = _subj(sh)
-    cx, cy = W * 0.5, H * (0.70 if sy < 0.62 else 0.28)
-    put(fr, _panel(pw, ph, bg, (30, 26, 22), 24, 250), cx, cy, 0.94 + 0.06 * q, out)
-    x0, ym = cx - pw / 2, cy + ph * 0.02
-    dark = (28, 24, 20)
-    n = len(ev)
-    lx0, lx1 = x0 + pw * 0.06, x0 + pw * 0.94
-    p = e_out(_rp(tl, t0 + 0.2, 0.8))
-    d = ImageDraw.Draw(fr, "RGBA")
-    d.line([(lx0, ym), (lx0 + (lx1 - lx0) * p, ym)], fill=dark + (int(255 * out),), width=6)
-    slot = (lx1 - lx0) / n
-    for i, e in enumerate(ev):
-        qi = e_back(_rp(tl, t0 + 0.5 + i * 0.45, 0.4))
-        if qi <= 0:
-            continue
-        xc = lx0 + slot * (i + 0.5)
-        d.ellipse([xc - 13, ym - 13, xc + 13, ym + 13], fill=VOX_CHART_COLS[i % len(VOX_CHART_COLS)] + (int(255 * out * cl(qi)),), outline=dark + (int(255 * out * cl(qi)),), width=4)
-        put(fr, _r2txt(str(e.get("when") or ""), int(H * 0.055), dark, shadow=False), xc, ym - ph * 0.24, 0.6 + 0.4 * cl(qi), out * cl(qi))
-        put(fr, _r2txt(str(e.get("what") or ""), int(H * 0.040), dark, shadow=False, max_w=int(slot * 0.92)), xc, ym + ph * 0.26, 1.0, out * cl(qi))
-
-
-_OLD_DRAW = {"measure": draw_measure, "qmark": draw_qmark, "mark": draw_mark, "hl": draw_hl, "beforeafter": draw_beforeafter, "compare": draw_compare, "chart": draw_chart, "tline": draw_tline}
-for _k, _m in {"measure": 6.2, "qmark": 4.2, "mark": 5.2, "hl": 4.6, "beforeafter": 6.4, "compare": 6.6, "chart": 6.8, "tline": 7.2}.items():
-    OV_MAXT[_k] = max(OV_MAXT.get(_k, 0.0), _m)
-_r4_dnk_orig = draw_new_kind
-
-
-def draw_new_kind(fr, sh, tl, t0, t1, a, ov):  # noqa: F811  (always on: the old kinds now have a drawing function)
-    k = ov.get("kind")
-    if k in _OLD_DRAW:
-        try:
-            _OLD_DRAW[k](fr, sh, tl, t0, t1, a, ov)
-        except Exception as e:  # noqa
-            if not _R2ERR.get("old_" + k):
-                _R2ERR["old_" + k] = 1
-                log(f"technique {k} drawing failed once (video continues): {type(e).__name__} {str(e)[:120]}")
-        return
-    return _r4_dnk_orig(fr, sh, tl, t0, t1, a, ov)
-
-
-# =========================================================================== V8e: something moves every 3-4 seconds, and every animation starts ON its word
-# - R2_LEAD : an overlay starts this much before its word, so it is fully visible-in exactly when the word is spoken
-# - R2_TAIL : a short helper may stay about 1-2 s after its word has ended and then goes (never much longer)
-# - R2_DENSE: longest allowed pause without any overlay animation; a gap longer than this gets a filler animation placed on a real word of that moment
-#             (red brush tag on the spoken noun / big kinetic word / highlight bar with the spoken phrase)
-R2_LEAD = float(os.environ.get("R2_LEAD", "0.28"))
-R2_TAIL = float(os.environ.get("R2_TAIL", "1.5"))
-R2_DENSE = float(os.environ.get("R2_DENSE", "2.6"))
-if REF2:
-    ITEM_KINDS["kword"] = 2.8
-    ITEM_SLOT["kword"] = "N"
-    ITEM_PRI["kword"] = 3
-    ITEM_MIN["kword"] = 1.8
-    OV_MAXT["kword"] = 3.8
-    DRAW_LAYER["kword"] = 3
-    R2_KINDS = tuple(R2_KINDS) + ("kword",)
-    V2_KINDS = tuple(V2_KINDS) + ("kword",)
-    NEW_KINDS = tuple(NEW_KINDS) + ("kword",)
-    ON_PHOTO = set(ON_PHOTO) | {"kword"}
-    QUICK_KINDS = set(QUICK_KINDS) | {"kword"}
-    R2_SFX["kword"] = ("pop", 0.5)
-    for _k, _v in {"tag": 1.8, "stamp": 1.8, "icon": 1.8, "count": 2.2, "thought": 2.2, "tbubble": 2.2, "clock": 2.0}.items():
-        ITEM_MIN[_k] = min(ITEM_MIN.get(_k, _v), _v)  # short helpers may leave 1-2 s after their word
-
-
-def draw_kword(fr, sh, tl, t0, t1, a, ov):
-    """The spoken key word slams onto the picture in big letters with a yellow underline that sweeps under it (reference: SPY, CRACKDOWN, FAILURE, RESIGNED)."""
-    text = str((ov.get("it") or {}).get("text") or "").strip()
-    if not text:
-        return
-    q = _rp(tl, t0, 0.32)
-    out = (1 - cl((tl - (t1 - 0.3)) / 0.3)) * a
-    lab = _r2txt(text, int(H * 0.12), (255, 255, 255), stroke=6, stroke_fill=(190, 20, 34), max_w=int(W * 0.46))
-    cx, cy = ov_spot(sh, lab, [(W * 0.27, H * 0.21), (W * 0.73, H * 0.21)])
-    s = 1.0 + 0.9 * (1 - e_out(q))
-    r = lab.rotate(-3, resample=Image.BICUBIC, expand=True)
-    put(fr, r, cx, cy, s, min(1.0, q * 2) * out)
-    u = e_out(_rp(tl, t0 + 0.25, 0.4))
-    if u > 0.02:
-        d = ImageDraw.Draw(fr, "RGBA")
-        y = cy + lab.height * 0.50
-        d.line([(cx - lab.width * 0.5, y), (cx - lab.width * 0.5 + lab.width * u, y - 4)], fill=(255, 214, 64, int(255 * out)), width=9)
-
-
-_R2_DRAW["kword"] = draw_kword
-_r6_zones_orig = item_zones
-
-
-def item_zones(it):  # noqa: F811
-    if REF2 and it.get("kind") == "kword":
-        return {"KW"}
-    return _r6_zones_orig(it)
-
-
-HI_STOP = set("""है हैं था थी थे हो हुआ हुई हुए गया गई गए और या कि की का के को से में पर ने तो भी ही यह वह इस उस जो जब तब कर कहा एक दो तीन लेकिन फिर अब कुछ सब बहुत उन उनके उसके उसकी अपने अपनी साथ लिए
-बाद पहले रहा रही रहे वाला वाली वाले कोई किसी जिसे जिस जहाँ वहाँ यहाँ वहां यहां क्या क्यों कैसे बस तक इन इनके उनकी उनका अगर मगर""".split())
-_VERB_END = re.compile(r"(ता|ती|ते|या|ये|ना|गा|गी|गे|कर|रहा|रही|रहे|ाया|ाए)$")
-
-
-def _salient(tok):
-    t = _nk(_tw(tok))
-    if not t or t in HI_STOP or len(t) < 3 or re.fullmatch(r"[०-९0-9.,]+", t) or _VERB_END.search(t):
-        return 0
-    return len(t)
-
-
-R2_TAIL_KINDS = {"tag": 1, "stamp": 1, "icon": 1, "count": 2, "thought": None, "tbubble": None, "clock": 1, "kword": 1, "hl": None, "qmark": 1, "mark": 1, "measure": 2, "bigtext": 2}
-
-
-def ref2_sync(scenes):
-    """Every short helper lasts from its word until about R2_TAIL seconds after the word (or the phrase) has ended."""
-    n = 0
-    for sc in scenes:
-        wt = sc.get("wt")
-        if not wt or not isinstance(sc.get("items"), list):
-            continue
-        for it in sc["items"]:
-            k = it.get("kind") if isinstance(it, dict) else None
-            if k not in R2_TAIL_KINDS or it.get("span") or it.get("at_end"):
-                continue
-            w0 = min(int(it.get("w", 0)), len(wt) - 1)
-            nw = R2_TAIL_KINDS[k] or max(1, len(str(it.get("text") or "").split()))
-            w1 = min(w0 + nw - 1, len(wt) - 1)
-            span = (float(wt[w1][1]) - float(wt[w0][0])) + R2_TAIL + R2_LEAD
-            lo = max(2.2, ITEM_MIN.get(k, 2.0))
-            hi = ITEM_KINDS.get(k, 4.0) + 0.4
-            it["span"] = round(max(lo, min(hi, span)), 2)
-            n += 1
-    return n
-
-
-def _intervals(sc, t0):
-    """Overlay animations of a scene as absolute (start, end) intervals (the teaser is only a background tag and does not count)."""
-    out = []
-    wt = sc.get("wt") or []
-    for it in sc.get("items", []) if isinstance(sc.get("items"), list) else []:
-        if not isinstance(it, dict) or it.get("kind") in ("teaser",) or it.get("kind") not in ITEM_KINDS or not wt:
-            continue
-        a = t0 + float(wt[min(int(it.get("w", 0)), len(wt) - 1)][0])
-        b = a + min(float(it.get("span") or ITEM_KINDS[it["kind"]]), OV_MAXT.get(it["kind"], 4.2)) - R2_LEAD
-        out.append((a, b))
-    return out
-
-
-def ref2_density(scenes):
-    """Reference rhythm: something is always moving. Any pause longer than R2_DENSE seconds gets one filler animation on a word that is spoken right then."""
-    if R2_DENSE <= 0:
-        return {}
-    n = {"tag": 0, "kword": 0, "hl": 0}
-    t0s = _scene_t0s(scenes)
-    rot = ["tag", "kword", "hl", "tag", "kword", "tag"]
-    ri = [0]
-    slot = [0]
-    cover_end = 0.0
-    for si, sc in enumerate(scenes):
-        dur = float(sc.get("dur") or 8.0)
-        t0 = t0s[si]
-        if sc.get("type") != "photo" or not sc.get("wt") or len(sc["wt"]) != len(sc["narration_hi"].split()):
-            cover_end = t0 + dur  # maps, counters, split screens move by themselves
-            continue
-        wt = sc["wt"]
-        wds = sc["narration_hi"].split()
-        have = sc.setdefault("items", [])
-        used = {x.get("w") for x in have if isinstance(x, dict)}
-        iv = sorted(_intervals(sc, t0))
-        end_scene = t0 + dur - 0.6
-
-        def fill(target):
-            """one filler at the first spoken word at/after `target` (absolute seconds); returns the time it covers up to, or None"""
-            loc = target - t0
-            cand = []
-            for reach in (1.3, 2.6, 4.0):  # look a little further ahead when no word fits (long words, pauses)
-                cand = [i for i in range(len(wt)) if loc <= float(wt[i][0]) <= loc + reach and i not in used and float(wt[i][0]) + 0.9 <= dur - 0.1]
-                if cand:
-                    break
-            if not cand:
-                return None
-            kind = rot[ri[0] % len(rot)]
-            best = max(cand, key=lambda i: (_salient(wds[i]), -i))
-            if _salient(wds[best]) == 0:
-                kind = "hl" if kind != "hl" else "kword"
-                best = cand[0]
-            rec = None
-            if kind == "hl":
-                ph = [x.strip(" ,.।;:-—?!\"'“”") for x in wds[best:best + 4]]
-                text = " ".join(x for x in ph if x)
-                if len(text.split()) >= 2:
-                    rec = {"w": best, "kind": "hl", "text": text, "ci": ri[0] % 3}
-                else:
-                    kind = "tag"
-            if rec is None:
-                word = wds[best].strip(" ,.।;:-—?!\"'“”")
-                if not word:
-                    return None
-                kind = kind if kind in ("tag", "kword") else "tag"
-                rec = {"w": best, "kind": kind, "text": word}
-                if kind == "tag":
-                    rec["slot"] = slot[0] % 4
-                    slot[0] += 1
-            ri[0] += 1
-            have.append(rec)
-            used.add(best)
-            n[rec["kind"]] += 1
-            return min(t0 + float(wt[best][0]) + 2.0, t0 + dur - 0.1)
-
-        cur = cover_end
-        for (a, b) in iv:
-            while a - cur > R2_DENSE:
-                e = fill(max(cur, t0) + (0.15 if cur < t0 else 0.6))
-                if e is None:
-                    break
-                cur = e
-            cur = max(cur, b)
-        while end_scene - cur > 1.8:  # the pause is measured across scene borders, so the end of a scene is filled earlier
-            e = fill(max(cur, t0) + (0.15 if cur < t0 else 0.6))
-            if e is None:
-                break
-            cur = e
-        cover_end = max(cur, cover_end)
-        have.sort(key=lambda x: x.get("w", 0) if isinstance(x, dict) else 0)
-    return n
-
-
-_r6_pass_orig = ref2_pass
-
-
-def ref2_pass(scenes, topic=""):  # noqa: F811
-    st = _r6_pass_orig(scenes, topic)
-    if not REF2:
-        return st
-    for name, fn in (("density", lambda: ref2_density(scenes)), ("sync", lambda: ref2_sync(scenes))):
-        try:
-            st[name] = fn()
-        except Exception as e:  # noqa
-            log(f"ref2 {name} failed:", type(e).__name__, str(e)[:100])
-    log("reference-2 rhythm: filler animations", st.get("density"), "| timed to their words:", st.get("sync"))
-    return st
-
-
-# =========================================================================== V8d: safety nets - one failing overlay must never stop the whole video
-_SAFE_KINDS = set(ITEM_KINDS) - set(REF_BLOCK) - set(R2_KINDS) - set(_OLD_DRAW)   # kinds that always ran before the new techniques existed
-_r5_draw_ov_orig = draw_ov
-
-
-def draw_ov(fr, sh, tl, pal):  # noqa: F811
-    try:
-        return _r5_draw_ov_orig(fr, sh, tl, pal)
-    except Exception as e:  # noqa
-        k = str(((sh or {}).get("ov") or {}).get("kind") if isinstance(sh, dict) else "?")
-        if not _R2ERR.get("ov_" + k):
-            _R2ERR["ov_" + k] = 1
-            log(f"overlay {k} failed once and was skipped (video continues): {type(e).__name__} {str(e)[:160]}")
-        return None
-
-
-_r5_mpd_orig = make_photo_draw
-
-
-def make_photo_draw(sc, dur, speech_dur, ctx, events, pal):  # noqa: F811
-    try:
-        return _r5_mpd_orig(sc, dur, speech_dur, ctx, events, pal)
-    except Exception as e:  # noqa
-        log(f"scene overlays failed ({type(e).__name__}: {str(e)[:160]}): retrying with the long-standing overlays only")
-    base = dict(sc)
-    items = [it for it in (sc.get("items") or []) if isinstance(it, dict) and it.get("kind") in _SAFE_KINDS and isinstance(it.get("w"), int)]
-    last = None
-    for attempt in (items, []):
-        try:
-            base["items"] = attempt
-            return _r5_mpd_orig(base, dur, speech_dur, ctx, events, pal)
-        except Exception as e2:  # noqa
-            last = e2
-            log(f"scene retry failed ({len(attempt)} overlays): {type(e2).__name__}: {str(e2)[:160]}")
-    raise last
 
 
 def pipeline():
@@ -12947,6 +4131,12 @@ def pipeline():
     if custom.strip().lower() in ("0", "off", "no", "none", "false"):
         custom = ""
     own_story = ""
+    use_g = TTS_PROVIDER in ("auto", "gemini") and bool(GEMINI_KEY)
+    wpm_key = ("gemini" if use_g else "edge") + f"@{VOICE_SPEED:.2f}"  # the measured speed belongs to one voice AND one VOICE_SPEED
+    wpm = float(wpms.get(wpm_key, WPM))
+    if not (WPM_MIN <= wpm <= WPM_MAX):
+        log(f"saved speaking speed {wpm:.0f} words/min is outside {WPM_MIN:.0f}-{WPM_MAX:.0f}: {WPM:.0f} is used")
+        wpm = WPM
     if custom:  # the owner's own topic or full story: used instead of the automatic topic
         first = custom.splitlines()[0].strip()
         if len(custom) > 220:  # a full story was given: first short line = title, everything = the story
@@ -12959,24 +4149,18 @@ def pipeline():
         if own_story:  # a full story is never cut to the short test length
             globals()["TEST_SEC"] = 0
             globals()["MAX_IMAGES"] = int(os.environ.get("MAX_IMAGES", str(max(48, FIXED_SEC // 7))))
-            CLIPS_MAX[0], POPUPS_MAX[0] = int(os.environ.get("MAX_CLIPS", "30")), int(os.environ.get("MAX_POPUPS", "0"))
+            CLIPS_MAX[0] = int(os.environ.get("MAX_CLIPS", "30"))
     else:
         cat, topic_en, topic_hi = pick_topic_any(done)
     style = random.choice(STYLES)
-    pal = random.choice(PALETTES)
     target = FIXED_SEC or random.randint(MIN_SEC, MAX_SEC)
     if own_story and not FIXED_SEC:  # no length selected: the length follows the owner's story
-        target = int(min(900, max(30, len(own_story.split()) / float(wpms.get("gemini" if (TTS_PROVIDER in ("auto", "gemini") and GEMINI_KEY) else "edge", WPM)) * 60)))
-    use_g = TTS_PROVIDER in ("auto", "gemini") and bool(GEMINI_KEY)
-    wpm = float(wpms.get("gemini" if use_g else "edge", WPM))
-    if not (WPM_MIN <= wpm <= WPM_MAX):
-        log(f"saved speaking speed {wpm:.0f} words/min is outside {WPM_MIN:.0f}-{WPM_MAX:.0f}: {WPM:.0f} is used")
-        wpm = WPM
-    log(f"TOPIC: {topic_en} | category={cat} | style={style[0]} | theme={pal['name']} | target={target}s | wpm={wpm:.0f}")
+        target = int(min(900, max(30, len(own_story.split()) / wpm * 60)))
+    log(f"TOPIC: {topic_en} | category={cat} | style={style[0]} | target={target}s | wpm={wpm:.0f} | voice speed x{VOICE_SPEED:.2f}")
 
     GROUND_SRC.clear()
     if own_story:
-        research_story(own_story, topic_en)  # only to find real sources for the on-screen source captions; the story itself is never changed
+        research_story(own_story, topic_en)  # only to find real sources for the description; the story itself is never changed
         facts, sources = ("THE OWNER'S OWN STORY. Follow it faithfully: keep its facts, names, order and meaning, and only polish the wording into natural spoken Hindi "
                           "and cut it into scenes. Do not add new facts.\n"
                           + (f"LENGTH: the video must be about {target} seconds. If the story is longer than that, keep the most important events in their real order and drop minor details; "
@@ -12997,10 +4181,7 @@ def pipeline():
     script = own_story_script(own_story, topic_en) if (own_story and not FIXED_SEC) else write_script(topic_en, cat, style, target, facts, wpm)
     scenes = script["scenes"]
     mood = script["mood"] or MOOD_MAP.get(cat, "wonder")
-    kinds = {}
-    for s in scenes:
-        kinds[s["type"]] = kinds.get(s["type"], 0) + 1
-    log(f"script ready: {len(scenes)} scenes, {word_count(script)} words, mood={mood}, types={kinds}")
+    log(f"script ready: {len(scenes)} scenes, {word_count(script)} words, mood={mood}")
 
     tdir = WORK / "voice"
     voice = make_voice_auto(scenes, tdir)
@@ -13023,9 +4204,9 @@ def pipeline():
                 log("rescale failed, continuing:", e)
                 break
         log(f"final voice length {fmt_time(total)} for the selected {fmt_time(target)} ({(total - target) / target * 100:+.1f}%)")
-    else:
-        lo_ok, hi_ok = ((target * 0.5, target * 1.8) if own_story else (TEST_SEC * 0.4, TEST_SEC * 2.2) if TEST_SEC else (MIN_SEC - 30, MAX_SEC + 45))
-        if not own_story and not (lo_ok <= total <= hi_ok):
+    elif not own_story:
+        lo_ok, hi_ok = ((TEST_SEC * 0.4, TEST_SEC * 2.2) if TEST_SEC else (MIN_SEC - 30, MAX_SEC + 45))
+        if not (lo_ok <= total <= hi_ok):
             new_words = int(word_count(script) * target / total)
             log(f"length far off-range, rescaling script to ~{new_words} words")
             try:
@@ -13037,9 +4218,18 @@ def pipeline():
                 log(f"new voice length {fmt_time(total)}")
             except Exception as e:  # noqa
                 log("rescale failed, continuing:", e)
+
+    # picture plan: ONE picture / clip per spoken sentence, inside the story's country / culture, same people in every picture
     story_context(topic_en, own_story, script)
-    director_pass(scenes, topic_en + (("\nSTORY CONTEXT (keep EVERY picture inside it; relatives and neighbours are people of this culture, never animals or objects): " + STORY_CTX["text"]) if STORY_CTX["on"] else ""))
-    try:  # same people / same village in every picture (true stories only)
+    try:
+        snap_to_sentences(scenes, topic_en)
+    except Exception as e:  # noqa
+        log("snap_to_sentences failed:", type(e).__name__, str(e)[:100])
+    try:
+        apply_context(scenes)
+    except Exception as e:  # noqa
+        log("apply_context failed:", type(e).__name__, str(e)[:100])
+    try:
         cast_build(topic_en, own_story, script)
         cast_plan(scenes, topic_en)
     except Exception as e:  # noqa
@@ -13048,7 +4238,7 @@ def pipeline():
     prov = "gemini" if VOICE_USED[0].startswith("gemini") else "edge"
     measured = round(word_count(script) / (total / 60), 1)
     if WPM_MIN <= measured <= WPM_MAX:  # only a normal full-length video teaches the speed
-        wpms[prov] = measured
+        wpms[f"{prov}@{VOICE_SPEED:.2f}"] = measured
     save_json(WPM_FILE, wpms)
 
     imgdir = WORK / "img"
@@ -13058,7 +4248,7 @@ def pipeline():
     except Exception as e:  # noqa
         log("cast refs failed:", type(e).__name__, str(e)[:120])
     failed, requested = make_visuals(scenes, imgdir)
-    abort_pct = float(os.environ.get("IMAGE_ABORT_PCT") or "0")  # 0 = the video is ALWAYS made; e.g. 35 = the old rule (cancel when more than 35% of the pictures are missing)
+    abort_pct = float(os.environ.get("IMAGE_ABORT_PCT") or "0")  # 0 = the video is ALWAYS made; e.g. 35 = cancel when more than 35% of the pictures are missing
     if failed:
         log(f"{failed}/{requested} pictures could not be made (quota): pictures of this video are used again. Image problems: {fail_summary()}")
         IMG_NOTE[0] = f"⚠️ {failed}/{requested} picture quota ki wajah se nayi nahi ban payi (purani pictures dobara use hui). Kal ke run mein limit reset hoti hai.\n"
@@ -13066,17 +4256,13 @@ def pipeline():
         raise RuntimeError(f"too many pictures missing ({failed}/{requested}); not publishing junk. "
                            f"Image problems: {fail_summary()}")
 
-    silent, sfx_events = build_video(scenes, WORK / "build", pal)
+    silent = build_video(scenes, WORK / "build")
     music = WORK / "music.wav"
     make_music(total, music, mood)
-    sfx = None
-    if SFX_ON:
-        sfx = WORK / "sfx.wav"
-        build_sfx_track(sfx_events, total, sfx)
     outdir = WORK / "out"
     outdir.mkdir()
     final = outdir / "video.mp4"
-    mux_final(silent, voice, music, sfx, final, max_mb=44 if UPLOAD_MODE == "telegram" else None)
+    mux_final(silent, voice, music, final, max_mb=44 if UPLOAD_MODE == "telegram" else None)
     log(f"final video {fmt_time(ffprobe_dur(final))}, {final.stat().st_size / 1e6:.1f} MB")
 
     any_img = next((sh["image"] for s in scenes for sh in s["shots"] if sh.get("image")), None)
@@ -13132,25 +4318,24 @@ def pipeline():
     fb_id = facebook_upload(final, meta)
 
     head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)}\nTopic: {topic_en}\n"
-            f"Awaaz: {VOICE_USED[0]}\nMusic mood: {mood}\n" + IMG_NOTE[0])
+            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nMusic mood: {mood}\n" + IMG_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
     if fb_id:
         head += "Facebook: unpublished video upload hui (Publishing Tools mein dekhein).\n"
     checklist = ("\nReview checklist:\n1) Shuru ke 15 second ka hook sach hai?\n2) Facts sahi hain?\n"
-                 "3) Awaaz aur subtitles theek hain?\n4) Upload ke time 'Altered/synthetic content' = Yes rakhein.\n"
+                 "3) Awaaz theek hai?\n4) Upload ke time 'Altered/synthetic content' = Yes rakhein.\n"
                  "5) Sab theek ho to Public karein.")
     notify(head + "\n".join(note) + checklist)
 
     if UPLOAD_MODE != "youtube":
         notify("TITLE:\n" + meta["title"] + "\n\nDESCRIPTION:\n" + meta["description"] + "\n\nTAGS:\n" + ", ".join(meta["tags"]))
-        ok = tg_send_file(Path(MASTER_NOTE[0]) if MASTER_NOTE[0] else final, "video", (meta["title"] + "\n" + DIRECTOR_REPORT[0]) if DIRECTOR_REPORT[0] else meta["title"])
+        ok = tg_send_file(Path(MASTER_NOTE[0]) if MASTER_NOTE[0] else final, "video", meta["title"])
         tg_send_file(thumb, "doc", "Thumbnail 1")
         if thumb_alt:
             tg_send_file(thumb_alt, "doc", "Thumbnail 2 (alag style)")
         try:
-            for f_, cap_ in zip(write_subtitles(scenes, outdir), ("Subtitles (SRT) - video par nahi dikhte, sirf editor ke liye", "Edit plan - kis time par kya laga hai")):
-                tg_send_file(f_, "doc", cap_)
+            tg_send_file(write_subtitles(scenes, outdir), "doc", "Subtitles (SRT) - video par nahi dikhte, sirf editor ke liye")
         except Exception as e:  # noqa
             log("subtitle file failed:", type(e).__name__, str(e)[:100])
         if thumb2:
@@ -13159,14 +4344,13 @@ def pipeline():
             notify("⚠️ Video Telegram par nahi ja saki (size/limit). GitHub Actions ke 'Artifacts' se download karein.")
 
     done["videos"].append({"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "topic_en": topic_en,
-                           "title_hi": meta["title"], "category": cat, "style": style[0], "theme": pal["name"],
+                           "title_hi": meta["title"], "category": cat, "style": style[0],
                            "mood": mood, "seconds": round(total), "voice": VOICE_USED[0][:20], "youtube_id": yt_id,
                            "facebook_id": fb_id})
     save_json(DONE_FILE, done)
     log("DONE")
 
 
-# --------------------------------------------------------------------------- check + selftest
 def check():
     res = []
 
@@ -13182,11 +4366,10 @@ def check():
 
     def sound():
         import numpy, scipy  # noqa
-        build_sfx_track([(0.1, "pop", 1.0), (0.4, "impact", 1.0), (0.8, "whoosh", 1.0)], 2.0, Path("check_sfx.wav"))
         make_music(6, Path("check_music.wav"), "wonder")
-        return "numpy+scipy ok, music+sfx synth ok"
+        return "numpy+scipy ok, music synth ok"
 
-    t("music+sfx", sound)
+    t("music", sound)
     t("gemini-text", lambda: gemini("Reply with the single word: ready", temperature=0)[0])
 
     def voice_check():
@@ -13232,202 +4415,335 @@ def check():
             return "token ok"
         t("youtube-token", ytc)
     lines = [("✅" if ok else "❌") + f" {n}: {m}" for n, ok, m in res]
-    notify("Health check v3 (" + UPLOAD_MODE + " mode)\n" + "\n".join(lines))
+    notify("Health check v4 (" + UPLOAD_MODE + " mode)\n" + "\n".join(lines))
     for f in ("check.mp3", "check.png", "check_voice.src", "check_sfx.wav", "check_music.wav"):
         Path(f).unlink(missing_ok=True)
-    must = {"ffmpeg", "hindi-shaping(raqm)", "fonts", "music+sfx", "gemini-text", "images(cloudflare)"}
+    must = {"ffmpeg", "hindi-shaping(raqm)", "fonts", "music", "gemini-text", "images(cloudflare)"}
     return all(ok for n, ok, _m in res if n in must)
 
 
 def selftest():
-    """Offline build test: fake pictures, fake voice. One scene of every type + both thumbnails."""
+    """Offline build test: fake voice (tone bursts with pauses), fake pictures. Checks voice timeline, plain video build, music and final mix."""
+    np = _np()
     t0 = WORK / "selftest"
     if t0.exists():
         shutil.rmtree(t0)
     t0.mkdir(parents=True)
-    pal = random.choice(PALETTES) if os.environ.get("PAL") is None else next(
-        p for p in PALETTES if p["name"] == os.environ["PAL"])
 
-    def art(path, kind, c1, c2, size=900):
-        im = Image.new("RGB", (size, size if size == 900 else int(size * 9 / 16)))
-        d = ImageDraw.Draw(im)
-        hh = im.height
-        for y in range(hh):
-            d.line([(0, y), (im.width, y)], fill=tuple(int(c1[k] + (c2[k] - c1[k]) * y / hh) for k in range(3)))
-        cx, cy, r = im.width * 0.62, hh * 0.5, hh * 0.28
-        if kind == "planet":
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(40, 120, 200))
-            d.ellipse([cx - r * 0.5, cy - r * 0.6, cx + r * 0.1, cy - r * 0.1], fill=(60, 170, 90))
-        elif kind == "rock":
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(190, 110, 70))
-            d.ellipse([cx - r * 0.3, cy - r * 0.4, cx + r * 0.1, cy], fill=(150, 80, 50))
-        elif kind == "moon":
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(200, 200, 205))
-            for dx, dy, rr in ((-0.4, -0.3, 0.25), (0.2, 0.1, 0.3), (-0.1, 0.5, 0.2)):
-                d.ellipse([cx + dx * r - rr * r, cy + dy * r - rr * r, cx + dx * r + rr * r, cy + dy * r + rr * r], fill=(160, 160, 168))
-        else:
-            d.polygon([(cx, cy - r), (cx + r, cy + r), (cx - r, cy + r)], fill=(240, 190, 40))
-        im.save(path)
-        return path
+    def fake_synth(text, out, tone=None):
+        sents = [s for s in re.split(r"(?<=[।?!\.])\s+", text) if s.strip()]
+        parts = [np.zeros(int(0.12 * SR), np.float32)]
+        for s in sents:
+            n = int(max(0.6, 0.30 * len(s.split())) * SR)
+            tt = np.arange(n) / SR
+            parts.append((0.4 * np.sin(2 * np.pi * (140 + 20 * np.sin(tt * 3)) * tt) * np.minimum(1, np.minimum(tt / 0.03, (n / SR - tt) / 0.03))).astype(np.float32))
+            parts.append(np.zeros(int(0.45 * SR), np.float32))
+        write_wav(out, np.concatenate(parts))
 
-    def items(specs):
-        return [{"label_hi": lab, "prompt_en": "x", "image": art(t0 / f"c_{lab}_{k}.png", kind, c1, c2)}
-                for k, (lab, kind, c1, c2) in enumerate(specs)]
+    texts = ["रात के ग्यारह बज रहे हैं। तभी बगल के कमरे से आवाज आती है। कमरे में कोई नहीं था। कोई भी नहीं।",
+             "अगले दिन पुलिस गाँव पहुँची। जांच में पता चला कि दरवाज़ा अंदर से बंद था। यही सबसे बड़ा सवाल था।",
+             "रिपोर्ट्स के मुताबिक उस साल चार लोग लापता हुए। आखिर उन्हें कौन ले गया? जवाब आज तक नहीं मिला।"]
+    scenes = [{"narration_hi": t, "type": "photo", "shots": []} for t in texts]
+    for post in (1.0, 1.25):
+        voice = make_voice(scenes, t0 / f"voice_{post}", synth=fake_synth, chunk_words=14, post_tempo=post)
+        total = ffprobe_dur(voice)
+        ssum = sum(sc["dur"] for sc in scenes)
+        assert abs(ssum - total) < 0.05, f"scene durations {ssum:.2f} do not add up to the voice {total:.2f}"
+        for sc in scenes:
+            assert sc["sent"][0][2] == 0 and abs(sc["sent"][-1][3] - sc["dur"]) < 0.05
+            assert all(b > a for _x, _y, a, b in sc["sent"]), "a sentence slot is empty"
+            assert len(sc["wt"]) == len(sc["narration_hi"].split())
+        log(f"voice test x{post}: {total:.1f}s, slots " + str([len(sc['sent']) for sc in scenes]))
+    # one fake picture per sentence
+    cols = [(200, 60, 60), (60, 160, 90), (60, 90, 200), (210, 170, 40)]
+    n = 0
+    for sc in scenes:
+        sc["shots"] = []
+        for k, (a, b, s0, s1) in enumerate(sc["sent"]):
+            p = t0 / f"img{n}.png"
+            im = Image.new("RGB", (1920, 1080), cols[n % 4])
+            dr = ImageDraw.Draw(im)
+            for q in range(0, 1920, 120):
+                dr.rectangle([q, 0, q + 40, 1080], fill=tuple(min(255, c + 40) for c in cols[n % 4]))
+            dr.ellipse([600 + 80 * n, 300, 1300 + 80 * n, 800], fill=(250, 250, 250))
+            im.save(p)
+            sc["shots"].append({"text_hi": " ".join(sc["narration_hi"].split()[a:b]), "prompt_en": "x", "image": p})
+            n += 1
+    scenes[1]["shots"][2]["image"] = scenes[1]["shots"][1]["image"]  # same picture twice in a row = one longer shot
+    silent = build_video(scenes, t0 / "build")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(silent), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    fr = np.frombuffer(r.stdout, np.uint8).reshape(-1, 90, 160).astype(np.float32)
+    dif = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2))
+    log(f"frames {len(fr)}, frame-to-frame change: median {np.median(dif):.2f}, biggest {dif.max():.2f}")
+    music = t0 / "music.wav"
+    make_music(total, music, "mystery")
+    final = t0 / "video.mp4"
+    mux_final(silent, voice, music, final)
+    vd, ad = ffprobe_dur(silent), total
+    assert abs(vd - ad) < 0.1, f"video {vd:.2f}s and voice {ad:.2f}s differ"
+    log(f"SELFTEST OK: {final} {ffprobe_dur(final):.1f}s (voice {total:.1f}s, video {vd:.1f}s) {final.stat().st_size / 1e6:.2f}MB, {n} sentence pictures")
 
-    def shots(parts):
-        out = []
-        for k, (txt, kind, c1, c2) in enumerate(parts):
-            out.append({"text_hi": txt, "prompt_en": "x", "image": art(t0 / f"s_{abs(hash(txt)) % 9999}_{k}.png", kind, c1, c2, 1920)})
+
+def _edge_rate():
+    """Edge TTS has a real speed setting: VOICE_SPEED 1.12 -> '+12%'. Nothing else about the voice is touched."""
+    return f"{int(round((VOICE_SPEED - 1.0) * 100)):+d}%"
+
+
+def align_cuts(sil, weights, total):
+    """One piece of narration was spoken in ONE go. Among the real pauses (silences) of that audio, find the ones that sit between the sentences.
+    weights = text length of every sentence; returns the middle of the pause between sentence k and k+1 (k = 0..n-2).
+    If there are not enough pauses, the cuts are placed in proportion to the text length."""
+    n = len(weights)
+    if n <= 1:
+        return []
+    tw = float(sum(weights))
+    exp = [total * w / tw for w in weights]
+
+    def proportional():
+        acc, out = 0.0, []
+        for k in range(n - 1):
+            acc += exp[k]
+            out.append(acc)
         return out
 
-    P, R, M = ("planet", (255, 220, 160), (255, 160, 120)), ("rock", (200, 230, 255), (120, 160, 230)), ("moon", (40, 50, 110), (20, 20, 60))
-    n1 = "क्या आप जानते हैं कि चाँद कैसे बना था? यह कहानी बहुत हैरान करने वाली है, आगे जानेंगे"
-    n3 = "अब ज़रा सोचिए, उस समय आसमान कितना डरावना दिखता होगा। हर तरफ आग और धुआँ ही धुआँ था"
-    n10 = "तो अब आप जान गए कि चाँद कैसे बना। और यह कहानी आज भी आसमान में चमक रही है"
-    sc = [
-        {"type": "photo", "tone": "suspense", "headline_hi": "", "narration_hi": n1,
-         "shots": shots([("क्या आप जानते हैं कि चाँद कैसे बना था?", "planet", (20, 30, 90), (120, 60, 160)),
-                         ("यह कहानी बहुत हैरान करने वाली है, आगे जानेंगे", "moon", (10, 10, 40), (60, 20, 90))])},
-        {"type": "photo", "tone": "serious", "headline_hi": "", "narration_hi": n3,
-         "items": [{"w": 1, "kind": "place", "text": "आसमान", "sub": "उस दौर का"}, {"w": 6, "kind": "year", "text": "४५० करोड़ साल पहले"},
-                   {"w": 9, "kind": "bubble", "text": "कितना डरावना!"}, {"w": 12, "kind": "note", "sub": "नासा रिपोर्ट, 2019",
-                    "text": "शुरुआती पृथ्वी पर हर तरफ पिघली हुई चट्टानों का समुद्र था और आसमान में धुआँ और राख भरी रहती थी। वैज्ञानिकों के अनुसार तब तापमान हज़ारों डिग्री तक पहुँच गया था।", "mark": "धुआँ राख"}],
-         "shots": shots([("अब ज़रा सोचिए, उस समय आसमान कितना डरावना दिखता होगा।", "rock", (255, 120, 40), (120, 20, 10)),
-                         ("हर तरफ आग और धुआँ ही धुआँ था", "planet", (90, 20, 10), (20, 5, 5))])},
-        {"type": "map", "tone": "calm", "headline_hi": "सफ़र", "grade": "natural",
-         "map": {"mode": "flat", "route": True, "pins": [{"label_hi": "अफ़्रीका", "lat": 5.0, "lon": 20.0}, {"label_hi": "भारत", "lat": 22.0, "lon": 79.0}]},
-         "narration_hi": "यह सफ़र अफ़्रीका से शुरू हुआ और धीरे-धीरे भारत तक पहुँचा"},
-        {"type": "map", "tone": "calm", "headline_hi": "", "grade": "natural",
-         "map": {"mode": "terrain", "route": True, "pins": [{"label_hi": "शरीफपुरा गाँव", "lat": 27.40, "lon": 79.62}, {"label_hi": "बिरपुर गाँव", "lat": 27.28, "lon": 79.50}],
-                 "regions": [{"label_hi": "फ़र्रुख़ाबाद", "lat": 27.45, "lon": 79.70}, {"label_hi": "मैनपुरी", "lat": 27.20, "lon": 79.35}]},
-         "narration_hi": "शरीफपुरा गाँव से बिरपुर गाँव की दूरी बस पंद्रह किलोमीटर है और बीच में दोनों जिलों की सीमा पड़ती है"},
-        {"type": "photo", "tone": "calm", "headline_hi": "", "narration_hi": n10,
-         "shots": shots([("तो अब आप जान गए कि चाँद कैसे बना।", "moon", (10, 20, 60), (40, 40, 110)),
-                         ("और यह कहानी आज भी आसमान में चमक रही है", "planet", (20, 30, 90), (60, 90, 160))])},
-    ]
-    sc[1]["shots"][0]["kf"] = [{"w": 3, "fx": 0.3, "fy": 0.4, "z": 1.7}, {"w": 7, "fx": 0.7, "fy": 0.35, "z": 1.5}]
-    body_en = ("Sumitra was confused briefly after her revival, and did not recognize people around. She did not say anything for about a day "
-               "and then began to say that she was Shiva and that she lived in Dibiyapur where she was murdered by her in-laws.")
-    ttl_en = "Claims of Reincarnation: An Empirical Study of Cases in India"
-    ov_scenes = [
-        {"type": "photo", "tone": "serious", "headline_hi": "", "narration_hi": "वैज्ञानिक इयान स्टीवेन्सन ने दिसंबर उन्नीस सौ चौरासी की इस घटना का अध्ययन किया और तीन महीने बाद रिपोर्ट छापी",
-         "items": [{"w": 1, "kind": "person", "text": "इयान स्टीवेन्सन", "entity_en": "Ian Stevenson", "sub": ""},
-                   {"w": 4, "kind": "year", "text": "दिसंबर १९८४", "year_num": 1984, "month": 12},
-                   {"w": 12, "kind": "stat", "text": "३ महीने"}],
-         "shots": shots([("वैज्ञानिक इयान स्टीवेन्सन ने दिसंबर उन्नीस सौ चौरासी की इस घटना का अध्ययन किया", "rock", (150, 110, 70), (40, 20, 10)),
-                         ("और तीन महीने बाद रिपोर्ट छापी", "planet", (90, 120, 150), (20, 30, 50))])},
-        {"type": "photo", "tone": "suspense", "headline_hi": "", "narration_hi": "गाँव वालों ने कहा कि वह घर के काम नहीं कर रही थी, न खाना, न पानी, न सफ़ाई, यह बिल्कुल गलत था",
-         "items": [{"w": 1, "kind": "bubble", "text": "मुझे कुछ याद नहीं", "side": "left"},
-                   {"w": 8, "kind": "verdict", "text": "", "circles": [{"query_en": "cooking", "mark": "cross", "label": "खाना"}, {"query_en": "water", "mark": "cross", "label": "पानी"},
-                                                                       {"query_en": "cleaning", "mark": "tick", "label": "सफ़ाई"}]}],
-         "shots": shots([("गाँव वालों ने कहा कि वह घर के काम नहीं कर रही थी, न खाना, न पानी, न सफ़ाई", "moon", (120, 60, 40), (30, 10, 10)),
-                         ("यह बिल्कुल गलत था", "planet", (60, 60, 140), (10, 10, 40))])},
-    ]
-    for k_, st_ in enumerate(SRC_STYLES):
-        ov_scenes.append({"type": "photo", "tone": "calm", "headline_hi": "", "narration_hi": "इस बात का स्रोत यह रिपोर्ट है, जो बताती है कि वह लगभग एक दिन तक कुछ नहीं बोली और फिर बोलने लगी",
-                          "items": [{"w": 3, "kind": "note", "text": body_en, "sub": ttl_en, "dom": "peoplesreview.com", "mark": "did not say anything for about a day", "style": st_}],
-                          "shots": shots([("इस बात का स्रोत यह रिपोर्ट है, जो बताती है कि वह लगभग एक दिन तक कुछ नहीं बोली और फिर बोलने लगी", ("rock", "planet", "moon", "rock")[k_ % 4], (90 + 20 * k_, 100, 120), (20, 30, 40))])})
-    gear = Image.new("RGBA", (500, 500), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(gear)
-    gd.ellipse([60, 60, 440, 440], fill=(200, 60, 50, 255))
-    gd.ellipse([170, 170, 330, 330], fill=(255, 240, 200, 255))
-    ov_scenes.append({"type": "photo", "tone": "calm", "headline_hi": "", "narration_hi": "ज्वालामुखी का मुख यानी क्रेटर ऐसा दिखता है और यह उत्तर प्रदेश से दूर है, ऐसा माना जाता है कि यह बहुत पुराना है",
-                      "items": [{"w": 2, "kind": "explain", "text": "ज्वालामुखी का मुख", "png_img": png_sticker(gear, 520), "anim": "drop"},
-                                {"w": 11, "kind": "stat", "text": "उत्तर प्रदेश", "tone": "place"},
-                                {"w": 14, "kind": "note", "text": "", "sub": "Britannica - Volcano", "dom": "britannica.com", "ref": True, "style": "banner"},
-                                {"w": 0, "kind": "srclist", "text": "Wikipedia - Volcano|en.wikipedia.org\nBritannica - Volcano|britannica.com", "at_end": True}],
-                      "shots": shots([("ज्वालामुखी का मुख यानी क्रेटर ऐसा दिखता है और यह उत्तर प्रदेश से दूर है, ऐसा माना जाता है कि यह बहुत पुराना है", "rock", (150, 90, 60), (40, 20, 10))])})
-    lion_ = clean_cutout(Path("/home/claude/cut_src_test.png")) if Path("/home/claude/cut_src_test.png").exists() else None
-    if lion_ is None:
-        lion_ = Image.new("RGBA", (500, 360), (0, 0, 0, 0))
-        ImageDraw.Draw(lion_).ellipse([40, 90, 440, 300], fill=(190, 140, 80, 255))
-        ImageDraw.Draw(lion_).ellipse([330, 40, 470, 170], fill=(175, 120, 60, 255))
-    for verb_, dir_, pos_ in (("run", "right", "rock"), ("approach", "toward", "moon")):
-        ov_scenes.append({"type": "photo", "tone": "suspense", "headline_hi": "", "narration_hi": "शेर दौड़ता हुआ तालाब की तरफ गया और फिर पानी पीने लगा, आसपास सब कुछ शांत था",
-                          "items": [{"w": 0, "kind": "action", "text": "", "query_en": "lion", "pose": "lion running", "verb": verb_, "dir": dir_, "span": ACTION_SPAN[verb_], "png_img": png_sticker(lion_, 560)}],
-                          "shots": shots([("शेर दौड़ता हुआ तालाब की तरफ गया और फिर पानी पीने लगा, आसपास सब कुछ शांत था", pos_, (60, 110, 120), (10, 30, 40))])})
-    feat_img = Image.new("RGBA", (560, 420), (0, 0, 0, 0))
-    fd_ = ImageDraw.Draw(feat_img)
-    fd_.ellipse([40, 120, 420, 340], fill=(190, 140, 80, 255))
-    fd_.ellipse([360, 70, 520, 230], fill=(175, 120, 60, 255))
-    fd_.polygon([(470, 190), (500, 230), (450, 220)], fill=(255, 255, 255, 255))
-    feat_st = png_sticker(feat_img, 620)
-    feats_ = [{"label": "तेज़ दाँत", "part_en": "teeth", "x": 0.86, "y": 0.42}, {"label": "मज़बूत पंजे", "part_en": "claws", "x": 0.3, "y": 0.8}, {"label": "घना अयाल", "part_en": "mane", "x": 0.75, "y": 0.25}]
-    for f_ in feats_:
-        r_ = int(0.16 * max(feat_st.size))
-        c_ = Image.new("RGB", (2 * r_, 2 * r_), (24, 26, 32))
-        bx_ = (int(f_["x"] * feat_st.width - r_), int(f_["y"] * feat_st.height - r_))
-        cr_ = feat_st.crop((bx_[0], bx_[1], bx_[0] + 2 * r_, bx_[1] + 2 * r_))
-        c_.paste(cr_, (0, 0), cr_)
-        f_["crop"] = c_
-    ov_scenes.append({"type": "photo", "tone": "calm", "headline_hi": "", "narration_hi": "गुजरात के अहमदाबाद में सुमित्रा का जन्म हुआ, शेर के तेज़ दाँत, मज़बूत पंजे और घना अयाल उसकी पहचान हैं, यह बात सन उन्नीस सौ चौरासी की है",
-                      "items": [{"w": 2, "kind": "place", "text": "अहमदाबाद", "sub": "गुजरात"}, {"w": 4, "kind": "name", "text": "सुमित्रा", "sub": "लड़की"},
-                                {"w": 8, "kind": "feature", "text": "", "query_en": "lion", "features": feats_, "png_img": feat_st, "span": 6.0},
-                                {"w": 22, "kind": "year", "text": "उन्नीस सौ चौरासी"}],
-                      "shots": shots([("गुजरात के अहमदाबाद में सुमित्रा का जन्म हुआ, शेर के तेज़ दाँत, मज़बूत पंजे और घना अयाल उसकी पहचान हैं, यह बात सन उन्नीस सौ चौरासी की है", "rock", (150, 110, 70), (40, 20, 10))])})
-    ba_path = t0 / "ba_after.png"
-    art(ba_path, "planet", (60, 150, 90), (10, 50, 30), 1920)
-    TN = "यह शेर तीस मीटर ऊँची चट्टान पर खड़ा था, आखिर ऐसा क्यों, ध्यान से देखिए, यह सबसे बड़ा राज़ है"
-    def tech_scene(kind_items, k_, nar=TN, tone="calm"):
-        return {"type": "photo", "tone": tone, "headline_hi": "", "narration_hi": nar, "items": kind_items,
-                "shots": shots([(nar, ("rock", "planet", "moon")[k_ % 3], (110 + 15 * k_, 100, 120 - 8 * k_), (25, 30, 45))])}
-    tech_scenes = [
-        tech_scene([{"w": 3, "kind": "measure", "text": "३० मीटर", "orient": "h", "sub": "चट्टान की ऊँचाई"}], 0),
-        tech_scene([{"w": 3, "kind": "measure", "text": "३० मीटर", "orient": "v", "sub": "ऊँचाई"}], 1),
-        tech_scene([{"w": 6, "kind": "qmark", "text": ""}], 2),
-        tech_scene([{"w": 9, "kind": "lens", "text": "", "fx": 0.5, "fy": 0.5}], 3),
-        tech_scene([{"w": 1, "kind": "beforeafter", "text": "", "img2": Image.open(ba_path).convert("RGB"), "label_a": "पहले", "label_b": "बाद में", "span": 5.0}], 4),
-        tech_scene([{"w": 1, "kind": "compare", "text": "", "a_hi": "शेर", "b_hi": "बाघ", "span": 5.6,
-                     "rows": [{"label_hi": "वज़न", "a_hi": "१९० किलो", "b_hi": "२५० किलो", "na": 190, "nb": 250}, {"label_hi": "ऊँचाई", "a_hi": "१ मीटर", "b_hi": "१.१ मीटर", "na": 1.0, "nb": 1.1}]}], 5),
-        tech_scene([{"w": 3, "kind": "mark", "text": "यही", "shape": "circle"}], 6),
-        tech_scene([{"w": 5, "kind": "mark", "text": "ये चट्टान", "shape": "arrow"}, {"w": 11, "kind": "mark", "text": "", "shape": "underline"}], 7),
-        tech_scene([{"w": 1, "kind": "chart", "text": "", "title": "शेरों की गिनती", "type": "bar", "ci": 0, "span": 5.6,
-                     "pts": [{"label": "२०१०", "v": 411, "show": "४११"}, {"label": "२०१५", "v": 523, "show": "५२३"}, {"label": "२०२०", "v": 674, "show": "६७४"}, {"label": "२०२५", "v": 891, "show": "८९१"}]}], 8),
-        tech_scene([{"w": 1, "kind": "chart", "text": "", "title": "गिनती", "type": "line", "ci": 2, "span": 5.6,
-                     "pts": [{"label": "२०१०", "v": 411, "show": "४११"}, {"label": "२०१५", "v": 523, "show": "५२३"}, {"label": "२०२०", "v": 674, "show": "६७४"}]}], 9),
-        tech_scene([{"w": 1, "kind": "tline", "text": "", "ci": 1, "span": 6.2,
-                     "events": [{"when": "१९०७", "what": "पहली गिनती"}, {"when": "१९६५", "what": "अभयारण्य बना"}, {"when": "२०१५", "what": "५२३ शेर"}, {"when": "२०२०", "what": "६७४ शेर"}]}], 10),
-        tech_scene([{"w": 2, "kind": "hl", "text": "सबसे बड़ा राज़", "ci": 0}], 11),
-        tech_scene([{"w": 2, "kind": "hl", "text": "शेर बचेंगे", "ci": 1}, {"w": 12, "kind": "qmark", "text": ""}], 12),
-    ]
-    if os.environ.get("SELFTEST_TECH"):
-        ov_scenes = tech_scenes
+    M = len(sil)
+    if M < n - 1:
+        return proportional()
+    INF = 1e9
+    dp = [[INF] * M for _ in range(n - 1)]
+    bk = [[-1] * M for _ in range(n - 1)]
+    mid = [(a + b) / 2 for a, b in sil]
+    for j in range(M):
+        dp[0][j] = abs(mid[j] - exp[0]) / (exp[0] + 0.8) - 0.4 * min(sil[j][1] - sil[j][0], 0.8)
+    for k in range(1, n - 1):
+        for j in range(M):
+            bestc, bestp = INF, -1
+            for jp in range(j):
+                if dp[k - 1][jp] >= INF:
+                    continue
+                c = dp[k - 1][jp] + abs((mid[j] - mid[jp]) - exp[k]) / (exp[k] + 0.8)
+                if c < bestc:
+                    bestc, bestp = c, jp
+            if bestp >= 0:
+                dp[k][j] = bestc - 0.4 * min(sil[j][1] - sil[j][0], 0.8)
+                bk[k][j] = bestp
+    best, bj = INF, -1
+    for j in range(M):
+        if dp[n - 2][j] < INF:
+            c = dp[n - 2][j] + abs((total - mid[j]) - exp[n - 1]) / (exp[n - 1] + 0.8)
+            if c < best:
+                best, bj = c, j
+    if bj < 0:
+        return proportional()
+    pick = [bj]
+    for k in range(n - 2, 0, -1):
+        pick.append(bk[k][pick[-1]])
+    pick.reverse()
+    return [mid[j] for j in pick]
+
+
+def _voice_chunks(sents, chunk_words):
+    """Groups of WHOLE sentences (never a sentence cut in two) of about chunk_words words."""
+    chunks, cur, n = [], [], 0
+    for k, st in enumerate(sents):
+        w = len(st[3].split())
+        if cur and n + w > chunk_words:
+            chunks.append(cur)
+            cur, n = [], 0
+        cur.append(k)
+        n += w
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _shot_slots(sc):
+    """[(shot, start, end)] inside the scene: one shot per spoken sentence, exactly in that sentence's time slot."""
+    shots = list(sc.get("shots") or [])
+    sent = sc.get("sent") or []
+    dur = sc["dur"]
+    if shots and len(shots) == len(sent):
+        return [(sh, s0, s1) for sh, (_a, _b, s0, s1) in zip(shots, sent)]
+    nw = max(1, len(sc["narration_hi"].split()))
+    wt = sc.get("wt")
+    starts, acc = [], 0
+    for sh in shots:
+        starts.append(acc)
+        acc += max(1, len(str(sh.get("text_hi") or "").split()))
+    out = []
+    for k, sh in enumerate(shots):
+        w0 = min(nw - 1, int(round(starts[k] * nw / max(1, acc))))
+        t0 = 0.0 if k == 0 else (wt[w0][0] if wt and w0 < len(wt) else dur * w0 / nw)
+        out.append([sh, t0, dur])
+    for k in range(len(out) - 1):
+        out[k][2] = out[k + 1][1]
+    return [tuple(x) for x in out]
+
+
+TRANSITION_SEC = float(os.environ.get("TRANSITION_SEC") or "0.9")  # length of the camera-move transition between two pictures (0 = hard cut)
+
+
+_COLOR = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+
+
+_FIT = {}
+
+
+def _smooth(x, a, b):
+    t = min(1.0, max(0.0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
+def _prep_still(path, tdir):
+    """Every still is cropped to the video size ONCE, so the shot itself and its transition frames are made from exactly the same pixels."""
+    key = str(path)
+    if key not in _FIT:
+        out = tdir / f"fit_{len(_FIT):04d}.png"
+        ImageOps.fit(Image.open(path).convert("RGB"), (W, H), Image.LANCZOS).save(out)
+        _FIT[key] = out
+    return _FIT[key]
+
+
+def _clip_frames(path, start, n):
+    np = _np()
+    d = ffprobe_dur(path) or 1.0
+    ss = start % d if d > 0.6 else 0.0
+    vf = f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:in_color_matrix=auto,crop={W}:{H},setsar=1,format=rgb24"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", str(path), "-an", "-vf", vf,
+                        "-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+    k = len(r.stdout) // (W * H * 3)
+    if k == 0:
+        raise RuntimeError("clip frames could not be read")
+    arr = np.frombuffer(r.stdout[:k * W * H * 3], np.uint8).reshape(k, H, W, 3)
+    fr = [Image.fromarray(a) for a in arr]
+    while len(fr) < n:
+        fr.append(fr[-1])
+    return fr[:n]
+
+
+def _to_img(a):
+    np = _np()
+    return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
+
+
+def _zoom_blur(im, s, b):
+    """The camera rushes into the picture: scale s with a blur that streaks away from the centre (b = 0..1)."""
+    np = _np()
+    M = 1 if b < 0.02 else 4 + int(8 * b)
+    scales = [s] if M == 1 else [s * (1 + 0.45 * b * (2 * j / (M - 1) - 1)) for j in range(M)]
+    acc = np.zeros((H, W, 3), np.float32)
+    for f in scales:
+        f = max(1.0, f)
+        bw, bh = W / f, H / f
+        acc += np.asarray(im.resize((W, H), Image.BILINEAR, box=((W - bw) / 2, (H - bh) / 2, (W + bw) / 2, (H + bh) / 2)), np.float32)
+    out = _to_img(acc / len(scales))
+    return out.filter(ImageFilter.GaussianBlur(0.6 + 3.2 * b)) if b >= 0.02 else out
+
+
+def _mirror(im, axis):
+    """The picture with mirrored copies next to it, so a fast pan never runs out of picture (under the motion blur the mirror cannot be seen)."""
+    if axis == 0:
+        c = Image.new("RGB", (W * 3, H))
+        fl = ImageOps.mirror(im)
+        c.paste(fl, (0, 0)); c.paste(im, (W, 0)); c.paste(fl, (2 * W, 0))
     else:
-        ov_scenes = ov_scenes + tech_scenes
-    sc[-1:-1] = ov_scenes
-    if os.environ.get("SELFTEST_TECH"):
-        sc = [sc[0]] + ov_scenes + sc[-1:]
-    elif os.environ.get("SELFTEST_SCENES"):
-        sc = sc[:int(os.environ["SELFTEST_SCENES"])] + sc[-1:]
+        c = Image.new("RGB", (W, H * 3))
+        fl = ImageOps.flip(im)
+        c.paste(fl, (0, 0)); c.paste(im, (0, H)); c.paste(fl, (0, 2 * H))
+    return c
 
-    for k, sc_ in enumerate(sc):
-        sc_["grade"] = GRADES[k % 6]
-        sc_["transition"] = ["", "zoom", "whip", "wipe", "flash", "cut"][k % 6]
-        for sh_ in sc_.get("shots", []):
-            sh_["label_hi"] = "चाँद का राज़"
 
-    def fake_tts(text, out, tone=None):
-        d = max(3.0, len(text.split()) * 0.42)
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=190:duration={d}", "-af", "volume=0.4", "-f", "wav", out])
+def _pan_blur(canvas, axis, off, blur):
+    """The camera whips sideways (axis 0) or tilts (axis 1) by off pixels; blur = length in pixels of the motion blur along the move."""
+    np = _np()
+    L = int(blur) | 1
+    r = L // 2 if L > 3 else 0
+    if axis == 0:
+        x0 = W + off - r
+        wide = canvas.resize((W + 2 * r, H), Image.BILINEAR, box=(x0, 0, x0 + W + 2 * r, H))
+    else:
+        y0 = H + off - r
+        wide = canvas.resize((W, H + 2 * r), Image.BILINEAR, box=(0, y0, W, y0 + H + 2 * r))
+    if r == 0:
+        return wide
+    a = np.asarray(wide, np.float64)
+    ax = 1 if axis == 0 else 0  # numpy axis of the move: columns for a sideways whip, rows for a tilt
+    shp = list(a.shape)
+    shp[ax] = 1
+    c = np.concatenate([np.zeros(shp), np.cumsum(a, axis=ax)], axis=ax)
+    n_out = (W if axis == 0 else H)
+    hi = np.take(c, range(L, L + n_out), axis=ax)
+    lo = np.take(c, range(0, n_out), axis=ax)
+    return _to_img(((hi - lo) / L).astype(np.float32))
 
-    voice = make_voice(sc, t0 / "voice", synth=fake_tts)
-    total = ffprobe_dur(voice)
-    silent, ev = build_video(sc, t0 / "build", pal)
-    music = t0 / "music.wav"
-    mood = os.environ.get("MOOD", random.choice(MOOD_NAMES))
-    make_music(total, music, mood)
-    sfx = t0 / "sfx.wav"
-    build_sfx_track(ev, total, sfx)
-    final = t0 / "final.mp4"
-    mux_final(silent, voice, music, sfx if SFX_ON else None, final)
-    hero = t0 / "hero.png"
-    art(hero, "planet", (255, 130, 40), (60, 10, 20), 1920)
-    other = t0 / "other.png"
-    art(other, "planet", (40, 120, 255), (10, 20, 80), 1920)
-    make_thumb_hero(hero, "पृथ्वी का जन्म कैसे हुआ", "4 अरब साल पहले...", "रहस्य", t0 / "thumb1.jpg")
-    make_thumb_split(hero, other, "पृथ्वी तब और अब", "तब", "अब", t0 / "thumb2.jpg")
-    log(f"SELFTEST OK ({pal['name']}, mood {mood}): {final} {ffprobe_dur(final):.1f}s (voice {total:.1f}s) "
-        f"{final.stat().st_size / 1e6:.1f}MB, {len(ev)} sound effects")
+
+def _transition_frame(kind, A, B, p, cvA, cvB):
+    """One frame of the transition (p = 0..1). A leaves with an accelerating camera move, B arrives from the same move and settles.
+    Around the middle both pictures are heavily motion-blurred, and there they melt into each other, so no cut can be seen."""
+    np = _np()
+    b = math.sin(math.pi * p) ** 1.6                       # blur: none at the very start and end, strongest in the middle
+    al = _smooth(p, 0.40, 0.60)                            # how much of B is visible
+    uA = min(1.0, p / 0.65) ** 2.2                         # A's move: slow start, fast end
+    rB = (1.0 - min(1.0, max(0.0, (p - 0.35) / 0.65))) ** 2.2   # B's move still to do: fast at first, settles to 0
+    fa = fb = None
+    if al < 1.0:
+        if kind == "push":
+            fa = _zoom_blur(A, 1.0 + 1.15 * uA, b)
+        else:
+            axis, sg = (0, 1) if kind == "pan_r" else (0, -1) if kind == "pan_l" else (1, 1) if kind == "rise_up" else (1, -1)
+            d = W if axis == 0 else H
+            fa = _pan_blur(cvA, axis, sg * 0.75 * d * uA, 0.40 * d * b)
+    if al > 0.0:
+        if kind == "push":
+            fb = _zoom_blur(B, 1.0 + 0.9 * rB, b)
+        else:
+            axis, sg = (0, 1) if kind == "pan_r" else (0, -1) if kind == "pan_l" else (1, 1) if kind == "rise_up" else (1, -1)
+            d = W if axis == 0 else H
+            fb = _pan_blur(cvB, axis, -sg * 0.75 * d * rB, 0.40 * d * b)
+    if fb is None:
+        return fa
+    if fa is None:
+        return fb
+    return _to_img((1 - al) * np.asarray(fa, np.float32) + al * np.asarray(fb, np.float32))
+
+
+def _render_transition(job):
+    kind, A, B, n, out = job["kind"], job["A"], job["B"], job["n"], job["out"]
+    axis = 0 if kind in ("pan_r", "pan_l") else 1
+    fa = [Image.open(A[1]).convert("RGB")] * n if A[0] == "still" else _clip_frames(A[1], A[2], n)
+    fb = [Image.open(B[1]).convert("RGB")] * n if B[0] == "still" else _clip_frames(B[1], 0.0, n)
+    cva = _mirror(fa[0], axis) if (kind != "push" and A[0] == "still") else None
+    cvb = _mirror(fb[0], axis) if (kind != "push" and B[0] == "still") else None
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+           "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+           "-r", str(FPS), "-pix_fmt", "yuv420p", "-video_track_timescale", "90000"] + _COLOR + [str(out)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    try:
+        for i in range(n):
+            ca = cva if cva is not None else (_mirror(fa[i], axis) if kind != "push" else None)
+            cb = cvb if cvb is not None else (_mirror(fb[i], axis) if kind != "push" else None)
+            proc.stdin.write(_transition_frame(kind, fa[i], fb[i], (i + 0.5) / n, ca, cb).tobytes())
+        proc.stdin.close()
+    except Exception:
+        proc.kill()
+        raise
+    if proc.wait() != 0:
+        raise RuntimeError("transition encode failed")
+
+
+def _encode_segment(seg, n, out):
+    """The still / clip part of a shot between its two transitions."""
+    tail = ["-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(FPS), "-pix_fmt", "yuv420p",
+            "-video_track_timescale", "90000"] + _COLOR + [str(out)]
+    cm = "scale=out_color_matrix=bt709:out_range=tv"
+    if seg["clip"]:
+        d = ffprobe_dur(seg["clip"]) or 1.0
+        ss = seg["clip_off"] % d if d > 0.6 else 0.0
+        vf = f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:in_color_matrix=auto,crop={W}:{H},setsar=1,{cm},format=yuv420p"
+        cmd = ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", seg["clip"], "-an", "-vf", vf]
+    else:
+        cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(FPS), "-i", seg["img"], "-vf", f"setsar=1,{cm},format=yuv420p"]
+    run(cmd + tail)
 
 
 if __name__ == "__main__":
