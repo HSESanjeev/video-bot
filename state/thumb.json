@@ -2,6 +2,7 @@
  "layout": "side",
  "accent": 0,
  "styles": [
-  "hero_right"
+  "hero_right",
+  "banner_zoom"
  ]
 }
