@@ -3708,6 +3708,49 @@ def _srt_t(t):
     return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round((t % 1) * 1000)) % 1000:03d}"
 
 
+def make_explainer(script, topic_en, outdir):
+    """Alag explainer.html: timeline + key numbers + steps. Video ko nahi chhoota."""
+    import html as _h
+    narr = " ".join(sc["narration_hi"] for sc in script["scenes"])[:6000]
+    out = gemini_json_opt(f"""Hindi story narration (topic: {topic_en}):
+{narr}
+
+Use ONLY the facts in this narration to build JSON (invent nothing; if not available use an empty list):
+{{"timeline": [{{"date": "year / date", "place": "place", "event": "one short Hindi line"}}],
+ "numbers": [{{"value": "the number", "label": "meaning in Hindi"}}],
+ "steps": ["4-6 short Hindi steps: how it all happened"]}}
+timeline 5-10 events, numbers 2-5.""", 0.2)
+    e = lambda x: _h.escape(str(x or ""))
+    body = []
+    if out.get("numbers"):
+        body.append('<div class="nums">' + "".join(
+            f'<div class="n"><b>{e(n.get("value"))}</b><span>{e(n.get("label"))}</span></div>' for n in out["numbers"][:5]) + "</div>")
+    if out.get("timeline"):
+        body.append("<h2>टाइमलाइन</h2>" + "".join(
+            f'<div class="ev"><div class="d">{e(t.get("date"))}<small>{e(t.get("place"))}</small></div><p>{e(t.get("event"))}</p></div>'
+            for t in out["timeline"][:10]))
+    if out.get("steps"):
+        body.append("<h2>ये कैसे हुआ</h2><ol>" + "".join(f"<li>{e(s)}</li>" for s in out["steps"][:6]) + "</ol>")
+    if not body:
+        raise RuntimeError("explainer: no data")
+    page = """<!doctype html><html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>__T__</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1f;--card:#f2f3f7;--ac:#d6182a}
+@media(prefers-color-scheme:dark){:root{--bg:#0e0f14;--fg:#eee;--card:#1b1d27;--ac:#ff5a66}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,"Noto Sans Devanagari",sans-serif;max-width:640px;margin:auto}
+h1{font-size:22px}h2{margin-top:28px;border-left:5px solid var(--ac);padding-left:10px}
+.nums{display:flex;flex-wrap:wrap;gap:10px}.n{flex:1 1 140px;background:var(--card);border-radius:12px;padding:14px;text-align:center}
+.n b{display:block;font-size:26px;color:var(--ac)}.n span{font-size:13px}
+.ev{display:flex;gap:12px;margin:10px 0;background:var(--card);border-radius:12px;padding:12px}
+.d{min-width:92px;font-weight:700;color:var(--ac)}.d small{display:block;color:var(--fg);opacity:.7;font-weight:400}
+.ev p{margin:0}li{margin:8px 0}
+</style></head><body><h1>__T__</h1>__B__</body></html>"""
+    p = Path(outdir) / "explainer.html"
+    p.write_text(page.replace("__T__", e(script.get("title_hi"))).replace("__B__", "".join(body)), encoding="utf-8")
+    return p
+
+
 def write_subtitles(scenes, outdir):
     """Subtitle file (NOT burned into the video), only for an editor / for uploading as captions."""
     srt, t0, n = [], 0.0, 0
@@ -4304,6 +4347,11 @@ def pipeline():
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
     meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    explainer = None
+    try:
+        explainer = make_explainer(script, topic_en, outdir)
+    except Exception as e:  # noqa
+        log("explainer skipped:", type(e).__name__, str(e)[:100])
 
     note = []
     if not facts:
@@ -4338,6 +4386,8 @@ def pipeline():
             tg_send_file(write_subtitles(scenes, outdir), "doc", "Subtitles (SRT) - video par nahi dikhte, sirf editor ke liye")
         except Exception as e:  # noqa
             log("subtitle file failed:", type(e).__name__, str(e)[:100])
+        if explainer:
+            tg_send_file(explainer, "doc", "Explainer (timeline/numbers/steps) - community post ya website ke liye")
         if thumb2:
             tg_send_file(thumb2, "doc", "Thumbnail 2 (then/now)")
         if not ok:
