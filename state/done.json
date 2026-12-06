@@ -980,6 +980,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-06T12:04:23+00:00",
+   "topic_en": "The Case of John A. Bennett: The Dark Story Behind the US Military's Last Execution (1961)",
+   "title_hi": "अमेरिकी सेना की आखिरी फांसी: जॉन बेनेट का सच",
+   "category": "trending",
+   "style": "sawaal",
+   "mood": "tense",
+   "seconds": 58,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
