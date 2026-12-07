@@ -98,7 +98,9 @@ jobs:
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
           VOICE_SPEED: ${{ vars.VOICE_SPEED || '1.0' }}
-          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '0.9' }}   # length (seconds) of the camera-move transition between two pictures; 0 = plain cut
+          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '1.8' }}   # length (seconds) of the transition between two pictures (10 different zoom effects are used); 0 = plain cut
+          SLOW_PUSH: ${{ vars.SLOW_PUSH || '0.035' }}   # very slow camera push-in on every picture, never stops during transitions; 0 = pictures stay still
+          TRANSITION_DEPTH: ${{ vars.TRANSITION_DEPTH || '80' }}   # the next picture starts as a dot of 1/this of the frame (bigger = smaller dot)
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
           UPLOAD_MODE: ${{ vars.UPLOAD_MODE || 'telegram' }}
