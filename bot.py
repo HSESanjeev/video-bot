@@ -3,7 +3,7 @@
 Hindi true-story video bot: every video is made on a story that is trending in India right now (real, documented cases).
 
 Flow:  topic -> research -> script -> Hindi voice (natural, no effects) -> one picture / clip per spoken sentence
-       -> plain video (the camera keeps moving from one picture into the next) + music -> thumbnail -> Telegram / YouTube
+       -> plain video (10 different seamless zoom transitions from each picture into the next) + music -> thumbnail -> Telegram / YouTube
 
 Modes:
   python bot.py              full run (one video)
@@ -11,8 +11,8 @@ Modes:
   python bot.py --voices     send short samples of the available voices to Telegram
   python bot.py --selftest   offline build test (no internet, fake art, fake voice)
 
-The video has only ONE editing technique: the seamless camera-move transition between two pictures (push-in / whip-pan / tilt with motion blur).
-No overlays, labels, source cards, maps, colour grades, film effects, sound effects or burned-in subtitles. Only pictures / stock clips that match the spoken sentence, the voice and quiet music.
+The video has only ONE editing technique: the seamless transition between two pictures: 10 different zoom effects, the next picture always fades in small and grows out of the first one (no blur, no cut).
+No overlays, labels, source cards, maps, colour grades, film effects, sound effects or burned-in subtitles. Every still picture is in very slow motion all the time (a slow push-in, SLOW_PUSH). Only pictures / stock clips that match the spoken sentence, the voice and quiet music.
 The voice is the plain TTS voice: no equaliser, compressor, echo, loudness processing. Only its SPEED is set (variable VOICE_SPEED).
 """
 import asyncio
@@ -2966,9 +2966,10 @@ def empty_side(img):
     return side
 
 
-def build_video(scenes, tdir):
-    """One picture / clip per spoken sentence. Between two different pictures the camera keeps moving (push-in, whip-pan or tilt with motion blur) and the
-    next picture arrives out of the same move, so the change never looks like a cut. A picture that stays for several sentences is ONE shot."""
+def build_video(scenes, tdir, kinds=None):
+    """One picture / clip per spoken sentence. Between two different pictures one of 10 seamless zoom transitions is used (never the same one twice
+    in a row, the natural looking ones more often, every one a little different in length): the next picture grows out of a dot, so the change never
+    looks like a cut. Every still picture is in very slow motion all the time, also during the transitions. A picture that stays for several sentences is ONE shot."""
     _np()
     tdir.mkdir(parents=True, exist_ok=True)
     segs, T = [], 0.0
@@ -2986,7 +2987,7 @@ def build_video(scenes, tdir):
         raise RuntimeError("no picture for the first shot of the video")
     for s in segs:
         if not s["clip"]:
-            s["img"] = str(_prep_still(s["img"], tdir))
+            s["img"], s["focus"] = _prep_still(s["img"], tdir)
     N = int(round(T * FPS))
     fb, prev = [], 0
     for s in segs[:-1]:  # frame number of every boundary between two shots
@@ -2996,28 +2997,33 @@ def build_video(scenes, tdir):
     if fb and fb[-1] > N - 6:
         fb = [min(f, N - 6 * (len(fb) - i)) for i, f in enumerate(fb)]
     bounds = [0] + fb + [N]
-    half = int(round(TRANSITION_SEC * FPS / 2))
-    hf = []  # half length (frames) of the transition at every boundary: never more than a third of the shorter neighbouring shot
+    rnd = random.Random()
+    hf = []  # half length (frames) of the transition at every boundary: a little different every time, never more than a third of the shorter neighbouring shot
     for k in range(len(fb)):
         lenA, lenB = bounds[k + 1] - bounds[k], bounds[k + 2] - bounds[k + 1]
+        half = int(round(TRANSITION_SEC * FPS / 2 * rnd.uniform(0.75, 1.25)))
         hf.append(max(0, min(half, int(0.33 * min(lenA, lenB)))))
-    kinds, last = ["push", "pan_r", "pan_l", "rise_up", "rise_down"], ""
-    rnd = random.Random(7)
+    used = []
     body, trans = [], []
     for k, s in enumerate(segs):
         a = bounds[k] + (hf[k - 1] if k > 0 else 0)          # first frame of the shot's own part
         b = bounds[k + 1] - (hf[k] if k < len(fb) else 0)    # frame after its last
-        origin = bounds[k] - (hf[k - 1] if k > 0 else 0)     # frame where this shot's clip time 0 is
+        origin = bounds[k] - (hf[k - 1] if k > 0 else 0)     # frame where this shot's own time 0 is
         s["clip_off"] = (a - origin) / FPS
         s["origin"] = origin
         body.append((s, b - a, tdir / f"shot_{k:04d}.mp4"))
         if k < len(fb) and hf[k] > 0:
-            kind = rnd.choice([x for x in kinds if x != last])
-            last = kind
             nxt = segs[k + 1]
-            A = ("still", s["img"]) if not s["clip"] else ("clip", s["clip"], (bounds[k + 1] - hf[k] - origin) / FPS)
-            Bm = ("still", nxt["img"]) if not nxt["clip"] else ("clip", nxt["clip"], 0.0)
-            trans.append({"kind": kind, "A": A, "B": Bm, "n": 2 * hf[k], "out": tdir / f"move_{k:04d}.mp4", "k": k})
+            tauA = (bounds[k + 1] - hf[k] - origin) / FPS    # where A's motion is when the transition starts: it simply carries on
+            A = ("still", s["img"], s["focus"], tauA) if not s["clip"] else ("clip", s["clip"], tauA)
+            Bm = ("still", nxt["img"], nxt["focus"], 0.0) if not nxt["clip"] else ("clip", nxt["clip"], 0.0)
+            if kinds:
+                kind = kinds[len(trans) % len(kinds)]
+            else:  # never the same effect twice in a row; the natural looking ones are chosen more often
+                pool = [x for x in FX_KINDS if x not in used[-2:]]
+                kind = rnd.choices(pool, weights=[FX_WEIGHTS[x] for x in pool])[0]
+            used.append(kind)
+            trans.append({"kind": kind, "seed": rnd.randint(0, 10 ** 6), "A": A, "B": Bm, "n": 2 * hf[k], "out": tdir / f"move_{k:04d}.mp4", "k": k})
     from concurrent.futures import ThreadPoolExecutor
     workers = max(1, min(4, os.cpu_count() or 1))
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -3038,7 +3044,7 @@ def build_video(scenes, tdir):
     lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in order), encoding="utf-8")
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
-    log(f"video built: {len(segs)} shots, {len(trans)} camera-move transitions, {N / FPS:.1f}s")
+    log(f"video built: {len(segs)} shots, {len(trans)} transitions, {N / FPS:.1f}s")
     return silent
 
 
@@ -3708,49 +3714,6 @@ def _srt_t(t):
     return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round((t % 1) * 1000)) % 1000:03d}"
 
 
-def make_explainer(script, topic_en, outdir):
-    """Alag explainer.html: timeline + key numbers + steps. Video ko nahi chhoota."""
-    import html as _h
-    narr = " ".join(sc["narration_hi"] for sc in script["scenes"])[:6000]
-    out = gemini_json_opt(f"""Hindi story narration (topic: {topic_en}):
-{narr}
-
-Use ONLY the facts in this narration to build JSON (invent nothing; if not available use an empty list):
-{{"timeline": [{{"date": "year / date", "place": "place", "event": "one short Hindi line"}}],
- "numbers": [{{"value": "the number", "label": "meaning in Hindi"}}],
- "steps": ["4-6 short Hindi steps: how it all happened"]}}
-timeline 5-10 events, numbers 2-5.""", 0.2)
-    e = lambda x: _h.escape(str(x or ""))
-    body = []
-    if out.get("numbers"):
-        body.append('<div class="nums">' + "".join(
-            f'<div class="n"><b>{e(n.get("value"))}</b><span>{e(n.get("label"))}</span></div>' for n in out["numbers"][:5]) + "</div>")
-    if out.get("timeline"):
-        body.append("<h2>टाइमलाइन</h2>" + "".join(
-            f'<div class="ev"><div class="d">{e(t.get("date"))}<small>{e(t.get("place"))}</small></div><p>{e(t.get("event"))}</p></div>'
-            for t in out["timeline"][:10]))
-    if out.get("steps"):
-        body.append("<h2>ये कैसे हुआ</h2><ol>" + "".join(f"<li>{e(s)}</li>" for s in out["steps"][:6]) + "</ol>")
-    if not body:
-        raise RuntimeError("explainer: no data")
-    page = """<!doctype html><html lang="hi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>__T__</title>
-<style>
-:root{--bg:#fff;--fg:#1a1a1f;--card:#f2f3f7;--ac:#d6182a}
-@media(prefers-color-scheme:dark){:root{--bg:#0e0f14;--fg:#eee;--card:#1b1d27;--ac:#ff5a66}}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,"Noto Sans Devanagari",sans-serif;max-width:640px;margin:auto}
-h1{font-size:22px}h2{margin-top:28px;border-left:5px solid var(--ac);padding-left:10px}
-.nums{display:flex;flex-wrap:wrap;gap:10px}.n{flex:1 1 140px;background:var(--card);border-radius:12px;padding:14px;text-align:center}
-.n b{display:block;font-size:26px;color:var(--ac)}.n span{font-size:13px}
-.ev{display:flex;gap:12px;margin:10px 0;background:var(--card);border-radius:12px;padding:12px}
-.d{min-width:92px;font-weight:700;color:var(--ac)}.d small{display:block;color:var(--fg);opacity:.7;font-weight:400}
-.ev p{margin:0}li{margin:8px 0}
-</style></head><body><h1>__T__</h1>__B__</body></html>"""
-    p = Path(outdir) / "explainer.html"
-    p.write_text(page.replace("__T__", e(script.get("title_hi"))).replace("__B__", "".join(body)), encoding="utf-8")
-    return p
-
-
 def write_subtitles(scenes, outdir):
     """Subtitle file (NOT burned into the video), only for an editor / for uploading as captions."""
     srt, t0, n = [], 0.0, 0
@@ -4347,11 +4310,6 @@ def pipeline():
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
     meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    explainer = None
-    try:
-        explainer = make_explainer(script, topic_en, outdir)
-    except Exception as e:  # noqa
-        log("explainer skipped:", type(e).__name__, str(e)[:100])
 
     note = []
     if not facts:
@@ -4386,8 +4344,6 @@ def pipeline():
             tg_send_file(write_subtitles(scenes, outdir), "doc", "Subtitles (SRT) - video par nahi dikhte, sirf editor ke liye")
         except Exception as e:  # noqa
             log("subtitle file failed:", type(e).__name__, str(e)[:100])
-        if explainer:
-            tg_send_file(explainer, "doc", "Explainer (timeline/numbers/steps) - community post ya website ke liye")
         if thumb2:
             tg_send_file(thumb2, "doc", "Thumbnail 2 (then/now)")
         if not ok:
@@ -4520,11 +4476,21 @@ def selftest():
             sc["shots"].append({"text_hi": " ".join(sc["narration_hi"].split()[a:b]), "prompt_en": "x", "image": p})
             n += 1
     scenes[1]["shots"][2]["image"] = scenes[1]["shots"][1]["image"]  # same picture twice in a row = one longer shot
+    A_, B_ = Image.open(scenes[0]["shots"][0]["image"]).convert("RGB").resize((W, H)), Image.open(scenes[0]["shots"][1]["image"]).convert("RGB").resize((W, H))
+    for kind in FX_KINDS:  # every transition must start exactly on the first picture and end exactly on the next one
+        f0 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 0.5 / 40, (0.5, 0.5), {"fly": (0.86, 0.82), "corner": (1, 1)}), float) - np.asarray(A_, float)).mean()
+        f1 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 39.5 / 40, (0.5, 0.5), {"fly": (0.86, 0.82), "corner": (1, 1)}), float) - np.asarray(B_, float)).mean()
+        assert f0 < 0.5 and f1 < 0.5, f"transition {kind} does not start/end on the pictures ({f0:.2f}, {f1:.2f})"
+    log(f"all {len(FX_KINDS)} transitions start and end exactly on their pictures")
     silent = build_video(scenes, t0 / "build")
     r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(silent), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], capture_output=True)
     fr = np.frombuffer(r.stdout, np.uint8).reshape(-1, 90, 160).astype(np.float32)
     dif = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2))
     log(f"frames {len(fr)}, frame-to-frame change: median {np.median(dif):.2f}, biggest {dif.max():.2f}")
+    jump = max(dif[i] / max(dif[i - 1], dif[i + 1], 0.5) for i in range(1, len(dif) - 1))
+    assert jump < 3.0, f"a sudden jump in the video (ratio {jump:.1f}): a transition does not join its pictures smoothly"
+    log(f"smoothness: sharpest frame-to-frame jump ratio {jump:.1f} (a cut would be far above 3)")
+    assert np.median(dif) > 0.0, "the pictures are completely still: the slow push-in is not working"
     music = t0 / "music.wav"
     make_music(total, music, "mystery")
     final = t0 / "video.mp4"
@@ -4630,7 +4596,10 @@ def _shot_slots(sc):
     return [tuple(x) for x in out]
 
 
-TRANSITION_SEC = float(os.environ.get("TRANSITION_SEC") or "0.9")  # length of the camera-move transition between two pictures (0 = hard cut)
+TRANSITION_SEC = float(os.environ.get("TRANSITION_SEC") or "1.8")  # length of the transition from one picture into the next (0 = hard cut)
+
+
+TRANSITION_DEPTH = max(4.0, float(os.environ.get("TRANSITION_DEPTH") or "80"))  # the next picture starts as a dot: 1/this of the frame
 
 
 _COLOR = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
@@ -4639,19 +4608,16 @@ _COLOR = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt
 _FIT = {}
 
 
+SLOW_PUSH = max(0.0, float(os.environ.get("SLOW_PUSH") or "0.035"))  # very slow camera push-in on every picture, it never stops while the transitions happen (0 = off)
+
+
+FX_WEIGHTS = {"portal_in": 3, "portal_out": 3, "fly_in": 3, "portal_in_off": 2, "portal_out_off": 2,  # the natural looking ones are used most
+              "door": 1, "iris": 1, "corner_push": 1, "spin_in": 1, "spin_out": 1}
+
+
 def _smooth(x, a, b):
     t = min(1.0, max(0.0, (x - a) / (b - a)))
     return t * t * (3 - 2 * t)
-
-
-def _prep_still(path, tdir):
-    """Every still is cropped to the video size ONCE, so the shot itself and its transition frames are made from exactly the same pixels."""
-    key = str(path)
-    if key not in _FIT:
-        out = tdir / f"fit_{len(_FIT):04d}.png"
-        ImageOps.fit(Image.open(path).convert("RGB"), (W, H), Image.LANCZOS).save(out)
-        _FIT[key] = out
-    return _FIT[key]
 
 
 def _clip_frames(path, start, n):
@@ -4676,124 +4642,221 @@ def _to_img(a):
     return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
 
 
-def _zoom_blur(im, s, b):
-    """The camera rushes into the picture: scale s with a blur that streaks away from the centre (b = 0..1)."""
+def _focus_spot(im):
+    """The spot of picture A the next picture comes out of: the middle of A's main subject (kept away from the very edges)."""
+    try:
+        fx, fy = subject_center(im)
+    except Exception:  # noqa
+        fx, fy = 0.5, 0.5
+    return min(0.7, max(0.3, fx)), min(0.68, max(0.32, fy))
+
+
+FX_KINDS = ["portal_in", "portal_out", "spin_in", "spin_out", "fly_in", "door", "iris", "corner_push", "portal_in_off", "portal_out_off"]
+
+
+def _smooth01(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def _zoomview(im, Z, F):
+    """The picture zoomed in Z times around the point F (F stays where it is on the screen)."""
+    fx, fy = F
+    return im.resize((W, H), Image.BICUBIC, box=(fx - fx / Z, fy - fy / Z, fx + (W - fx) / Z, fy + (H - fy) / Z))
+
+
+def _soft_mask(w, h, feather, al, radius=0, shape="rect", ell=None):
+    """Opacity map with SOFT edges (only the edge of the map is feathered, the pictures themselves are never blurred): no hard outline can be seen,
+    the next picture melts into the first one all around its border. Made at quarter size and enlarged, so it is cheap."""
     np = _np()
-    M = 1 if b < 0.02 else 4 + int(8 * b)
-    scales = [s] if M == 1 else [s * (1 + 0.45 * b * (2 * j / (M - 1) - 1)) for j in range(M)]
-    acc = np.zeros((H, W, 3), np.float32)
-    for f in scales:
-        f = max(1.0, f)
-        bw, bh = W / f, H / f
-        acc += np.asarray(im.resize((W, H), Image.BILINEAR, box=((W - bw) / 2, (H - bh) / 2, (W + bw) / 2, (H + bh) / 2)), np.float32)
-    out = _to_img(acc / len(scales))
-    return out.filter(ImageFilter.GaussianBlur(0.6 + 3.2 * b)) if b >= 0.02 else out
+    k = 4
+    sw, sh = max(2, w // k), max(2, h // k)
+    m = Image.new("L", (sw, sh), 0)
+    ins = int(feather / k * 0.9)
+    if shape == "rect":
+        ImageDraw.Draw(m).rounded_rectangle([ins, ins, sw - 1 - ins, sh - 1 - ins], radius=max(1, int(radius / k)), fill=255)
+    else:  # ellipse (cx, cy, r) in full-size pixels
+        cx, cy, r = ell
+        ImageDraw.Draw(m).ellipse([(cx - r) / k, (cy - r) / k, (cx + r) / k, (cy + r) / k], fill=255)
+    if feather >= k:
+        m = m.filter(ImageFilter.GaussianBlur(max(0.6, feather / k * 0.6)))
+    m = m.resize((w, h), Image.BILINEAR)
+    if al < 0.999:
+        lut = [int(v * al + 0.5) for v in range(256)]
+        m = m.point(lut)
+    return m
 
 
-def _mirror(im, axis):
-    """The picture with mirrored copies next to it, so a fast pan never runs out of picture (under the motion blur the mirror cannot be seen)."""
-    if axis == 0:
-        c = Image.new("RGB", (W * 3, H))
-        fl = ImageOps.mirror(im)
-        c.paste(fl, (0, 0)); c.paste(im, (W, 0)); c.paste(fl, (2 * W, 0))
+def _gain(im, ratio, t):
+    """Moves the average colour / brightness of a picture towards the other picture (t = 1 fully matched, 0 = untouched), so there is never a brightness or colour step where the two meet."""
+    if ratio is None or t <= 0.003:
+        return im
+    np = _np()
+    g = np.power(np.asarray(ratio, np.float32), t)
+    return _to_img(np.asarray(im, np.float32) * g)
+
+
+def _window(base, im, s, cx, cy, al, angle=0.0):
+    """The whole picture `im` shrunk to the size s (1 = full frame), centred on (cx, cy), soft edged, with opacity al."""
+    w, h = max(2, int(round(W * s))), max(2, int(round(H * s)))
+    vb = im.resize((w, h), Image.LANCZOS)
+    ramp = _smooth01((1.0 - s) / 0.15)  # a window that is almost the full frame has no soft border and no rounded corners yet, so it covers the frame completely and nothing jumps
+    mask = _soft_mask(w, h, min(60, 0.10 * min(w, h)) * ramp, al, radius=0.03 * w * ramp)
+    if abs(angle) > 0.05:
+        vb = vb.rotate(angle, resample=Image.BICUBIC, expand=True)
+        mask = mask.rotate(angle, resample=Image.BICUBIC, expand=True)
+    base.paste(vb, (int(round(cx - vb.width / 2)), int(round(cy - vb.height / 2))), mask)
+    return base
+
+
+def _transition_frame(kind, A, B, p, F, aux):
+    """One frame (p = 0..1) of the chosen transition. F = the spot (fractions of the frame) the zoom goes into / comes out of."""
+    e = p * p * p * (p * (p * 6 - 15) + 10)               # soft start, soft stop
+    fx, fy = F[0] * W, F[1] * H
+    rat = aux.get("ratio")                                 # average colour of A / average colour of B
+    inv = None if rat is None else 1.0 / rat
+    sm = _smooth01(p)
+    out = None
+    if kind in ("portal_in", "portal_in_off", "spin_in"):
+        # INFINITE ZOOM IN: the camera zooms steadily into the spot of A; B sits inside the spot and grows at exactly the same zoom speed, fading in
+        depth = TRANSITION_DEPTH * (1.4 if kind == "portal_in_off" else 1.0)
+        s = depth ** (e - 1.0)  # B starts as a DOT (1/depth of the frame) and grows to the full frame at an even rate
+        if s >= 0.999:
+            return B
+        va = _zoomview(A, depth ** (0.25 * e), (fx, fy))  # A zooms in gently meanwhile
+        ang = 40.0 * (1 - e) if kind == "spin_in" else 0.0  # spin_in: B also turns upright while it grows
+        out = _window(va, _gain(B, rat, 1 - sm), s, fx + (W / 2 - fx) * s, fy + (H / 2 - fy) * s, _smooth01(p / 0.3), ang)
+    elif kind in ("portal_out", "portal_out_off", "spin_out"):
+        # INFINITE ZOOM OUT: the camera pulls back from A, A shrinks into its spot and B is the big world around it, coming forward to fill the frame
+        depth = TRANSITION_DEPTH * (1.4 if kind == "portal_out_off" else 1.0)
+        s = depth ** (-e)  # A shrinks away down to a DOT
+        if s >= 0.999:
+            return A
+        bg = _zoomview(B, depth ** (0.25 * (1 - e)), (fx, fy))
+        ang = -40.0 * e if kind == "spin_out" else 0.0  # spin_out: A also turns while it shrinks away
+        return _window(bg, _gain(A, inv, sm), s, fx + (W / 2 - fx) * s, fy + (H / 2 - fy) * s, 1.0 - _smooth01((p - 0.55) / 0.35), ang)
+    elif kind == "fly_in":
+        # B starts small at a corner area of the frame, grows and glides to the middle while A drifts in slowly
+        P = aux["fly"]
+        s = 0.012 ** (1 - e)  # starts as a dot
+        if s >= 0.999:
+            return B
+        va = _zoomview(A, 1.0 + 0.25 * e, (W / 2, H / 2))
+        out = _window(va, _gain(B, rat, 1 - sm), s, P[0] * W + (W / 2 - P[0] * W) * e, P[1] * H + (H / 2 - P[1] * H) * e, _smooth01(p / 0.3))
+    elif kind == "door":
+        # B opens like a slit: a dot at the spot stretches sideways into a thin line, then opens up and down to the full frame; A drifts in meanwhile
+        if e >= 0.999:
+            return B
+        va = _zoomview(A, 1.0 + 0.3 * e, (W / 2, H / 2))
+        bz = _gain(_zoomview(B, 1.0 + 0.15 * (1 - e), (W / 2, H / 2)), rat, 1 - sm)
+        w = max(4, int(W * 0.012 ** (1 - _smooth01(e / 0.7))))
+        h = max(4, int(H * 0.012 ** (1 - _smooth01((e - 0.25) / 0.75))))
+        cx = fx + (W / 2 - fx) * e
+        cy = fy + (H / 2 - fy) * e
+        x0 = min(max(0, int(round(cx - w / 2))), W - w)
+        y0 = min(max(0, int(round(cy - h / 2))), H - h)
+        mask = _soft_mask(w, h, min(60, 0.15 * min(w, h)), _smooth01(p / 0.3), radius=0.03 * min(w, h))
+        va.paste(bz.crop((x0, y0, x0 + w, y0 + h)), (x0, y0), mask)
+        out = va
+    elif kind == "iris":
+        # B appears inside a small soft circle at the spot, the circle grows until B fills the frame; A zooms in meanwhile
+        far = max(math.hypot(fx, fy), math.hypot(W - fx, fy), math.hypot(fx, H - fy), math.hypot(W - fx, H - fy))
+        r = far * 1.03 * e + 6 * (1 - e)  # starts as a dot
+        if r >= far * 1.01:
+            return B
+        va = _zoomview(A, 1.0 + 0.25 * e, (fx, fy))
+        bz = _gain(_zoomview(B, 1.0 + 0.20 * (1 - e), (fx, fy)), rat, 1 - sm)
+        va.paste(bz, (0, 0), _soft_mask(W, H, max(8, 0.16 * r), _smooth01(p / 0.3), shape="ell", ell=(fx, fy, r * 0.92)))
+        out = va
+    elif kind == "corner_push":
+        # B grows out of one corner of the frame while A zooms in away from the opposite corner
+        K = aux["corner"]
+        s = 0.012 ** (1 - e)  # starts as a dot in the corner
+        if s >= 0.999:
+            return B
+        va = _zoomview(A, 1.0 + 0.9 * e, ((1 - K[0]) * W, (1 - K[1]) * H))
+        out = _window(va, _gain(B, rat, 1 - sm), s, K[0] * W * (1 - s) + W * s / 2, K[1] * H * (1 - s) + H * s / 2, _smooth01(p / 0.3))
     else:
-        c = Image.new("RGB", (W, H * 3))
-        fl = ImageOps.flip(im)
-        c.paste(fl, (0, 0)); c.paste(im, (0, H)); c.paste(fl, (0, 2 * H))
-    return c
+        raise ValueError("unknown transition " + kind)
+    beta = _smooth01((p - 0.62) / 0.38)  # in the last third what is left of A melts into B across the whole frame, so there is no moment the change can be seen
+    return Image.blend(out, B, beta) if beta > 0.002 else out
 
 
-def _pan_blur(canvas, axis, off, blur):
-    """The camera whips sideways (axis 0) or tilts (axis 1) by off pixels; blur = length in pixels of the motion blur along the move."""
-    np = _np()
-    L = int(blur) | 1
-    r = L // 2 if L > 3 else 0
-    if axis == 0:
-        x0 = W + off - r
-        wide = canvas.resize((W + 2 * r, H), Image.BILINEAR, box=(x0, 0, x0 + W + 2 * r, H))
-    else:
-        y0 = H + off - r
-        wide = canvas.resize((W, H + 2 * r), Image.BILINEAR, box=(0, y0, W, y0 + H + 2 * r))
-    if r == 0:
-        return wide
-    a = np.asarray(wide, np.float64)
-    ax = 1 if axis == 0 else 0  # numpy axis of the move: columns for a sideways whip, rows for a tilt
-    shp = list(a.shape)
-    shp[ax] = 1
-    c = np.concatenate([np.zeros(shp), np.cumsum(a, axis=ax)], axis=ax)
-    n_out = (W if axis == 0 else H)
-    hi = np.take(c, range(L, L + n_out), axis=ax)
-    lo = np.take(c, range(0, n_out), axis=ax)
-    return _to_img(((hi - lo) / L).astype(np.float32))
+def _prep_still(path, tdir):
+    """Every still is cropped to 16:9 ONCE (at 1920x1080, so a slow push-in stays sharp) and its main subject spot is found; returns (file, spot)."""
+    key = str(path)
+    if key not in _FIT:
+        out = tdir / f"fit_{len(_FIT):04d}.png"
+        im = ImageOps.fit(Image.open(path).convert("RGB"), (1920, 1080), Image.LANCZOS)
+        im.save(out)
+        _FIT[key] = (str(out), _focus_spot(im.resize((480, 270), Image.BILINEAR)))
+    return _FIT[key]
 
 
-def _transition_frame(kind, A, B, p, cvA, cvB):
-    """One frame of the transition (p = 0..1). A leaves with an accelerating camera move, B arrives from the same move and settles.
-    Around the middle both pictures are heavily motion-blurred, and there they melt into each other, so no cut can be seen."""
-    np = _np()
-    b = math.sin(math.pi * p) ** 1.6                       # blur: none at the very start and end, strongest in the middle
-    al = _smooth(p, 0.40, 0.60)                            # how much of B is visible
-    uA = min(1.0, p / 0.65) ** 2.2                         # A's move: slow start, fast end
-    rB = (1.0 - min(1.0, max(0.0, (p - 0.35) / 0.65))) ** 2.2   # B's move still to do: fast at first, settles to 0
-    fa = fb = None
-    if al < 1.0:
-        if kind == "push":
-            fa = _zoom_blur(A, 1.0 + 1.15 * uA, b)
-        else:
-            axis, sg = (0, 1) if kind == "pan_r" else (0, -1) if kind == "pan_l" else (1, 1) if kind == "rise_up" else (1, -1)
-            d = W if axis == 0 else H
-            fa = _pan_blur(cvA, axis, sg * 0.75 * d * uA, 0.40 * d * b)
-    if al > 0.0:
-        if kind == "push":
-            fb = _zoom_blur(B, 1.0 + 0.9 * rB, b)
-        else:
-            axis, sg = (0, 1) if kind == "pan_r" else (0, -1) if kind == "pan_l" else (1, 1) if kind == "rise_up" else (1, -1)
-            d = W if axis == 0 else H
-            fb = _pan_blur(cvB, axis, -sg * 0.75 * d * rB, 0.40 * d * b)
-    if fb is None:
-        return fa
-    if fa is None:
-        return fb
-    return _to_img((1 - al) * np.asarray(fa, np.float32) + al * np.asarray(fb, np.float32))
+def _still_frame(src, F, tau):
+    """Frame of a still picture tau seconds after its shot began: a very slow push-in towards its main subject that is never at rest
+    (it slows down smoothly and never stops), so the camera is already moving when a transition starts and keeps moving when it ends."""
+    z = 1.0 + 0.30 * (1.0 - math.exp(-SLOW_PUSH * tau / 0.30)) if SLOW_PUSH > 0 else 1.0
+    sw, sh = src.size
+    fx, fy = F[0] * sw, F[1] * sh
+    return src.resize((W, H), Image.BICUBIC, box=(fx - fx / z, fy - fy / z, fx + (sw - fx) / z, fy + (sh - fy) / z))
 
 
-def _render_transition(job):
-    kind, A, B, n, out = job["kind"], job["A"], job["B"], job["n"], job["out"]
-    axis = 0 if kind in ("pan_r", "pan_l") else 1
-    fa = [Image.open(A[1]).convert("RGB")] * n if A[0] == "still" else _clip_frames(A[1], A[2], n)
-    fb = [Image.open(B[1]).convert("RGB")] * n if B[0] == "still" else _clip_frames(B[1], 0.0, n)
-    cva = _mirror(fa[0], axis) if (kind != "push" and A[0] == "still") else None
-    cvb = _mirror(fb[0], axis) if (kind != "push" and B[0] == "still") else None
+def _pipe_encode(out, frames):
     cmd = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
            "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
            "-r", str(FPS), "-pix_fmt", "yuv420p", "-video_track_timescale", "90000"] + _COLOR + [str(out)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
-        for i in range(n):
-            ca = cva if cva is not None else (_mirror(fa[i], axis) if kind != "push" else None)
-            cb = cvb if cvb is not None else (_mirror(fb[i], axis) if kind != "push" else None)
-            proc.stdin.write(_transition_frame(kind, fa[i], fb[i], (i + 0.5) / n, ca, cb).tobytes())
+        for fr in frames:
+            proc.stdin.write(fr.tobytes())
         proc.stdin.close()
     except Exception:
         proc.kill()
         raise
     if proc.wait() != 0:
-        raise RuntimeError("transition encode failed")
+        raise RuntimeError("video part encode failed")
+
+
+def _frames_of(src, n):
+    """Frame i (0..n-1) of a shot source, continuing the shot's own motion."""
+    if src[0] == "still":
+        im = Image.open(src[1]).convert("RGB")
+        F, tau0 = src[2], src[3]
+        return lambda i: _still_frame(im, F, tau0 + i / FPS)
+    fr = _clip_frames(src[1], src[2], n)
+    return lambda i: fr[i]
+
+
+def _render_transition(job):
+    A, B, n, out, kind = job["A"], job["B"], job["n"], job["out"], job["kind"]
+    ga, gb = _frames_of(A, n), _frames_of(B, n)
+    rng = random.Random(job["seed"])
+    a0, b0 = ga(0), gb(0)
+    focus = A[2] if A[0] == "still" else _focus_spot(a0)
+    if kind in ("portal_in_off", "portal_out_off"):
+        focus = rng.choice([(0.27, 0.5), (0.73, 0.5), (0.3, 0.68), (0.7, 0.32)])
+    np = _np()
+    ma, mb = np.asarray(a0, np.float32).reshape(-1, 3).mean(axis=0), np.asarray(b0, np.float32).reshape(-1, 3).mean(axis=0)
+    ratio = np.clip((ma + 8.0) / (mb + 8.0), 0.6, 1.6)
+    aux = {"ratio": ratio, "fly": rng.choice([(0.86, 0.82), (0.14, 0.82), (0.86, 0.2), (0.14, 0.2)]), "corner": rng.choice([(0, 0), (1, 0), (0, 1), (1, 1)])}
+    _pipe_encode(out, (_transition_frame(kind, ga(i), gb(i), (i + 0.5) / n, focus, aux) for i in range(n)))
 
 
 def _encode_segment(seg, n, out):
     """The still / clip part of a shot between its two transitions."""
+    if not seg["clip"]:
+        im = Image.open(seg["img"]).convert("RGB")
+        F, tau0 = seg["focus"], seg["clip_off"]
+        _pipe_encode(out, (_still_frame(im, F, tau0 + i / FPS) for i in range(n)))
+        return
     tail = ["-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(FPS), "-pix_fmt", "yuv420p",
             "-video_track_timescale", "90000"] + _COLOR + [str(out)]
     cm = "scale=out_color_matrix=bt709:out_range=tv"
-    if seg["clip"]:
-        d = ffprobe_dur(seg["clip"]) or 1.0
-        ss = seg["clip_off"] % d if d > 0.6 else 0.0
-        vf = f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:in_color_matrix=auto,crop={W}:{H},setsar=1,{cm},format=yuv420p"
-        cmd = ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", seg["clip"], "-an", "-vf", vf]
-    else:
-        cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(FPS), "-i", seg["img"], "-vf", f"setsar=1,{cm},format=yuv420p"]
-    run(cmd + tail)
+    d = ffprobe_dur(seg["clip"]) or 1.0
+    ss = seg["clip_off"] % d if d > 0.6 else 0.0
+    vf = f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:in_color_matrix=auto,crop={W}:{H},setsar=1,{cm},format=yuv420p"
+    run(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", seg["clip"], "-an", "-vf", vf] + tail)
 
 
 if __name__ == "__main__":
