@@ -3,6 +3,7 @@
  "accent": 0,
  "styles": [
   "hero_right",
-  "banner_zoom"
+  "banner_zoom",
+  "top_title"
  ]
 }
