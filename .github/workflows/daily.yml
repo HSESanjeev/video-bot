@@ -97,10 +97,15 @@ jobs:
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'auto' }}
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
+          VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
           VOICE_SPEED: ${{ vars.VOICE_SPEED || '1.0' }}
-          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '1.8' }}   # length (seconds) of the transition between two pictures (10 different zoom effects are used); 0 = plain cut
+          VIDEO_MODE: ${{ vars.VIDEO_MODE || 'mixed' }}   # mixed = the pictures lie on one tilted, curved 3D surface and the camera glides over them (in from every side / corner); where a picture shows a window or a door a 16:9 frame is put there and the camera zooms into it (and at the next change zooms out of a frame again) | scroll = only the 3D glide | transitions = flat pictures with only the zoom transitions
+          OPENING_AI: ${{ vars.OPENING_AI || 'on' }}   # on = Gemini confirms that a picture really shows a window or a door (a few small calls); off = only the picture analysis decides
+          SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # scroll mode: seconds the scroll from one picture to the next takes
+          SCROLL_TILT: ${{ vars.SCROLL_TILT || '52' }}   # scroll mode: the pictures lie on a surface tilted back by this angle (degrees); smaller = stronger 3D, 80 = almost flat
+          SCROLL_CURVE: ${{ vars.SCROLL_CURVE || '4500' }}   # scroll mode: radius (pixels) of the gentle curve of that surface into the distance; smaller = more curved, 0 = flat
+          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '2.0' }}   # length (seconds) of the zoom through the 16:9 frame between two pictures; 0 = plain cut
           SLOW_PUSH: ${{ vars.SLOW_PUSH || '0.035' }}   # very slow camera push-in on every picture, never stops during transitions; 0 = pictures stay still
-          TRANSITION_DEPTH: ${{ vars.TRANSITION_DEPTH || '80' }}   # the next picture starts as a dot of 1/this of the frame (bigger = smaller dot)
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
           UPLOAD_MODE: ${{ vars.UPLOAD_MODE || 'telegram' }}
