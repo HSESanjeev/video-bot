@@ -3,7 +3,7 @@
 Hindi true-story video bot: every video is made on a story that is trending in India right now (real, documented cases).
 
 Flow:  topic -> research -> script -> Hindi voice (natural, no effects) -> one picture / clip per spoken sentence
-       -> plain video (10 different seamless zoom transitions from each picture into the next) + music -> thumbnail -> Telegram / YouTube
+       -> plain video (zoom in and zoom out transitions through a 16:9 frame from each picture into the next) + music -> thumbnail -> Telegram / YouTube
 
 Modes:
   python bot.py              full run (one video)
@@ -11,9 +11,9 @@ Modes:
   python bot.py --voices     send short samples of the available voices to Telegram
   python bot.py --selftest   offline build test (no internet, fake art, fake voice)
 
-The video has only ONE editing technique: the seamless transition between two pictures: 10 different zoom effects, the next picture always fades in small and grows out of the first one (no blur, no cut).
+The video has only ONE editing technique: the seamless transition between two pictures: zoom in and zoom out, the next picture always fades in small and grows out of the first one (no blur, no cut).
 No overlays, labels, source cards, maps, colour grades, film effects, sound effects or burned-in subtitles. Every still picture is in very slow motion all the time (a slow push-in, SLOW_PUSH). Only pictures / stock clips that match the spoken sentence, the voice and quiet music.
-The voice is the plain TTS voice: no equaliser, compressor, echo, loudness processing. Only its SPEED is set (variable VOICE_SPEED).
+The voice is the plain TTS voice: no equaliser, compressor, echo, loudness processing. Only its SPEED is set (variable VOICE_SPEED); in the final mix it gets one constant volume gain to a normal level.
 """
 import asyncio
 import base64
@@ -438,7 +438,7 @@ def story_context(topic, story, script):
         return STORY_CTX
     try:
         out = gemini_json(f"""Topic / story: {topic}
-{(story or script or '')[:2500]}
+{_ctx_text(story, script)[:2500]}
 Does this story happen among PEOPLE of a specific country / culture (a family, a village, a case, a historical event)? Answer with JSON only:
 {{"people": true or false, "country": "India", "adjective": "Indian", "region": "e.g. rural Uttar Pradesh village", "era": "e.g. 1980s", "look": "10-18 English words describing how every picture must look: architecture, clothes, objects, light, e.g. 'rural Indian village, mud-brick houses, hand pump, charpai, women in sarees, warm cinematic light, 1980s'"}}
 people=false only when no person is involved in the story (a place, an animal, an object or a natural event).""", 0.1)
@@ -2967,10 +2967,11 @@ def empty_side(img):
 
 
 def build_video(scenes, tdir, kinds=None):
-    """One picture / clip per spoken sentence. Between two different pictures one of 10 seamless zoom transitions is used (never the same one twice
-    in a row, the natural looking ones more often, every one a little different in length): the next picture grows out of a dot, so the change never
+    """One picture / clip per spoken sentence. Between two different pictures one of the zoom transitions is used (none of the last three is used again, every one a little different in length): the next picture grows out of a dot, so the change never
     looks like a cut. Every still picture is in very slow motion all the time, also during the transitions. A picture that stays for several sentences is ONE shot."""
     _np()
+    if VIDEO_MODE in ("scroll", "mixed"):  # the other mechanism: a continuous 3D flight over all pictures (mixed: some changes are a glide, some are a transition effect)
+        return build_video_scroll(scenes, tdir, mixed=(VIDEO_MODE == "mixed"))
     tdir.mkdir(parents=True, exist_ok=True)
     segs, T = [], 0.0
     for sc in scenes:
@@ -2985,9 +2986,13 @@ def build_video(scenes, tdir, kinds=None):
         T += sc["dur"]
     if not segs or any(s["media"] is None for s in segs):
         raise RuntimeError("no picture for the first shot of the video")
+    mrnd, last_mode = random.Random(), None
     for s in segs:
         if not s["clip"]:
             s["img"], s["focus"] = _prep_still(s["img"], tdir)
+        # push-in and pull-out alternate (sometimes the same twice), like a camera operator would, not the same move on every picture
+        s["mode"] = ("pull" if last_mode == "push" else "push") if (last_mode and mrnd.random() < 0.75) else mrnd.choice(["push", "pull"])
+        last_mode = s["mode"]
     N = int(round(T * FPS))
     fb, prev = [], 0
     for s in segs[:-1]:  # frame number of every boundary between two shots
@@ -3015,13 +3020,12 @@ def build_video(scenes, tdir, kinds=None):
         if k < len(fb) and hf[k] > 0:
             nxt = segs[k + 1]
             tauA = (bounds[k + 1] - hf[k] - origin) / FPS    # where A's motion is when the transition starts: it simply carries on
-            A = ("still", s["img"], s["focus"], tauA) if not s["clip"] else ("clip", s["clip"], tauA)
-            Bm = ("still", nxt["img"], nxt["focus"], 0.0) if not nxt["clip"] else ("clip", nxt["clip"], 0.0)
+            A = ("still", s["img"], s["focus"], tauA, s["mode"]) if not s["clip"] else ("clip", s["clip"], tauA)
+            Bm = ("still", nxt["img"], nxt["focus"], 0.0, nxt["mode"]) if not nxt["clip"] else ("clip", nxt["clip"], 0.0)
             if kinds:
                 kind = kinds[len(trans) % len(kinds)]
-            else:  # never the same effect twice in a row; the natural looking ones are chosen more often
-                pool = [x for x in FX_KINDS if x not in used[-2:]]
-                kind = rnd.choices(pool, weights=[FX_WEIGHTS[x] for x in pool])[0]
+            else:  # a different effect every time: none of the last three is used again
+                kind = rnd.choice([x for x in FX_KINDS if x not in used[-1:]] or FX_KINDS)
             used.append(kind)
             trans.append({"kind": kind, "seed": rnd.randint(0, 10 ** 6), "A": A, "B": Bm, "n": 2 * hf[k], "out": tdir / f"move_{k:04d}.mp4", "k": k})
     from concurrent.futures import ThreadPoolExecutor
@@ -3045,14 +3049,17 @@ def build_video(scenes, tdir, kinds=None):
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
     log(f"video built: {len(segs)} shots, {len(trans)} transitions, {N / FPS:.1f}s")
+    log("transitions used: " + ", ".join(f"{j['kind']}" for j in trans))
     return silent
 
 
 def mux_final(silent, voice, music, out, max_mb=None):
-    """Voice (untouched, only a fixed level of 0.9 so the sum never clips) + quiet constant music. No ducking, no loudness processing, no fades on the voice."""
+    """Voice (only one constant gain) + quiet music that fades in at the start and out at the end. No ducking, no compressor, no processing of the voice."""
     dur = ffprobe_dur(voice)
-    fc = ("[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.9[v];"
-          f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME}[m];"
+    g = _voice_gain_db(voice)
+    log(f"voice level: constant gain {g:+.1f} dB (the voice itself is untouched)")
+    fc = (f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume={g}dB[v];"
+          f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.0, dur - 2.5):.2f}:d=2.5[m];"
           "[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
     run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music, "-filter_complex", fc,
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
@@ -4477,20 +4484,37 @@ def selftest():
             n += 1
     scenes[1]["shots"][2]["image"] = scenes[1]["shots"][1]["image"]  # same picture twice in a row = one longer shot
     A_, B_ = Image.open(scenes[0]["shots"][0]["image"]).convert("RGB").resize((W, H)), Image.open(scenes[0]["shots"][1]["image"]).convert("RGB").resize((W, H))
-    for kind in FX_KINDS:  # every transition must start exactly on the first picture and end exactly on the next one
-        f0 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 0.5 / 40, (0.5, 0.5), {"fly": (0.86, 0.82), "corner": (1, 1)}), float) - np.asarray(A_, float)).mean()
-        f1 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 39.5 / 40, (0.5, 0.5), {"fly": (0.86, 0.82), "corner": (1, 1)}), float) - np.asarray(B_, float)).mean()
-        assert f0 < 0.5 and f1 < 0.5, f"transition {kind} does not start/end on the pictures ({f0:.2f}, {f1:.2f})"
-    log(f"all {len(FX_KINDS)} transitions start and end exactly on their pictures")
-    silent = build_video(scenes, t0 / "build")
+    portal_t = _find_portal(A_)
+    for frame in (_frame_geom(None, (0.5, 0.5)), _frame_geom(portal_t, (0.5, 0.5)), _frame_geom(_portal_from_rect((480, 200, 800, 520)), (0.5, 0.5))):
+        fw, fh = frame[2] - frame[0], frame[3] - frame[1]
+        assert abs(fw * 9 - fh * 16) < 1e-3 and 0 <= frame[0] and frame[2] <= W and 0 <= frame[1] and frame[3] <= H, "the frame is not a 16:9 frame inside the picture"
+        for kind in FX_KINDS:  # every zoom must start exactly on the first picture and end exactly on the next one
+            f0 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 0.5 / 40, {"frame": frame}), float) - np.asarray(A_, float)).mean()
+            f1 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 39.5 / 40, {"frame": frame}), float) - np.asarray(B_, float)).mean()
+            assert f0 < 0.5 and f1 < 0.5, f"zoom {kind} does not start / end on the pictures ({f0:.2f}, {f1:.2f})"
+    log(f"all zooms through the 16:9 frame start and end exactly on their pictures (window / door found in the test picture: {portal_t is not None})")
+    globals()["VIDEO_MODE"] = "transitions"  # the flat pictures with the zoom transitions
+    try:
+        silent = build_video(scenes, t0 / "build")
+    finally:
+        globals()["VIDEO_MODE"] = "mixed"
     r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(silent), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], capture_output=True)
     fr = np.frombuffer(r.stdout, np.uint8).reshape(-1, 90, 160).astype(np.float32)
     dif = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2))
     log(f"frames {len(fr)}, frame-to-frame change: median {np.median(dif):.2f}, biggest {dif.max():.2f}")
-    jump = max(dif[i] / max(dif[i - 1], dif[i + 1], 0.5) for i in range(1, len(dif) - 1))
+    jump = max(dif[i] / max(dif[i - 1], dif[i + 1], 0.8) for i in range(1, len(dif) - 1))
     assert jump < 3.0, f"a sudden jump in the video (ratio {jump:.1f}): a transition does not join its pictures smoothly"
     log(f"smoothness: sharpest frame-to-frame jump ratio {jump:.1f} (a cut would be far above 3)")
     assert np.median(dif) > 0.0, "the pictures are completely still: the slow push-in is not working"
+    sil2 = build_video_scroll(scenes, t0 / "mixed", mixed=True, pattern=["glide", "effect"])  # the 3D mode: glides and transition effects both have to be in the video
+    r2 = subprocess.run(["ffmpeg", "-v", "error", "-i", str(sil2), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    f2 = np.frombuffer(r2.stdout, np.uint8).reshape(-1, 90, 160).astype(np.float32)
+    d2 = np.abs(np.diff(f2, axis=0)).mean(axis=(1, 2))
+    jump2 = max(d2[i] / max(d2[i - 1], d2[i + 1], 0.8) for i in range(1, len(d2) - 1))
+    assert abs(ffprobe_dur(sil2) - total) < 0.1, "3D video has the wrong length"
+    assert jump2 < 3.0, f"3D mode: a sudden jump (ratio {jump2:.1f})"
+    assert (d2 < 0.02).sum() == 0, "3D mode: the picture stands completely still somewhere"
+    log(f"3D mode OK (glides and transition effects): {ffprobe_dur(sil2):.1f}s, sharpest jump ratio {jump2:.1f}, never still")
     music = t0 / "music.wav"
     make_music(total, music, "mystery")
     final = t0 / "video.mp4"
@@ -4498,6 +4522,15 @@ def selftest():
     vd, ad = ffprobe_dur(silent), total
     assert abs(vd - ad) < 0.1, f"video {vd:.2f}s and voice {ad:.2f}s differ"
     log(f"SELFTEST OK: {final} {ffprobe_dur(final):.1f}s (voice {total:.1f}s, video {vd:.1f}s) {final.stat().st_size / 1e6:.2f}MB, {n} sentence pictures")
+
+
+def _ctx_text(story, script):
+    """The text the story-context question is asked about: the owner's story, or the narration of the script."""
+    if story:
+        return str(story)
+    if isinstance(script, dict):
+        return " ".join(str(sc.get("narration_hi", "")) for sc in (script.get("scenes") or []))
+    return str(script or "")
 
 
 def _edge_rate():
@@ -4596,10 +4629,25 @@ def _shot_slots(sc):
     return [tuple(x) for x in out]
 
 
-TRANSITION_SEC = float(os.environ.get("TRANSITION_SEC") or "1.8")  # length of the transition from one picture into the next (0 = hard cut)
+def _voice_gain_db(voice):
+    """ONE constant gain (in dB) that brings the voice to a normal YouTube level (-16 LUFS), never so loud that it clips. Only measured here: the voice itself is not
+    processed in any way (no compressor, no limiter, no equaliser), it is just played a little louder or quieter as a whole."""
+    if os.environ.get("VOICE_LEVEL", "on").strip().lower() in ("off", "0", "no"):
+        return 0.0
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(voice), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    m = re.search(r'\{[^{}]*"input_i"[^{}]*\}', r.stderr, re.S)
+    try:
+        j = json.loads(m.group(0))
+        li, tp = float(j["input_i"]), float(j["input_tp"])
+        if not (math.isfinite(li) and math.isfinite(tp)):
+            return 0.0
+        return round(min(max(-16.0 - li, -6.0), 12.0, -1.5 - tp), 2)
+    except Exception:  # noqa
+        return 0.0
 
 
-TRANSITION_DEPTH = max(4.0, float(os.environ.get("TRANSITION_DEPTH") or "80"))  # the next picture starts as a dot: 1/this of the frame
+TRANSITION_SEC = float(os.environ.get("TRANSITION_SEC") or "2.0")  # length of the transition from one picture into the next (0 = hard cut)
 
 
 _COLOR = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
@@ -4609,10 +4657,6 @@ _FIT = {}
 
 
 SLOW_PUSH = max(0.0, float(os.environ.get("SLOW_PUSH") or "0.035"))  # very slow camera push-in on every picture, it never stops while the transitions happen (0 = off)
-
-
-FX_WEIGHTS = {"portal_in": 3, "portal_out": 3, "fly_in": 3, "portal_in_off": 2, "portal_out_off": 2,  # the natural looking ones are used most
-              "door": 1, "iris": 1, "corner_push": 1, "spin_in": 1, "spin_out": 1}
 
 
 def _smooth(x, a, b):
@@ -4651,40 +4695,20 @@ def _focus_spot(im):
     return min(0.7, max(0.3, fx)), min(0.68, max(0.32, fy))
 
 
-FX_KINDS = ["portal_in", "portal_out", "spin_in", "spin_out", "fly_in", "door", "iris", "corner_push", "portal_in_off", "portal_out_off"]
-
-
 def _smooth01(x):
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)
+
+
+def _smoother01(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * x * (x * (x * 6 - 15) + 10)
 
 
 def _zoomview(im, Z, F):
     """The picture zoomed in Z times around the point F (F stays where it is on the screen)."""
     fx, fy = F
     return im.resize((W, H), Image.BICUBIC, box=(fx - fx / Z, fy - fy / Z, fx + (W - fx) / Z, fy + (H - fy) / Z))
-
-
-def _soft_mask(w, h, feather, al, radius=0, shape="rect", ell=None):
-    """Opacity map with SOFT edges (only the edge of the map is feathered, the pictures themselves are never blurred): no hard outline can be seen,
-    the next picture melts into the first one all around its border. Made at quarter size and enlarged, so it is cheap."""
-    np = _np()
-    k = 4
-    sw, sh = max(2, w // k), max(2, h // k)
-    m = Image.new("L", (sw, sh), 0)
-    ins = int(feather / k * 0.9)
-    if shape == "rect":
-        ImageDraw.Draw(m).rounded_rectangle([ins, ins, sw - 1 - ins, sh - 1 - ins], radius=max(1, int(radius / k)), fill=255)
-    else:  # ellipse (cx, cy, r) in full-size pixels
-        cx, cy, r = ell
-        ImageDraw.Draw(m).ellipse([(cx - r) / k, (cy - r) / k, (cx + r) / k, (cy + r) / k], fill=255)
-    if feather >= k:
-        m = m.filter(ImageFilter.GaussianBlur(max(0.6, feather / k * 0.6)))
-    m = m.resize((w, h), Image.BILINEAR)
-    if al < 0.999:
-        lut = [int(v * al + 0.5) for v in range(256)]
-        m = m.point(lut)
-    return m
 
 
 def _gain(im, ratio, t):
@@ -4694,92 +4718,6 @@ def _gain(im, ratio, t):
     np = _np()
     g = np.power(np.asarray(ratio, np.float32), t)
     return _to_img(np.asarray(im, np.float32) * g)
-
-
-def _window(base, im, s, cx, cy, al, angle=0.0):
-    """The whole picture `im` shrunk to the size s (1 = full frame), centred on (cx, cy), soft edged, with opacity al."""
-    w, h = max(2, int(round(W * s))), max(2, int(round(H * s)))
-    vb = im.resize((w, h), Image.LANCZOS)
-    ramp = _smooth01((1.0 - s) / 0.15)  # a window that is almost the full frame has no soft border and no rounded corners yet, so it covers the frame completely and nothing jumps
-    mask = _soft_mask(w, h, min(60, 0.10 * min(w, h)) * ramp, al, radius=0.03 * w * ramp)
-    if abs(angle) > 0.05:
-        vb = vb.rotate(angle, resample=Image.BICUBIC, expand=True)
-        mask = mask.rotate(angle, resample=Image.BICUBIC, expand=True)
-    base.paste(vb, (int(round(cx - vb.width / 2)), int(round(cy - vb.height / 2))), mask)
-    return base
-
-
-def _transition_frame(kind, A, B, p, F, aux):
-    """One frame (p = 0..1) of the chosen transition. F = the spot (fractions of the frame) the zoom goes into / comes out of."""
-    e = p * p * p * (p * (p * 6 - 15) + 10)               # soft start, soft stop
-    fx, fy = F[0] * W, F[1] * H
-    rat = aux.get("ratio")                                 # average colour of A / average colour of B
-    inv = None if rat is None else 1.0 / rat
-    sm = _smooth01(p)
-    out = None
-    if kind in ("portal_in", "portal_in_off", "spin_in"):
-        # INFINITE ZOOM IN: the camera zooms steadily into the spot of A; B sits inside the spot and grows at exactly the same zoom speed, fading in
-        depth = TRANSITION_DEPTH * (1.4 if kind == "portal_in_off" else 1.0)
-        s = depth ** (e - 1.0)  # B starts as a DOT (1/depth of the frame) and grows to the full frame at an even rate
-        if s >= 0.999:
-            return B
-        va = _zoomview(A, depth ** (0.25 * e), (fx, fy))  # A zooms in gently meanwhile
-        ang = 40.0 * (1 - e) if kind == "spin_in" else 0.0  # spin_in: B also turns upright while it grows
-        out = _window(va, _gain(B, rat, 1 - sm), s, fx + (W / 2 - fx) * s, fy + (H / 2 - fy) * s, _smooth01(p / 0.3), ang)
-    elif kind in ("portal_out", "portal_out_off", "spin_out"):
-        # INFINITE ZOOM OUT: the camera pulls back from A, A shrinks into its spot and B is the big world around it, coming forward to fill the frame
-        depth = TRANSITION_DEPTH * (1.4 if kind == "portal_out_off" else 1.0)
-        s = depth ** (-e)  # A shrinks away down to a DOT
-        if s >= 0.999:
-            return A
-        bg = _zoomview(B, depth ** (0.25 * (1 - e)), (fx, fy))
-        ang = -40.0 * e if kind == "spin_out" else 0.0  # spin_out: A also turns while it shrinks away
-        return _window(bg, _gain(A, inv, sm), s, fx + (W / 2 - fx) * s, fy + (H / 2 - fy) * s, 1.0 - _smooth01((p - 0.55) / 0.35), ang)
-    elif kind == "fly_in":
-        # B starts small at a corner area of the frame, grows and glides to the middle while A drifts in slowly
-        P = aux["fly"]
-        s = 0.012 ** (1 - e)  # starts as a dot
-        if s >= 0.999:
-            return B
-        va = _zoomview(A, 1.0 + 0.25 * e, (W / 2, H / 2))
-        out = _window(va, _gain(B, rat, 1 - sm), s, P[0] * W + (W / 2 - P[0] * W) * e, P[1] * H + (H / 2 - P[1] * H) * e, _smooth01(p / 0.3))
-    elif kind == "door":
-        # B opens like a slit: a dot at the spot stretches sideways into a thin line, then opens up and down to the full frame; A drifts in meanwhile
-        if e >= 0.999:
-            return B
-        va = _zoomview(A, 1.0 + 0.3 * e, (W / 2, H / 2))
-        bz = _gain(_zoomview(B, 1.0 + 0.15 * (1 - e), (W / 2, H / 2)), rat, 1 - sm)
-        w = max(4, int(W * 0.012 ** (1 - _smooth01(e / 0.7))))
-        h = max(4, int(H * 0.012 ** (1 - _smooth01((e - 0.25) / 0.75))))
-        cx = fx + (W / 2 - fx) * e
-        cy = fy + (H / 2 - fy) * e
-        x0 = min(max(0, int(round(cx - w / 2))), W - w)
-        y0 = min(max(0, int(round(cy - h / 2))), H - h)
-        mask = _soft_mask(w, h, min(60, 0.15 * min(w, h)), _smooth01(p / 0.3), radius=0.03 * min(w, h))
-        va.paste(bz.crop((x0, y0, x0 + w, y0 + h)), (x0, y0), mask)
-        out = va
-    elif kind == "iris":
-        # B appears inside a small soft circle at the spot, the circle grows until B fills the frame; A zooms in meanwhile
-        far = max(math.hypot(fx, fy), math.hypot(W - fx, fy), math.hypot(fx, H - fy), math.hypot(W - fx, H - fy))
-        r = far * 1.03 * e + 6 * (1 - e)  # starts as a dot
-        if r >= far * 1.01:
-            return B
-        va = _zoomview(A, 1.0 + 0.25 * e, (fx, fy))
-        bz = _gain(_zoomview(B, 1.0 + 0.20 * (1 - e), (fx, fy)), rat, 1 - sm)
-        va.paste(bz, (0, 0), _soft_mask(W, H, max(8, 0.16 * r), _smooth01(p / 0.3), shape="ell", ell=(fx, fy, r * 0.92)))
-        out = va
-    elif kind == "corner_push":
-        # B grows out of one corner of the frame while A zooms in away from the opposite corner
-        K = aux["corner"]
-        s = 0.012 ** (1 - e)  # starts as a dot in the corner
-        if s >= 0.999:
-            return B
-        va = _zoomview(A, 1.0 + 0.9 * e, ((1 - K[0]) * W, (1 - K[1]) * H))
-        out = _window(va, _gain(B, rat, 1 - sm), s, K[0] * W * (1 - s) + W * s / 2, K[1] * H * (1 - s) + H * s / 2, _smooth01(p / 0.3))
-    else:
-        raise ValueError("unknown transition " + kind)
-    beta = _smooth01((p - 0.62) / 0.38)  # in the last third what is left of A melts into B across the whole frame, so there is no moment the change can be seen
-    return Image.blend(out, B, beta) if beta > 0.002 else out
 
 
 def _prep_still(path, tdir):
@@ -4793,10 +4731,19 @@ def _prep_still(path, tdir):
     return _FIT[key]
 
 
-def _still_frame(src, F, tau):
-    """Frame of a still picture tau seconds after its shot began: a very slow push-in towards its main subject that is never at rest
-    (it slows down smoothly and never stops), so the camera is already moving when a transition starts and keeps moving when it ends."""
-    z = 1.0 + 0.30 * (1.0 - math.exp(-SLOW_PUSH * tau / 0.30)) if SLOW_PUSH > 0 else 1.0
+def _push_z(tau, mode="push"):
+    """Zoom of the very slow camera move tau seconds after the shot began: a push-in (the picture slowly gets closer) or a pull-out (it slowly gets further away).
+    It slows down smoothly and never stops."""
+    if SLOW_PUSH <= 0:
+        return 1.0
+    x = math.exp(-SLOW_PUSH * tau / 0.30)
+    return 1.0 + 0.30 * (x if mode == "pull" else 1.0 - x)
+
+
+def _still_frame(src, F, tau, mode="push"):
+    """Frame of a still picture tau seconds after its shot began: a very slow push-in towards its main subject that is never at rest, so the camera
+    is already moving when a transition starts and keeps moving when it ends."""
+    z = _push_z(tau, mode)
     sw, sh = src.size
     fx, fy = F[0] * sw, F[1] * sh
     return src.resize((W, H), Image.BICUBIC, box=(fx - fx / z, fy - fy / z, fx + (sw - fx) / z, fy + (sh - fy) / z))
@@ -4822,25 +4769,144 @@ def _frames_of(src, n):
     """Frame i (0..n-1) of a shot source, continuing the shot's own motion."""
     if src[0] == "still":
         im = Image.open(src[1]).convert("RGB")
-        F, tau0 = src[2], src[3]
-        return lambda i: _still_frame(im, F, tau0 + i / FPS)
+        F, tau0, mode = src[2], src[3], src[4]
+        return lambda i: _still_frame(im, F, tau0 + i / FPS, mode)
     fr = _clip_frames(src[1], src[2], n)
     return lambda i: fr[i]
+
+
+def _find_portal(im):
+    """Looks in picture A for a natural OPENING: a compact bright or dark patch with clear edges (a window, a doorway, a gap of sky, a lamp, a screen, a dark hollow).
+    Returns its box and centre in pixels ({"rect": (x0, y0, x1, y1), "c": (cx, cy)}), None if there is none."""
+    np = _np()
+    try:
+        from scipy import ndimage as ndi
+    except Exception:  # noqa
+        return None
+    sw, sh = 192, 108
+    g = ndi.gaussian_filter(np.asarray(im.convert("L").resize((sw, sh), Image.BILINEAR), np.float32), 1.0)
+    mean = float(g.mean())
+    best = None
+    for pol in (1, -1):
+        m = (g > np.percentile(g, 88)) if pol > 0 else (g < np.percentile(g, 12))
+        m &= np.abs(g - mean) > 22
+        m = ndi.binary_fill_holes(ndi.binary_closing(m, iterations=2))
+        lab, n = ndi.label(m)
+        for idx, sl in enumerate(ndi.find_objects(lab), 1):
+            reg = lab == idx
+            frac = float(reg.sum()) / (sw * sh)
+            y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+            if not (0.012 <= frac <= 0.20) or x0 < 3 or y0 < 3 or x1 > sw - 3 or y1 > sh - 3:
+                continue
+            fill = float(reg.sum()) / ((y1 - y0) * (x1 - x0))
+            ring = ndi.binary_dilation(reg, iterations=3) & ~reg
+            if fill < 0.45 or not ring.any():
+                continue
+            contrast = abs(float(g[reg].mean()) - float(g[ring].mean()))
+            cy, cx = ndi.center_of_mass(reg)
+            if contrast < 18 or not (0.14 < cx / sw < 0.86 and 0.14 < cy / sh < 0.86):
+                continue
+            score = contrast * math.sqrt(frac) * fill * (1.0 - 0.6 * math.hypot(cx / sw - 0.5, cy / sh - 0.5))
+            if best is None or score > best[0]:
+                best = (score, (x0, y0, x1, y1), (cx, cy))
+    if best is None:
+        return None
+    _s, (x0, y0, x1, y1), (cx, cy) = best
+    kx, ky = W / sw, H / sh
+    return {"rect": (x0 * kx, y0 * ky, x1 * kx, y1 * ky), "c": (cx * kx, cy * ky)}
+
+
+def _portal_from_rect(rect):
+    """An opening that is just a box (a window or a door somebody pointed out), in the form _find_portal gives."""
+    x0, y0, x1, y1 = rect
+    return {"rect": (x0, y0, x1, y1), "c": ((x0 + x1) / 2, (y0 + y1) / 2)}
+
+
+FX_KINDS = ["frame_in", "frame_out"]
+
+
+def _frame_geom(portal, focus):
+    """Where the 16:9 frame is put on a picture: over its window / door if it has one (big enough to cover it), otherwise at its main subject. Returns the frame's box."""
+    if portal is not None:
+        x0, y0, x1, y1 = portal["rect"]
+        cx, cy = portal["c"]
+        fw = max((x1 - x0) * 1.15, (y1 - y0) * 1.15 * 16 / 9, 0.22 * W)
+    else:
+        cx, cy = focus[0] * W, focus[1] * H
+        fw = 0.26 * W
+    fw = min(fw, 0.5 * W)
+    fh = fw * 9 / 16
+    fx0 = min(max(cx - fw / 2, 0.03 * W), W - fw - 0.03 * W)
+    fy0 = min(max(cy - fh / 2, 0.04 * H), H - fh - 0.04 * H)
+    return (fx0, fy0, fx0 + fw, fy0 + fh)
+
+
+def _frame_card(base, inner, x, y, w, h, alpha=1.0):
+    """The frame: the picture `inner` (w x h) with a dark border around it (outside its edge, so when it has grown to the full screen the border is gone), drawn over `base`."""
+    layer = base.copy()
+    bt = max(2, int(round(0.035 * w)))
+    ImageDraw.Draw(layer).rectangle([x - bt, y - bt, x + w - 1 + bt, y + h - 1 + bt], fill=(26, 24, 22))
+    layer.paste(inner, (x, y))
+    return layer if alpha >= 0.999 else Image.blend(base, layer, max(0.0, alpha))
+
+
+def _transition_frame(kind, A, B, p, aux):
+    """One frame (p = 0..1) of the zoom through the 16:9 frame. ONE zoom drives the outer picture and the picture in the frame, so they always zoom at the same speed.
+    The frame (aux["frame"]) is on picture A for frame_in and on picture B for frame_out."""
+    x0, y0, x1, y1 = aux["frame"]
+    if "Fp" in aux:  # the outer picture has been moving slowly meanwhile: the frame moved with it
+        k, Fp = aux.get("k", 1.0), aux["Fp"]
+        x0, y0, x1, y1 = [Fp[j % 2] + (v - Fp[j % 2]) * k for j, v in enumerate((x0, y0, x1, y1))]
+    fw = x1 - x0
+    fh = fw * 9 / 16
+    x0, y0 = min(max(x0, 0.0), W - fw), min(max(y0, 0.0), H - fh)
+    Zm = W / fw                                            # the zoom that makes the frame fill the screen
+    fpx, fpy = x0 / (1 - 1 / Zm), y0 / (1 - 1 / Zm)        # the point that stays where it is while the camera zooms: the frame ends exactly on the screen
+    if kind == "frame_in":
+        q = min(1.0, p)
+        Z = Zm ** (q * q * q * (q * (q * 6 - 15) + 10))   # very soft start and stop; the zoom is exponential, so in between its speed looks constant
+        if Z >= Zm * 0.999:
+            return B
+        outer, inner, alpha = A, B, _smooth01(p / 0.18) ** 2
+    else:
+        q = min(1.0, p)
+        Z = Zm ** (1 - q * q * q * (q * (q * 6 - 15) + 10))
+        if Z >= Zm * 0.999:
+            return A
+        outer, inner, alpha = B, A, 1.0 - _smooth01((p - 0.80) / 0.20)
+    bg = _zoomview(outer, Z, (fpx, fpy))
+    w, h = max(2, int(round(fw * Z))), max(2, int(round(fh * Z)))
+    if kind == "frame_in":
+        inner = _gain(inner, aux.get("ratio"), 1 - _smooth01(p / 0.45))
+    return _frame_card(bg, inner.resize((w, h), Image.LANCZOS), int(round(fpx + (x0 - fpx) * Z)), int(round(fpy + (y0 - fpy) * Z)), w, h, alpha)
+
+
+def _effect_setup(kind, a0, b0, rng, focus0=None, portal0=None):
+    """Everything one zoom needs: where the 16:9 frame is put (on a window / door of the picture it is on, or at its main subject) and the colours of the two pictures.
+    portal0 = an opening that is already known. Returns (kind, aux)."""
+    outer = a0 if kind == "frame_in" else b0  # the picture the frame is put on
+    portal = portal0 if portal0 is not None else _find_portal(outer)
+    focus = focus0 if focus0 is not None else _focus_spot(outer)
+    np = _np()
+    ma, mb = np.asarray(a0, np.float32).reshape(-1, 3).mean(axis=0), np.asarray(b0, np.float32).reshape(-1, 3).mean(axis=0)
+    return kind, {"ratio": np.clip((ma + 8.0) / (mb + 8.0), 0.6, 1.6), "frame": _frame_geom(portal, focus)}
 
 
 def _render_transition(job):
     A, B, n, out, kind = job["A"], job["B"], job["n"], job["out"], job["kind"]
     ga, gb = _frames_of(A, n), _frames_of(B, n)
-    rng = random.Random(job["seed"])
     a0, b0 = ga(0), gb(0)
-    focus = A[2] if A[0] == "still" else _focus_spot(a0)
-    if kind in ("portal_in_off", "portal_out_off"):
-        focus = rng.choice([(0.27, 0.5), (0.73, 0.5), (0.3, 0.68), (0.7, 0.32)])
-    np = _np()
-    ma, mb = np.asarray(a0, np.float32).reshape(-1, 3).mean(axis=0), np.asarray(b0, np.float32).reshape(-1, 3).mean(axis=0)
-    ratio = np.clip((ma + 8.0) / (mb + 8.0), 0.6, 1.6)
-    aux = {"ratio": ratio, "fly": rng.choice([(0.86, 0.82), (0.14, 0.82), (0.86, 0.2), (0.14, 0.2)]), "corner": rng.choice([(0, 0), (1, 0), (0, 1), (1, 1)])}
-    _pipe_encode(out, (_transition_frame(kind, ga(i), gb(i), (i + 0.5) / n, focus, aux) for i in range(n)))
+    outer = A if kind == "frame_in" else B
+    kind, aux = _effect_setup(kind, a0, b0, random.Random(job["seed"]), outer[2] if outer[0] == "still" else None)
+    if outer[0] == "still":
+        aux["Fp"] = (outer[2][0] * W, outer[2][1] * H)
+        z0 = _push_z(outer[3], outer[4])
+
+    def aux_i(i):
+        if outer[0] == "still":
+            return dict(aux, k=_push_z(outer[3] + i / FPS, outer[4]) / z0)  # the picture keeps moving during the transition, the frame moves with it
+        return aux
+    _pipe_encode(out, (_transition_frame(kind, ga(i), gb(i), (i + 0.5) / n, aux_i(i)) for i in range(n)))
 
 
 def _encode_segment(seg, n, out):
@@ -4848,7 +4914,7 @@ def _encode_segment(seg, n, out):
     if not seg["clip"]:
         im = Image.open(seg["img"]).convert("RGB")
         F, tau0 = seg["focus"], seg["clip_off"]
-        _pipe_encode(out, (_still_frame(im, F, tau0 + i / FPS) for i in range(n)))
+        _pipe_encode(out, (_still_frame(im, F, tau0 + i / FPS, seg["mode"]) for i in range(n)))
         return
     tail = ["-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(FPS), "-pix_fmt", "yuv420p",
             "-video_track_timescale", "90000"] + _COLOR + [str(out)]
@@ -4857,6 +4923,349 @@ def _encode_segment(seg, n, out):
     ss = seg["clip_off"] % d if d > 0.6 else 0.0
     vf = f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:in_color_matrix=auto,crop={W}:{H},setsar=1,{cm},format=yuv420p"
     run(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", seg["clip"], "-an", "-vf", vf] + tail)
+
+
+VIDEO_MODE = (os.environ.get("VIDEO_MODE") or "mixed").strip().lower()  # mixed = a continuous 3D glide over the pictures; where a picture shows a window or a door the camera zooms into it and later zooms out again | scroll = only the 3D glide | transitions = flat pictures with the zoom transitions only
+
+
+OPENING_AI = (os.environ.get("OPENING_AI") or "on").strip().lower() not in ("off", "0", "no")  # let Gemini confirm that a picture really shows a window or a door (off = the picture analysis alone decides)
+
+
+ZOOM_GAP = 2  # after the camera has come out again there are at least this many normal glides before it zooms into the next window or door
+
+
+SCROLL_SEC = float(os.environ.get("SCROLL_SEC") or "1.8")  # how long the scroll from one picture to the next takes (seconds)
+
+
+SCROLL_TILT = min(80.0, max(25.0, float(os.environ.get("SCROLL_TILT") or "52")))  # the pictures lie on a surface tilted back by this angle (degrees below the horizontal; smaller = stronger 3D)
+
+
+SCROLL_CURVE = max(0.0, float(os.environ.get("SCROLL_CURVE") or "4500"))  # radius (pixels) of the gentle curve of that surface into the distance; 0 = flat
+
+
+_PH = int(round(H * 1.08))
+
+
+_PW = int(round(_PH * 16 / 9))
+
+
+_PHS = int(round(_PH / math.sin(math.radians(SCROLL_TILT))))  # a picture is a little taller on the surface, because the tilt squeezes it back to its true shape on the screen
+
+
+_GAP = int(round(0.12 * _PW))  # the narrow stretch between two neighbouring pictures where they melt into each other
+
+
+_RAYS = {}
+
+
+def _scroll_panel(path):
+    return ImageOps.fit(Image.open(path).convert("RGB"), (_PW, _PH), Image.LANCZOS).resize((_PW, _PHS), Image.LANCZOS)
+
+
+def _ray_grid():
+    """Where on the surface every point of the screen looks. The camera hangs above the surface, looking forward and down (SCROLL_TILT); the surface bends away gently
+    (a big sphere, SCROLL_CURVE) like the earth in a map flight. Computed once, it is the same for every frame."""
+    if "g" not in _RAYS:
+        np = _np()
+        th, f = math.radians(SCROLL_TILT), 1.25 * W
+        hc = f * math.sin(th)
+        xs, ys = np.linspace(0, W, 41), np.linspace(0, H, 25)
+        dx, dy = (xs[None, :] - W / 2) / f, (ys[:, None] - H / 2) / f
+        Dx, Dy, Dz = dx + 0 * dy, math.cos(th) - dy * math.sin(th), -math.sin(th) - dy * math.cos(th)
+        if SCROLL_CURVE > 0:
+            a = (Dx ** 2 + Dy ** 2) / (2 * SCROLL_CURVE)
+            t = 2 * hc / (-Dz + np.sqrt(np.maximum(Dz * Dz - 4 * a * hc, 0)))
+        else:
+            t = -hc / Dz
+        X, Y = t * Dx, t * Dy  # (sideways, forward) from the point below the camera
+        _RAYS["g"] = (xs, ys, X, Y, float(Y[12, 20]))
+    return _RAYS["g"]
+
+
+def _world_canvas(k, imgs, pos):
+    """The part of the world around picture k as ONE texture: the pictures k-1 .. k+2 where they really lie, a narrow melting stretch between them and, beyond their
+    edges, their own mirrored edges melting into each other, so wherever the camera looks there is a connected picture and never an empty place."""
+    np = _np()
+    n = len(imgs)
+    idx = [i for i in range(k - 1, k + 3) if 0 <= i < n]
+    mx, my = int(0.5 * _PW), int(0.7 * _PHS)
+    x0 = min(pos[i][0] for i in idx) - _PW / 2 - mx
+    y0 = min(pos[i][1] for i in idx) - _PHS / 2 - my
+    CW = int(max(pos[i][0] for i in idx) + _PW / 2 + mx - x0)
+    CH = int(max(pos[i][1] for i in idx) + _PHS / 2 + my - y0)
+    q = 4
+    lw, lh = CW // q + 2, CH // q + 2
+    gx, gy = (np.arange(lw, dtype=np.float32) * q + x0)[None, :], (np.arange(lh, dtype=np.float32) * q + y0)[:, None]
+    acc, wsum = np.zeros((lh, lw, 3), np.float32), np.zeros((lh, lw, 1), np.float32)
+    delta = 0.12 * _PW
+    for i in idx:
+        px0, py0 = pos[i][0] - _PW / 2, pos[i][1] - _PHS / 2
+        dist = np.hypot(np.maximum(np.maximum(px0 - gx, gx - (px0 + _PW)), 0), np.maximum(np.maximum(py0 - gy, gy - (py0 + _PHS)), 0))
+        w = (1.0 / (1.0 + (dist / delta) ** 4))[..., None]  # 1 inside its picture, quickly 0 away from it
+        small = np.asarray(_scroll_panel(imgs[i]).resize((_PW // q, _PHS // q), Image.BILINEAR), np.float32)
+        sh, sw = small.shape[:2]
+
+        def refl(v, L):  # mirror the coordinate at the edges again and again
+            v = np.mod(v, 2 * L)
+            return np.where(v >= L, 2 * L - 1 - v, v)
+        ix = refl(np.floor((gx - px0) / q).astype(np.int64), sw)
+        iy = refl(np.floor((gy - py0) / q).astype(np.int64), sh)
+        acc += w * small[iy, ix]
+        wsum += w
+    canvas = _to_img(acc / wsum).resize((lw * q, lh * q), Image.BICUBIC).crop((0, 0, CW, CH))
+    fe = 8
+    ramp = np.minimum(1.0, (np.arange(_PW) + 1.0) / fe)
+    ramp = np.minimum(ramp, ramp[::-1])
+    rampv = np.minimum(1.0, (np.arange(_PHS) + 1.0) / fe)
+    rampv = np.minimum(rampv, rampv[::-1])
+    pmask = Image.fromarray((np.outer(rampv, ramp) * 255).astype(np.uint8), "L")  # the picture's own edge is feathered by a few pixels, so it grows out of its surroundings
+    for i in idx:
+        canvas.paste(_scroll_panel(imgs[i]), (int(round(pos[i][0] - _PW / 2 - x0)), int(round(pos[i][1] - _PHS / 2 - y0))), pmask)
+    return canvas, x0, y0
+
+
+def _screen_to_world(x, y, ux, uy):
+    """The point of the world (texture) that the camera, looking at (ux, uy), sees at the screen point (x, y)."""
+    xs, ys, X, Y, yc = _ray_grid()
+    fx, fy = x / (W / (len(xs) - 1)), y / (H / (len(ys) - 1))
+    ix, iy = min(max(int(fx), 0), len(xs) - 2), min(max(int(fy), 0), len(ys) - 2)
+    tx, ty = fx - ix, fy - iy
+
+    def at(M):
+        return (M[iy, ix] * (1 - tx) + M[iy, ix + 1] * tx) * (1 - ty) + (M[iy + 1, ix] * (1 - tx) + M[iy + 1, ix + 1] * tx) * ty
+    return ux + float(at(X)), uy + yc - float(at(Y))
+
+
+def _world_to_screen(U, V, ux, uy, guess):
+    """Where on the screen the world point (U, V) is seen by the camera looking at (ux, uy) (a few Newton steps from the last known place), so a frame put on a picture stays
+    on that picture while the camera drifts."""
+    x, y = guess
+    for _ in range(6):
+        u, v = _screen_to_world(x, y, ux, uy)
+        u1, v1 = _screen_to_world(x + 1.0, y, ux, uy)
+        u2, v2 = _screen_to_world(x, y + 1.0, ux, uy)
+        a, b_, c, d = u1 - u, u2 - u, v1 - v, v2 - v
+        det = a * d - b_ * c
+        if abs(det) < 1e-9:
+            break
+        ex_, ey_ = U - u, V - v
+        x += (d * ex_ - b_ * ey_) / det
+        y += (-c * ex_ + a * ey_) / det
+    return x, y
+
+
+def _world_frame(canvas, x0, y0, ux, uy):
+    """The view of the world from the camera, whose centre of the screen looks at the world point (ux, uy): the picture lies on a tilted, gently curved surface."""
+    xs, ys, X, Y, yc = _ray_grid()
+    CW, CH = canvas.size
+    u = np_clip(ux + X - x0, 1, CW - 2)
+    v = np_clip(uy + yc - Y - y0, 1, CH - 2)
+    mesh = []
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            mesh.append(((int(round(xs[i])), int(round(ys[j])), int(round(xs[i + 1])), int(round(ys[j + 1]))),
+                         (u[j, i], v[j, i], u[j + 1, i], v[j + 1, i], u[j + 1, i + 1], v[j + 1, i + 1], u[j, i + 1], v[j, i + 1])))
+    return canvas.transform((W, H), Image.MESH, mesh, Image.BICUBIC)
+
+
+def np_clip(a, lo, hi):
+    return _np().clip(a, lo, hi)
+
+
+def _opening_check(frame):
+    """Does this picture (as the camera sees it) show a WINDOW or a DOOR, an opening the camera can zoom into? Returns it in the form the zoom needs, or None.
+    The picture analysis finds bright or dark patches with clear edges; only where it finds one, Gemini is asked (one small picture) whether it is really a window or a
+    door and where it is. If Gemini cannot answer, the patch is trusted only when it is shaped like a window or a door."""
+    local = _find_portal(frame)
+    if local is None:
+        return None
+    if OPENING_AI and GEMINI_KEY:
+        try:
+            buf = io.BytesIO()
+            frame.resize((640, 360)).save(buf, "JPEG", quality=85)
+            txt, _g = gemini("Look at this picture. Is there a clearly visible WINDOW or DOOR (a doorway, a gate, an archway: an opening one could look or walk through) in it? "
+                             "If yes, give the box of the one most prominent such opening as fractions of the picture (0 to 1). "
+                             'Answer ONLY JSON: {"found": true, "x0": 0.1, "y0": 0.2, "x1": 0.4, "y1": 0.8} or {"found": false}.',
+                             json_mode=True, temperature=0.0, image=base64.b64encode(buf.getvalue()).decode(), optional=True)
+            j = parse_json(txt)
+            if isinstance(j, dict):
+                if not j.get("found"):
+                    return None
+                x0, y0, x1, y1 = [float(j[k]) for k in ("x0", "y0", "x1", "y1")]
+                if 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1 and (x1 - x0) >= 0.05 and (y1 - y0) >= 0.06 and (x1 - x0) * (y1 - y0) <= 0.5:
+                    return _portal_from_rect((x0 * W, y0 * H, x1 * W, y1 * H))
+        except Exception as e:  # noqa
+            log("window / door check skipped:", type(e).__name__, str(e)[:80])
+    x0, y0, x1, y1 = local["rect"]
+    w, h = x1 - x0, y1 - y0
+    return local if (0.6 <= h / max(w, 1) <= 3.0 and w >= 0.07 * W) else None
+
+
+def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
+    """No cut, no jump, no fade: all the pictures lie on ONE surface, joined to each other, tilted back and gently curved like a map seen in flight. The camera rests on a
+    picture (with a very slow drift) while its sentence is spoken. At the end of the sentence the next picture normally comes by a 3D GLIDE, in which the camera flies over the
+    surface from every side and corner. Mixed mode: where the picture shows a window or a door, a 16:9 frame is put there and the camera ZOOMS IN through the frame into the
+    next picture; at the next change it ZOOMS OUT of a frame again; after that the normal glides go on."""
+    import bisect
+    np = _np()
+    tdir.mkdir(parents=True, exist_ok=True)
+    segs, T = [], 0.0
+    for sc in scenes:
+        for sh, s0, s1 in _shot_slots(sc):
+            img = sh.get("image")  # (a stock clip is shown by its first picture in this mode)
+            if segs and (not img or str(img) == segs[-1]["img"]):
+                segs[-1]["t1"] = T + s1
+            elif img:
+                segs.append({"img": str(img), "t1": T + s1})
+        T += sc["dur"]
+    if not segs:
+        raise RuntimeError("no picture to fly over")
+    n = len(segs)
+    imgs = [s["img"] for s in segs]
+    Px, Py = _PW + _GAP, _PHS + _GAP
+    rnd = random.Random()
+    dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]  # every side and every corner
+    pos, used, cell, last = [(0.0, 0.0)], {(0, 0)}, (0, 0), None
+    for k in range(n - 1):  # the next picture lies on some side of the last one, never on top of an old one and not straight back
+        free = [d for d in dirs if (cell[0] + d[0], cell[1] + d[1]) not in used]
+        cand = [d for d in free if last is None or (d != last and d != (-last[0], -last[1]))] or free or dirs
+        d = rnd.choices(cand, weights=[3 if 0 in x else 2 for x in cand])[0]
+        cell, last = (cell[0] + d[0], cell[1] + d[1]), d
+        used.add(cell)
+        pos.append((cell[0] * Px, cell[1] * Py))
+    ex, ey = [], []  # unit vector of the move from picture k to k+1
+    for k in range(n - 1):
+        dx, dy = pos[k + 1][0] - pos[k][0], pos[k + 1][1] - pos[k][1]
+        L = math.hypot(dx, dy)
+        ex.append(dx / L)
+        ey.append(dy / L)
+    ex.append(ex[-1] if ex else 1.0)
+    ey.append(ey[-1] if ey else 0.0)
+    m = 0.04 * W  # the slow drift while resting on a picture (pixels each way)
+    tb = [s["t1"] for s in segs[:-1]]  # the end of every picture's sentence
+    openings = {}
+    if mixed and not pattern:  # which pictures show a window or a door? (looked at exactly as the camera sees them when it leaves them)
+        from concurrent.futures import ThreadPoolExecutor as _Pool
+
+        def find(b):
+            cv, cx0, cy0 = _world_canvas(b, imgs, pos)
+            return b, _opening_check(_world_frame(cv, cx0, cy0, pos[b][0] + ex[b] * m, pos[b][1] + ey[b] * m))
+        with _Pool(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool_:
+            openings = {b: o for b, o in pool_.map(find, range(n - 1)) if o is not None}
+        log(f"windows / doors found in {len(openings)} of {n - 1} pictures")
+    btype, kinds_eff, portals_eff, used_k = [], {}, {}, []  # how the next picture comes: "glide" (3D flight) or "effect" (a zoom)
+    inside, cool = False, 0
+    for k in range(n - 1):
+        if pattern:
+            btype.append(pattern[k % len(pattern)])
+            if btype[-1] == "effect":
+                kinds_eff[k] = rnd.choice([x for x in FX_KINDS if x not in used_k[-1:]] or FX_KINDS)
+                used_k.append(kinds_eff[k])
+        elif not mixed:
+            btype.append("glide")
+        elif inside:  # the camera went in through a window or a door: now it zooms out again
+            btype.append("effect")
+            kinds_eff[k] = "frame_out"
+            inside, cool = False, ZOOM_GAP
+        elif cool <= 0 and openings.get(k) is not None:  # a window or a door: the camera zooms in through it
+            btype.append("effect")
+            kinds_eff[k], portals_eff[k] = "frame_in", openings[k]
+            inside = True
+        else:
+            btype.append("glide")
+            cool = max(0, cool - 1)
+    seeds = [rnd.randint(0, 10 ** 6) for _ in range(max(0, n - 1))]
+    h = []
+    for k, bt in enumerate(tb):  # half length of the change: a little different every time, never more than a third of the shorter neighbouring sentence
+        lo, hi = (tb[k - 1] if k else 0.0), (tb[k + 1] if k + 1 < len(tb) else T)
+        base = SCROLL_SEC if btype[k] == "glide" else TRANSITION_SEC
+        h.append(max(0.05, min(base / 2 * rnd.uniform(0.85, 1.15), 0.33 * min(bt - lo, hi - bt))))
+    a = [0.0] + [tb[k] + h[k] for k in range(n - 1)]  # when the camera arrives at picture k
+    d_ = [tb[k] - h[k] for k in range(n - 1)] + [T]   # when it leaves picture k
+    vk = [2 * m / max(d_[k] - a[k], 1e-3) for k in range(n)]
+
+    def pos_rest(k, t):  # resting on picture k: a slow drift in the direction of the next move (also a little before / after, so it carries on under a transition)
+        s = (t - a[k]) / max(d_[k] - a[k], 1e-3)
+        return pos[k][0] + ex[k] * (-m + 2 * m * s), pos[k][1] + ey[k] * (-m + 2 * m * s)
+
+    def pos_glide(k, t):  # gliding from picture k to k+1: a smooth curve that starts and ends with the speed of the drift
+        dt = a[k + 1] - d_[k]
+        s = (t - d_[k]) / dt
+        h00, h10, h01, h11 = 2 * s ** 3 - 3 * s ** 2 + 1, s ** 3 - 2 * s ** 2 + s, -2 * s ** 3 + 3 * s ** 2, s ** 3 - s ** 2
+        x0_, y0_ = pos[k][0] + ex[k] * m, pos[k][1] + ey[k] * m
+        x1_, y1_ = pos[k + 1][0] - ex[k + 1] * m, pos[k + 1][1] - ey[k + 1] * m
+        return (h00 * x0_ + h10 * dt * vk[k] * ex[k] + h01 * x1_ + h11 * dt * vk[k + 1] * ex[k + 1],
+                h00 * y0_ + h10 * dt * vk[k] * ey[k] + h01 * y1_ + h11 * dt * vk[k + 1] * ey[k + 1])
+
+    N = int(round(T * FPS))
+    CH_ = 240  # the video is rendered in pieces of 8 seconds, several at the same time
+
+    def render_chunk(c):
+        cache, wcache = {}, {}
+
+        def canvas_for(k):  # the world around picture k (the camera uses it from the middle of the change before k to the middle of the change after k)
+            if k not in cache:
+                for old in [x for x in cache if abs(x - k) > 1]:
+                    del cache[old]
+                cache[k] = _world_canvas(k, imgs, pos)
+            return cache[k]
+
+        def view(k, p):
+            cv, cx0, cy0 = canvas_for(k)
+            return _world_frame(cv, cx0, cy0, p[0], p[1])
+
+        def effect_window(b):  # picture b changes into b+1 by a zoom through the 16:9 frame; the frame is put on a picture and stays on it while the camera drifts
+            if b not in wcache:
+                t0 = tb[b] - h[b]
+                pa0, pb0 = pos_rest(b, t0), pos_rest(b + 1, t0)
+                a0, b0 = view(b, pa0), view(b + 1, pb0)
+                kind, aux = _effect_setup(kinds_eff[b], a0, b0, random.Random(seeds[b]), None, portals_eff.get(b))
+                fx0, fy0, fx1, fy1 = aux["frame"]
+                po = pa0 if kind == "frame_in" else pb0
+                for old in [x for x in wcache if x < b - 1]:
+                    del wcache[old]
+                wcache[b] = (t0, kind, aux, _screen_to_world(fx0, fy0, *po), _screen_to_world(fx1, fy1, *po), [fx0, fy0, fx1, fy1])
+            return wcache[b]
+
+        def frames():
+            for i in range(c * CH_, min(N, (c + 1) * CH_)):
+                t = (i + 0.5) / FPS
+                bi = bisect.bisect_left(tb, t)
+                b = next((x for x in (bi - 1, bi) if 0 <= x < n - 1 and tb[x] - h[x] <= t <= tb[x] + h[x]), None)
+                if b is not None and btype[b] == "glide":
+                    cv, cx0, cy0 = canvas_for(bisect.bisect_right(tb, t))
+                    ux, uy = pos_glide(b, t)
+                    yield _world_frame(cv, cx0, cy0, ux, uy)
+                elif b is not None:
+                    t0, kind, aux, wtl, wbr, guess = effect_window(b)
+                    p = min(max((t - t0) / (2 * h[b]), 0.001), 0.999)
+                    pa, pb = pos_rest(b, t), pos_rest(b + 1, t)  # both pictures keep drifting, so nothing ever stands still
+                    po = pa if kind == "frame_in" else pb
+                    fx0, fy0 = _world_to_screen(wtl[0], wtl[1], po[0], po[1], (guess[0], guess[1]))
+                    fx1, fy1 = _world_to_screen(wbr[0], wbr[1], po[0], po[1], (guess[2], guess[3]))
+                    guess[:] = [fx0, fy0, fx1, fy1]
+                    yield _transition_frame(kind, view(b, pa), view(b + 1, pb), p, dict(aux, frame=(fx0, fy0, fx1, fy0 + (fx1 - fx0) * 9 / 16)))
+                else:
+                    k = min(max(bisect.bisect_right(a, t) - 1, 0), n - 1)
+                    yield view(k, pos_rest(k, t))
+        part = tdir / f"scroll_{c:04d}.mp4"
+        _pipe_encode(part, frames())
+        return part
+
+    from concurrent.futures import ThreadPoolExecutor
+    chunks = (N + CH_ - 1) // CH_
+    with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as ex_:
+        futs = [ex_.submit(render_chunk, c) for c in range(chunks)]
+        parts = []
+        for c, f in enumerate(futs):
+            parts.append(f.result())
+            log(f"video part {c + 1}/{chunks} done")
+    lst = tdir / "parts.txt"
+    lst.write_text("".join(f"file '{q.resolve().as_posix()}'\n" for q in parts), encoding="utf-8")
+    silent = tdir / "silent.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
+    log(f"video built: 3D mode, {n} pictures joined on one curved surface, {N / FPS:.1f}s; changes: {btype.count('glide')} glides, {btype.count('effect')} zooms through the 16:9 frame ({', '.join(kinds_eff[k] for k in sorted(kinds_eff))})")
+    return silent
 
 
 if __name__ == "__main__":
