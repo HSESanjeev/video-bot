@@ -3952,6 +3952,7 @@ def cast_apply(sh, r):
     sh["motion"] = False
     sh["ai_only"] = True
     sh["cast_ids"] = ids
+    sh["cast_loc"], sh["cast_fr"] = loc, fr
 
 
 def cast_plan(scenes, topic=""):
@@ -4043,10 +4044,10 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
     return False
 
 
-def gen_image_cast(prompt, out, refs=()):
+def gen_image_cast(prompt, out, refs=(), suffix=None):
     """AI only (never a stock photo of a stranger): Gemini with reference portraits -> Cloudflare Flux -> local SD-Turbo."""
     size = (1920, 1080)
-    full = f"{prompt}, {CAST_SUFFIX}"
+    full = f"{prompt}, {suffix or CAST_SUFFIX}"
     chain = []
     if refs:
         chain.append(("gemini-ref", lambda: img_gemini_ref(prompt, out, list(refs), size)))
@@ -4079,6 +4080,112 @@ def cast_refs(scenes, imgdir):
             CAST["refs"][cid] = p
     CAST["order"] = [c for c in sorted(freq, key=lambda c: -freq[c])[:CAST_REF_MAX] if c in CAST["refs"]]
     log(f"cast: reference portraits made for {sorted(CAST['refs'])}")
+
+
+CHAR_LAYER = os.environ.get("CHAR_LAYER", "1") != "0"  # 1 = the people of the story are CUT-OUT characters (from a green-screen character sheet) that glide in over an EMPTY background picture; 0 = people inside the pictures
+CHAR_MAX = int(os.environ.get("CHAR_MAX", "3"))  # how many main characters get a character sheet
+CHAR_H = float(os.environ.get("CHAR_HEIGHT") or "0.66")  # height of a character, as part of the screen height
+CHAR_GLOW = float(os.environ.get("CHAR_GLOW") or "1")  # soft warm glow behind the cut-out characters (0 = none)
+CHAR_PARALLAX = float(os.environ.get("CHAR_PARALLAX") or "1.3")  # the character layer moves this much faster than the background while it glides in / out
+CAST_SHEET_SUFFIX = ("CHARACTER SHEET on a perfectly flat, solid, pure chroma-key green (#00FF00) background filling the whole picture: the SAME person drawn 3 times side by side in 3 different full-body poses "
+                     "(standing calm, worried / afraid, pointing or speaking), head to feet fully visible, every figure completely separate with clear green space between them, "
+                     "flat even studio light, no floor, no cast shadow, no props, no other objects, NO green clothes, no text, no letters, photorealistic, sharp, highly detailed")
+
+
+def chroma_cutouts(sheet, outdir, prefix, max_n=4):
+    """A green-screen character sheet -> one transparent PNG per figure (left to right). The green is removed with a soft edge and the green light on the edges is taken out."""
+    np = _np()
+    from scipy import ndimage as ndi
+    im = np.asarray(Image.open(sheet).convert("RGB"), np.float32)
+    h_, w_ = im.shape[:2]
+    border = np.concatenate([im[:6].reshape(-1, 3), im[-6:].reshape(-1, 3), im[:, :6].reshape(-1, 3), im[:, -6:].reshape(-1, 3)])
+    bg = np.median(border, axis=0)
+    if not (bg[1] > bg[0] + 40 and bg[1] > bg[2] + 40):
+        log("  character sheet has no green background:", [int(v) for v in bg])
+        return []
+    r, g, b = im[..., 0], im[..., 1], im[..., 2]
+    rel = (g - np.maximum(r, b)) / (g + 1.0)  # how green a pixel is, relative to its own brightness (dark green screen parts count too)
+    alpha = np.clip((0.55 - rel) / 0.25, 0.0, 1.0)
+    alpha[g < 25] = 1.0  # very dark = never the screen
+    hard = ndi.binary_opening(alpha > 0.5, iterations=1)
+    lab, cnt = ndi.label(hard)
+    objs = ndi.find_objects(lab)
+    cand = []
+    for i, sl in enumerate(objs):
+        area = int((lab[sl] == i + 1).sum())
+        hh, ww = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if area > 0.012 * h_ * w_ and hh > 0.28 * h_ and hh > 0.8 * ww * 0.5:
+            cand.append((sl[1].start, i + 1, sl))
+    cand.sort()
+    outs = []
+    spill = np.clip((rel - 0.10) / 0.25, 0.0, 1.0)[..., None]
+    g2 = np.minimum(g, np.maximum(r, b) * 1.02 + 4.0)
+    clean = np.stack([r, g * (1 - spill[..., 0]) + g2 * spill[..., 0], b], axis=-1)  # no green light on the edges
+    for x0_, lid, sl in cand[:max_n]:
+        m = ndi.binary_dilation(lab == lid, iterations=3)
+        a = alpha * m
+        a = ndi.grey_erosion(a, size=(2, 2))
+        a = ndi.gaussian_filter(a, 0.7)
+        pad = 6
+        y0, y1 = max(0, sl[0].start - pad), min(h_, sl[0].stop + pad)
+        xa, xb = max(0, sl[1].start - pad), min(w_, sl[1].stop + pad)
+        rgba = np.dstack([np.clip(clean[y0:y1, xa:xb], 0, 255), np.clip(a[y0:y1, xa:xb], 0, 1) * 255]).astype(np.uint8)
+        p = Path(outdir) / f"{prefix}_{len(outs)}.png"
+        Image.fromarray(rgba, "RGBA").save(p)
+        outs.append(p)
+    return outs
+
+
+def cast_cutouts(scenes, imgdir):
+    """The characters as CUT-OUTS: one green-screen character sheet per main person -> transparent figures. Every picture that shows people gets an EMPTY background (the place only) and
+    the figures to glide in over it (shot['char_layers']). If a sheet fails, that person stays inside the pictures as before."""
+    CAST["cuts"] = {}
+    if not (CHAR_LAYER and CAST["on"]):
+        return 0
+    freq = {}
+    for sc in scenes:
+        for sh in sc.get("shots") or []:
+            for c in sh.get("cast_ids") or []:
+                freq[c] = freq.get(c, 0) + 1
+    for cid in sorted(freq, key=lambda c: -freq[c])[:CHAR_MAX]:
+        sheet = imgdir / f"sheet_{cid}.png"
+        pr = f"{CAST['chars'][cid]['name']}: {CAST['chars'][cid]['desc']}. {CAST['style']}"
+        ref = [CAST["refs"][cid]] if cid in CAST["refs"] else []
+        for attempt in range(2):
+            try:
+                if gen_image_cast(pr, sheet, refs=ref, suffix=CAST_SHEET_SUFFIX):
+                    cuts = chroma_cutouts(sheet, imgdir, f"cut_{cid}")
+                    if cuts:
+                        CAST["cuts"][cid] = cuts
+                        break
+            except Exception as e:  # noqa
+                log(f"  character sheet {cid} failed: {type(e).__name__}: {str(e)[:100]}")
+    log(f"cast: character cut-outs ready for {sorted(CAST['cuts'])} ({sum(len(v) for v in CAST['cuts'].values())} figures)")
+    used, side, bgn, n = {}, 1, 0, 0
+    wide = ("wide shot", "medium wide shot", "low-angle wide shot", "eye-level wide shot")
+    for sc in scenes:
+        for sh in sc.get("shots") or []:
+            ids = [c for c in (sh.get("cast_ids") or []) if c in CAST["cuts"]]  # only the background is drawn; the people come on top as cut-outs
+            if not ids:
+                continue  # no cut-out at all (every sheet failed): the picture stays as it was
+            layers = []
+            for j, c in enumerate(ids[:2]):
+                cuts = CAST["cuts"][c]
+                i_ = used.get(c, 0)
+                used[c] = i_ + 1
+                slot = (-0.7, 0.7)[j] if len(ids) > 1 else 0.55 * side
+                layers.append({"png": str(cuts[i_ % len(cuts)]), "slot": slot})
+            side = -side
+            loc = sh.get("cast_loc") or next(iter(CAST["locs"]), "")
+            place = CAST["locs"].get(loc, "a quiet place of the story")
+            bgn += 1
+            sh["prompt_en"] = clean_short(f"{wide[bgn % len(wide)]} of an EMPTY place, nobody in it: {place}. No people, no humans, no figures, no silhouettes, no faces. "
+                                           f"Open free floor space in the lower middle. {CAST['style']}", 700)
+            sh["cast_ids"] = []
+            sh["char_layers"] = layers
+            n += 1
+    log(f"cast: {n} pictures are now empty places with character cut-outs on top")
+    return n
 
 
 IMG_NOTE = [""]
@@ -4315,6 +4422,10 @@ def pipeline():
         cast_refs(scenes, imgdir)
     except Exception as e:  # noqa
         log("cast refs failed:", type(e).__name__, str(e)[:120])
+    try:
+        cast_cutouts(scenes, imgdir)
+    except Exception as e:  # noqa
+        log("cast cut-outs failed, people stay inside the pictures:", type(e).__name__, str(e)[:120])
     failed, requested = make_visuals(scenes, imgdir)
     abort_pct = float(os.environ.get("IMAGE_ABORT_PCT") or "0")  # 0 = the video is ALWAYS made; e.g. 35 = cancel when more than 35% of the pictures are missing
     if failed:
@@ -5241,6 +5352,48 @@ def _flat_frame(canvas, x0, y0, ux, uy):
     return canvas.resize((W, H), Image.BICUBIC, box=(bx0, by0, bx0 + 2 * hw, by0 + 2 * hh))
 
 
+_SPR_MAX = 70
+
+
+def _char_sprite(cache, png, hq):
+    """A character as a sprite of height hq: the cut-out with a soft warm glow behind it and a small contact shadow under its feet. Returns (sprite, feet x, feet y inside the sprite)."""
+    key = (png, hq)
+    if key in cache:
+        return cache[key]
+    np = _np()
+    base = _SHADE.setdefault("chars", {})
+    if png not in base:
+        base[png] = Image.open(png).convert("RGBA")
+    im = base[png]
+    w = max(2, int(round(im.width * hq / im.height)))
+    im = im.resize((w, hq), Image.LANCZOS)
+    pad = int(0.16 * hq)
+    cw, ch = w + 2 * pad, hq + 2 * pad
+    spr = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    al = im.split()[3]
+    sh = Image.new("L", (cw, ch), 0)  # contact shadow
+    ImageDraw.Draw(sh).ellipse([pad + w * 0.1, pad + hq - 0.035 * hq, pad + w * 0.9, pad + hq + 0.035 * hq], fill=110)
+    sh = sh.filter(ImageFilter.GaussianBlur(0.02 * hq + 1))
+    spr.paste(Image.new("RGBA", (cw, ch), (0, 0, 0, 255)), (0, 0), sh)
+    if CHAR_GLOW > 0:
+        ga = Image.new("L", (cw, ch), 0)
+        ga.paste(al, (pad, pad))
+        ga = ga.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.045 * hq))
+        ga = ga.point(lambda v: int(min(255, v * 0.95 * min(1.0, CHAR_GLOW))))
+        spr.paste(Image.new("RGBA", (cw, ch), (255, 150, 40, 255)), (0, 0), ga)
+        ol = Image.new("L", (cw, ch), 0)  # the thin bright yellow outline round the cut-out, as in the reference
+        ol.paste(al, (pad, pad))
+        r_ = max(1, int(round(hq / 360)))
+        ring = ImageChops.subtract(ol.filter(ImageFilter.MaxFilter(2 * r_ + 1)), ol.filter(ImageFilter.MinFilter(3)))
+        ring = ring.filter(ImageFilter.GaussianBlur(0.6))
+        spr.paste(Image.new("RGBA", (cw, ch), (255, 214, 70, 255)), (0, 0), ring.point(lambda v: int(min(255, v * 1.6))))
+    spr.alpha_composite(im, (pad, pad))
+    if len(cache) >= _SPR_MAX:
+        cache.pop(next(iter(cache)))
+    cache[key] = (spr, cw / 2.0, pad + hq)
+    return cache[key]
+
+
 def np_clip(a, lo, hi):
     return _np().clip(a, lo, hi)
 
@@ -5274,6 +5427,9 @@ def _opening_check(frame):
     return local if (0.6 <= h / max(w, 1) <= 3.0 and w >= 0.07 * W) else None
 
 
+FLAT_ONLY = (os.environ.get("FLAT_ONLY") or "1") not in ("0", "off", "false", "no")  # 1 = only the flat scroll (no 3D glide, no frame zoom)
+
+
 def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     """No cut, no jump, no fade: all the pictures lie on ONE surface, joined to each other, tilted back and gently curved like a map seen in flight. The camera rests on a
     picture (with a very slow drift) while its sentence is spoken. At the end of the sentence the next picture normally comes by a 3D GLIDE, in which the camera flies over the
@@ -5289,7 +5445,7 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             if segs and (not img or str(img) == segs[-1]["img"]):
                 segs[-1]["t1"] = T + s1
             elif img:
-                segs.append({"img": str(img), "t1": T + s1})
+                segs.append({"img": str(img), "t1": T + s1, "chars": list(sh.get("char_layers") or [])})
         T += sc["dur"]
     if not segs:
         raise RuntimeError("no picture to fly over")
@@ -5319,7 +5475,7 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     m = 0.04 * W  # the slow drift while resting on a picture (pixels each way)
     tb = [s["t1"] for s in segs[:-1]]  # the end of every picture's sentence
     openings = {}
-    if mixed and not pattern:  # which pictures show a window or a door? (looked at as a plain picture)
+    if mixed and not pattern and not FLAT_ONLY:  # which pictures show a window or a door? (looked at as a plain picture)
         for b_ in range(n - 1):
             o = _opening_check(_scroll_panel(imgs[b_]).resize((W, H), Image.BILINEAR))
             if o is not None:
@@ -5353,6 +5509,9 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
         else:
             btype.append("glide")
             cool = max(0, cool - 1)
+    if FLAT_ONLY:  # no 3D glide and no zoom through a frame: only the flat scroll over one sheet, in every direction
+        btype, kinds_eff, portals_eff = ["fglide"] * (n - 1), {}, {}
+        flat_k = [True] * n
     seeds = [rnd.randint(0, 10 ** 6) for _ in range(max(0, n - 1))]
     h = []
     for k, bt in enumerate(tb):  # half length of the change: a little different every time, never more than a third of the shorter neighbouring sentence
@@ -5396,6 +5555,21 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             ov_plan.append((bnd, tb[bnd] + h[bnd], (tb[bnd + 1] + h[bnd + 1]) if bnd + 1 < n - 1 else T))
     N = int(round(T * FPS))
     CH_ = 240  # the video is rendered in pieces of 8 seconds, several at the same time
+    layers = {}  # the cut-out characters of every picture: where they stand in the world (3D surface and flat sheet) and where they stand on the screen when the camera rests on their picture
+    fxs, fys = W / (0.84 * _PW), H / (0.84 * _PHS)  # flat view: world pixels -> screen pixels
+    for j, sg in enumerate(segs):
+        for L in sg.get("chars") or []:
+            if not Path(L["png"]).exists():
+                continue
+            U, V = pos[j][0] + L["slot"] * 0.30 * _PW, pos[j][1] + 0.30 * _PHS
+            R3, R3b = _world_to_screen(U, V, pos[j][0], pos[j][1]), _world_to_screen(U + 100, V, pos[j][0], pos[j][1])
+            if R3 is None or R3b is None:
+                continue
+            sd_ = (1 if ex[j - 1] > 0 else -1) if (j > 0 and abs(ex[j - 1]) > 0.35) else (1 if L["slot"] >= 0 else -1)  # from the side the new picture comes from
+            layers.setdefault(j, []).append({"side": sd_, "png": L["png"], "U": U, "V": V, "U2": pos2[j][0] + L["slot"] * 0.30 * _PW, "V2": pos2[j][1] + 0.30 * _PHS,
+                                             "R3": R3, "sx0": (R3b[0] - R3[0]) / 100.0})
+    if layers:
+        log(f"character cut-outs: {sum(len(v) for v in layers.values())} on {len(layers)} pictures")
 
     def render_chunk(c):
         cache, wcache, fcache = {}, {}, {}
@@ -5441,10 +5615,56 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
                     if quad is None or all(q[0] < -0.4 * W for q in quad) or all(q[0] > 1.4 * W for q in quad) or all(q[1] < -0.4 * H for q in quad) or all(q[1] > 1.4 * H for q in quad):
                         continue
                     if win["inner"] is None:  # what is in the frame: the next picture (frame_in) / the picture the camera has come out of (frame_out), as the camera sees it
-                        win["inner"] = (_gain(fview(bnd + 1, pos_rest(bnd + 1, win["t0"])), win["aux"]["ratio"], 1.0) if win["kind"] == "frame_in"
-                                        else fview(bnd, pos_rest(bnd, tb[bnd] + h[bnd])))
+                        if win["kind"] == "frame_in":
+                            pi_ = pos_rest(bnd + 1, win["t0"])
+                            win["inner"] = _gain(add_chars(fview(bnd + 1, pi_), around(bnd + 1), pi_, True, win["t0"]), win["aux"]["ratio"], 1.0)
+                        else:
+                            pi_ = pos_rest(bnd, tb[bnd] + h[bnd])
+                            win["inner"] = add_chars(fview(bnd, pi_), around(bnd), pi_, True, tb[bnd] + h[bnd])
                     fr = _frame_quad_card(fr, win["inner"], quad)
             return fr
+
+        spr_cache = {}
+
+        def add_chars(fr, ks, cam, flat, t):
+            """Lay the cut-out characters of the pictures ks over the frame. A character is a separate layer in front of its picture: it comes in WITH the picture that glides in, but a little faster
+            (parallax), settles with the picture and then pushes in very slowly; when the picture goes away it is carried off the same way."""
+            if not layers:
+                return fr
+            todo = []
+            for j in ks:
+                for L in layers.get(j, ()):
+                    if flat:
+                        cx_, cy_ = cam[0] * kx_, cam[1] * ky_
+                        A = ((L["U2"] - cx_) * fxs + W / 2, (L["V2"] - cy_) * fys + H / 2)
+                        Rr = ((L["U2"] - pos2[j][0]) * fxs + W / 2, (L["V2"] - pos2[j][1]) * fys + H / 2)
+                        pers = 1.0
+                    else:
+                        A, A2 = _world_to_screen(L["U"], L["V"], cam[0], cam[1]), _world_to_screen(L["U"] + 100, L["V"], cam[0], cam[1])
+                        if A is None or A2 is None or L["sx0"] <= 0:
+                            continue
+                        Rr = L["R3"]
+                        pers = min(2.0, max(0.3, ((A2[0] - A[0]) / 100.0) / L["sx0"]))
+                    fx, fy = Rr[0] + CHAR_PARALLAX * (A[0] - Rr[0]), Rr[1] + CHAR_PARALLAX * (A[1] - Rr[1])
+                    side = L["side"]  # the character slides in from the edge of the screen (fast, slowing down), while its picture glides in slowly; on leaving it slides out the other way
+                    q_in = (t - (a[j] - 0.95)) / 1.2
+                    if q_in < 1.0:
+                        fx += side * 0.62 * W * (1.0 - _smoother01(max(0.0, q_in))) ** 2
+                    elif j < n - 1 and t > d_[j]:
+                        q_out = (t - d_[j]) / max(a[j + 1] - d_[j], 0.3)
+                        fx -= side * 0.62 * W * _smooth01(q_out) ** 2
+                    z = 1.0 + 0.06 * min(1.0, max(0.0, (t - a[j]) / max(d_[j] - a[j], 1e-3)))
+                    hq = int(round(CHAR_H * H * pers * z / 4.0)) * 4
+                    if hq < 24 or hq > 2.2 * H or fx < -0.7 * W or fx > 1.7 * W or fy - hq > H or fy < 0:
+                        continue
+                    todo.append((fy, fx, hq, L["png"]))
+            for fy, fx, hq, png in sorted(todo):  # the ones farther away (higher on the screen) first
+                spr, ax, ay = _char_sprite(spr_cache, png, hq)
+                fr.paste(spr, (int(round(fx - ax)), int(round(fy - ay))), spr)
+            return fr
+
+        def around(k):
+            return [x for x in (k - 1, k, k + 1, k + 2) if 0 <= x < n]
 
         def frames():
             for i in range(c * CH_, min(N, (c + 1) * CH_)):
@@ -5454,11 +5674,11 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
                 if b is not None and btype[b] == "fglide":
                     cv, cx0, cy0 = fcanvas_for(bisect.bisect_right(tb, t))
                     ux, uy = pos_glide(b, t)
-                    yield _flat_frame(cv, cx0, cy0, ux * kx_, uy * ky_)
+                    yield add_chars(_flat_frame(cv, cx0, cy0, ux * kx_, uy * ky_), around(bisect.bisect_right(tb, t)), (ux, uy), True, t)
                 elif b is not None and btype[b] == "glide":
                     cv, cx0, cy0 = canvas_for(bisect.bisect_right(tb, t))
                     ux, uy = pos_glide(b, t)
-                    yield with_frames(_world_frame(cv, cx0, cy0, ux, uy), t, ux, uy)
+                    yield add_chars(with_frames(_world_frame(cv, cx0, cy0, ux, uy), t, ux, uy), around(bisect.bisect_right(tb, t)), (ux, uy), False, t)
                 elif b is not None:
                     win = effect_window(b)
                     kind, aux = win["kind"], win["aux"]
@@ -5470,13 +5690,13 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
                     if quad is not None:
                         aux["quad"] = quad
                     if kind == "frame_in":  # 3D outside, flat inside the frame
-                        yield _transition_frame(kind, view(b, pa), fview(b + 1, pb), p, aux)
+                        yield _transition_frame(kind, add_chars(view(b, pa), around(b), pa, False, t), add_chars(fview(b + 1, pb), around(b + 1), pb, True, t), p, aux)
                     else:  # flat inside the frame, 3D outside
-                        yield _transition_frame(kind, fview(b, pa), view(b + 1, pb), p, aux)
+                        yield _transition_frame(kind, add_chars(fview(b, pa), around(b), pa, True, t), add_chars(view(b + 1, pb), around(b + 1), pb, False, t), p, aux)
                 else:
                     k = min(max(bisect.bisect_right(a, t) - 1, 0), n - 1)
                     ux, uy = pos_rest(k, t)
-                    yield fview(k, (ux, uy)) if flat_k[k] else with_frames(view(k, (ux, uy)), t, ux, uy)
+                    yield add_chars(fview(k, (ux, uy)), around(k), (ux, uy), True, t) if flat_k[k] else add_chars(with_frames(view(k, (ux, uy)), t, ux, uy), around(k), (ux, uy), False, t)
         part = tdir / f"scroll_{c:04d}.mp4"
         _pipe_encode(part, frames())
         return part
