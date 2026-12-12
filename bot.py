@@ -1139,33 +1139,56 @@ def passages_block(limit=70):
 
 
 STORY_VOICE = """
-=== THE STORYTELLING VOICE OF THIS CHANNEL (learned from the owner's favourite videos: study it, then write exactly like this) ===
-SENTENCES: very short, spoken, one thought per line. Average 6-9 words, many of 3-6 words, almost none above 15. A long idea is cut into 2-3 short lines.
-  Good: "रात के ग्यारह बज रहे हैं।" / "तभी बगल के कमरे से आवाज आती है।" / "कमरे में कोई नहीं था। कोई भी नहीं।"
-  Bad: one long sentence with three commas and a bracket.
-WORDS: the simplest everyday spoken Hindi, the way a friend tells a story: जांच (not अनुसंधान), सबूत, डर, हैरान, पता चला, यानी. Common English words that people really say are fine in Devanagari
-  (प्लान, इन्वेस्टिगेशन, एक्सीडेंट, लोकेशन, सीक्रेट, सिस्टम). Never a hard Sanskrit or bookish word when a simple one exists. Explain every new name or term in one easy line the moment it appears.
-HOOK (first 10-15 seconds): start INSIDE the most gripping moment, not with an introduction. Either (a) a scene with place, date and one small action that turns frightening / surprising
-  ("जून दो हज़ार चौबीस। ताइवान। आधी रात।"), or (b) a line that shows the stakes ("अगर उस दिन उस एक पोस्टर पर नज़र न पड़ती, तो आज पंद्रह लोग ज़िंदा न होते।"), then two or three teaser lines, and stop at an unanswered question or "लेकिन उस रात कुछ ऐसा हुआ".
-  No greeting, no channel name, no "आज हम बात करेंगे".
-FLOW: story in the order it happened. Every scene gives ONE new fact or event. Join the lines the way a storyteller does: "और फिर", "तभी", "इसके बाद", "लेकिन", "अब देखिए", "अब यहां से कहानी बदल जाती है", "और यहीं पर सबसे बड़ा मोड़ आता है".
-  Keep the key moments in the PRESENT tense ("वो धीरे से दरवाज़ा खोलता है") and the background in the past tense.
-QUESTIONS: use a real question only every 20-30 lines, at a turning point, and answer it a few lines later ("तो सवाल ये है कि ये सब हुआ कैसे? इसका जवाब काफी हैरान करने वाला था।").
-NUMBERS: always give the exact name, place, date, number, then ONE line that makes the number feel real ("यानी सिर्फ एक साल में करीब नब्बे गुना।", "यानी हर दो मिनट में एक आदमी।").
-TENSION: build slowly, hold back the biggest fact, give it one short line of its own. After a shocking line, a very short line ("कोई भी नहीं।").
-SOURCES AND TRUTH: say who reported it ("रिपोर्ट्स के मुताबिक", "पुलिस की जांच में पता चला", "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार"). If it is a claim or a legend, say clearly it is a claim and what science / the officials say. Never invent dialogue, never invent facts.
-ENDING: (1) what happened in the end, in two or three short lines, (2) one honest reflection or lesson in simple words ("ऐसे केस हमें सिखाते हैं कि हर बात पर आंख बंद करके भरोसा नहीं करना चाहिए"), (3) one question to the viewers, answered in the comments ("आपको क्या लगता है? कमेंट में बताइए।"), (4) a short thanks.
-Never read out any sponsor, link or "click here".
+=== THE STORYTELLING VOICE OF THIS CHANNEL (learned from the owner's favourite video: study the STYLE, then write in your own words) ===
+It sounds like a smart friend telling a shocking TRUE story in a Hindi-English mix, face to face: fast, direct, a little informal, full of real dates, names and numbers. Never like a news reader or a textbook.
+SENTENCES: short and spoken. Mostly 6-14 words, sometimes a longer flowing line with "और", "लेकिन", "क्योंकि". One idea per line. Normal spoken rhythm, no bookish sentences.
+WORDS: everyday Hindi with the English words people really say, written in Devanagari (हाईजैक, प्लान, इन्वेस्टिगेशन, बैकग्राउंड, रिपोर्ट, सिस्टम, कंट्रोल, एक्चुअली). Never a hard Sanskrit word when a simple one exists.
+  Explain every new term, place, organisation or rule in one easy line the first time it appears ("देखिए, ये सिस्टम ऐसे काम करता है...").
+OPENING (cold open): the first 3-5 lines drop the viewer INSIDE the most intense real moment of the story (what someone did, saw or heard, with sharp physical detail),
+  then ONE line that makes clear this is real and not a film, then a short promise of the bigger twist. After that go BACK to the beginning of the story and tell it in order.
+  The cold open is built from the strongest moment of THIS story, in fresh words. No greeting, no channel name, no "आज हम बात करेंगे".
+TIMELINE: after the cold open, tell the story step by step with exact years, months, dates and clock times, names and places. Give the background first (who the person was, where from, what the setting was), then the turning points, then the climax.
+  Add short context lines that connect cause and effect ("इसकी वजह ये थी कि...", "और यहीं से दिक्कत शुरू होती है").
+TALKING TO THE VIEWER: now and then speak directly to the viewer in the middle of the story (a short remark that points at something important to remember, a short "think about it" line, a short remark on how strange the coincidence is).
+  Use this only a few times in the whole video, each time in different words.
+CLIMAX: slow down. Minute by minute (real times if the sources give them). Short lines. Keep the most important moment in the present tense. Show who did what, what each person decided, what went right or wrong.
+WHAT DOES IT MEAN: after the climax, one or two lines on the system, rule or mistake behind it, in simple words, so the viewer understands WHY it happened.
+NUMBERS: exact name, place, date, number, then, if it helps, one line that makes it feel real.
+SOURCES AND TRUTH: now and then say who reported or confirmed a fact (the police, a court, a named newspaper, an official report, a named witness). A claim, a doubt or a legend is clearly said to be a claim, and what the officials or science say is added.
+  Never invent dialogue, thoughts, names or facts. If a detail is not in the sources, leave it out.
+ENDING: tell where things stand NOW (the latest real status: what happened to the people, what is still being investigated), and finish on ONE strong line that fits THIS story (a fact, a lesson, an open question). Never a summary of the whole video.
+Never read out any sponsor, link or advertisement.
+
+=== STORY BLUEPRINT (the order that keeps viewers watching; copied from the owner's favourite video: follow this ORDER, with your own story and words) ===
+1. COLD OPEN (3-5 lines): the most intense real moment, physical detail, no explanation yet.
+2. STAKES + PROOF (1-3 lines): why this matters, that it is real and checkable, and one hint of the twist that is still coming.
+3. GO BACK TO THE START: who the main person is, where from, family / background, the year. Simple facts, each with a date or place.
+4. THE SLOW CHANGE: step by step, year by year, what pushed the person (or the situation) towards the event. Every 3-4 lines one new fact, one small surprise or one "this is where it goes wrong" line.
+5. OPEN LOOPS: while telling the background, plant 2-3 teasers about people, objects or facts that will matter later ("this person will matter soon", "remember this detail"), each in different words, and PAY EACH ONE OFF later in the story.
+6. THE SYSTEM / THE MISTAKE: explain, in simple words, the rule, the gap or the wrong decision that made the event possible. Name who missed it.
+7. THE PLAN AND THE NEAR MISS: show the preparation in concrete detail, then one earlier moment when it almost happened or was stopped by a small human thing. This lets the tension rise a second time.
+8. THE DAY: a clock-time timeline of the day (times, places, who was where), each line one step closer. Slow down.
+9. THE CLIMAX: minute by minute, the key decisions of each person, small acts that changed the result (who did what, the exact tool, word or move). Present tense for the 4-6 most important lines.
+10. THE AFTERMATH: how it ended for each main person, official actions, what the investigators found, what is still unknown.
+11. THE LAST LINE: where things stand today and one strong closing line (see VARIETY).
+If the story is not a crime or an accident (a mystery, a disaster, a scam, a discovery, a person's life), keep the same order and adapt the labels: cold open -> background -> slow change -> open loops -> the key mistake / secret -> the day -> the climax -> aftermath.
+RETENTION RULES: never more than 6-7 lines without a new fact, a new person, a new date or a small twist; never start two lines in a row with the same word; keep the biggest reveal for its own short line; every few scenes make the viewer wait for something promised earlier.
+
+=== VARIETY (very important) ===
+Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video.
+BANNED PHRASES (never write these or close variants): "यह कोई मूवी की कहानी नहीं है", "आप किस्मत देखिए", "ये इंपॉर्टेंट पार्ट है इसको याद रखिएगा", "आगे जानेंगे", "लेकिन असली राज़ अभी बाक़ी है",
+"आपको क्या लगता है? कमेंट में बताइए", "थैंक यू", "तो टॉपिक पे वापस आते हैं", "अब देखिए", "सबके लिंक डिस्क्रिप्शन में हैं", "कुछ भी मैं अपने मन से नहीं बोल रहा".
+Use your own new words each time for the hook, for the middle remarks and for the ending.
 """
 
 
 SCRIPT_RULES = """RULES FOR THE SCRIPT
 - Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends, ends by promising it ("आगे जानेंगे").
-- Scene 2 says in one or two lines what the viewer will understand by the end.
-- Around 55% of the video add a short re-hook line ("लेकिन असली राज़ अभी बाक़ी है...") that is true to what follows.
-- NO recap, NO summary, NO call to subscribe/like/comment. The story simply ends on its last strong fact or an open, thought-provoking line.
+- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends; follow the OPENING (cold open) rule below, in fresh words.
+- Scene 2 goes back to the beginning of the story (who, where, when) and starts the timeline.
+- Around the middle of the video add ONE short re-hook line that is true to what follows, written in new words for THIS story (never a stock phrase).
+- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the ENDING rule below.
 - Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
 - Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
 - Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
@@ -1184,6 +1207,39 @@ Every scene has "shots": split the scene narration into 2-5 consecutive shots ("
 MOOD_NAMES = ["mystery", "epic", "wonder", "calm", "tense", "life", "space"]
 
 
+
+HOOK_FORMS = [
+    "a cold open inside the most violent / tense real moment (sharp physical detail), then one line saying it is real, then go back to the start",
+    "a cold open made of a single real sound, object or sentence said at the key moment, then a short pause line, then go back to the start",
+    "start with the final consequence in one stark line (who is dead / jailed / missing today), then ask how it ever came to that, then go back to the start",
+    "start with an ordinary morning of the main person (place, date, small habit) and let one odd detail break it in the 4th line, then go on",
+    "start with a surprising number or fact of the case, one line that makes it feel real, then jump to the day it all began",
+]
+MID_FORMS = [
+    "one short remark to the viewer that the next part is the turning point",
+    "one short line pointing out an ironic coincidence in the real facts",
+    "one short line saying what nobody around the person knew at that moment",
+    "one short line that explains a rule or system the viewer needs to understand the next scene",
+    "one short question the viewer is surely asking right now, answered a few lines later",
+]
+END_FORMS = [
+    "end on where each main person is today, in two short lines, then one calm closing line",
+    "end on the one rule / system / mistake this case exposed, in plain words, then stop",
+    "end on the strongest documented fact, with no comment at all",
+    "end on one honest open question that the investigation has not answered yet",
+    "end on a small human detail about the main person after the event, then stop",
+]
+_VARIETY = {}
+
+
+def variety_note():
+    """One random hook / middle / ending form for THIS video (the same for all its parts), so no two videos open, turn or close the same way."""
+    if not _VARIETY:
+        _VARIETY.update(h=random.choice(HOOK_FORMS), m=random.sample(MID_FORMS, 2), e=random.choice(END_FORMS))
+    return ("\nTHIS VIDEO'S FORMS (use these, in fresh words, no stock phrases): OPENING = " + _VARIETY["h"] + ". "
+            "MIDDLE = once or twice, at different places: " + "; ".join(_VARIETY["m"]) + ". ENDING = " + _VARIETY["e"] + ".\n")
+
+
 def build_script_prompt(topic, cat, style, target_sec, facts, words):
     n_scenes = max(5 if TEST_SEC else (max(6, int(target_sec) // 15) if FIXED_SEC else 14), round(words / 21))
     test_note = ("\nTEST MODE: this is a very short test video. Use only about 5-6 scenes and a hook of 15-18 words. Ignore the minimum counts below.\n") if TEST_SEC else ""
@@ -1192,8 +1248,7 @@ TOPIC: {topic}
 CATEGORY: {cat}
 STRUCTURE STYLE: {style[1]}
 TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes (each scene 15-32 spoken words).{test_note}
-{SCRIPT_RULES}
-
+{SCRIPT_RULES}{variety_note()}
 ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact).
 
 VERIFIED FACTS AND ARTICLE PASSAGES TO USE (may be empty):
@@ -4492,6 +4547,14 @@ def selftest():
             f0 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 0.5 / 40, {"frame": frame}), float) - np.asarray(A_, float)).mean()
             f1 = np.abs(np.asarray(_transition_frame(kind, A_, B_, 39.5 / 40, {"frame": frame}), float) - np.asarray(B_, float)).mean()
             assert f0 < 0.5 and f1 < 0.5, f"zoom {kind} does not start / end on the pictures ({f0:.2f}, {f1:.2f})"
+    frame0 = _frame_geom(None, (0.5, 0.5))
+    fw0 = frame0[2] - frame0[0]
+    quad0 = [(frame0[0] + 4, frame0[1]), (frame0[2] - 4, frame0[1]), (frame0[2] + 6, frame0[3]), (frame0[0] - 6, frame0[3])]  # a frame stuck on a picture on a tilted surface
+    f0 = np.abs(np.asarray(_transition_frame("frame_in", A_, B_, 0.5 / 40, {"frame": frame0, "quad": quad0}), float) - np.asarray(_frame_quad_card(A_, B_, quad0), float)).mean()
+    f1 = np.abs(np.asarray(_transition_frame("frame_in", A_, B_, 39.5 / 40, {"frame": frame0, "quad": quad0}), float) - np.asarray(B_, float)).mean()
+    g0 = np.abs(np.asarray(_transition_frame("frame_out", A_, B_, 0.5 / 40, {"frame": frame0, "quad": quad0}), float) - np.asarray(A_, float)).mean()
+    g1 = np.abs(np.asarray(_transition_frame("frame_out", A_, B_, 39.5 / 40, {"frame": frame0, "quad": quad0}), float) - np.asarray(_frame_quad_card(B_, A_, quad0), float)).mean()
+    assert max(f0, f1, g0, g1) < 1.5, f"a frame that belongs to a picture does not join the zoom without a jump ({f0:.2f}, {f1:.2f}, {g0:.2f}, {g1:.2f})"
     log(f"all zooms through the 16:9 frame start and end exactly on their pictures (window / door found in the test picture: {portal_t is not None})")
     globals()["VIDEO_MODE"] = "transitions"  # the flat pictures with the zoom transitions
     try:
@@ -4825,34 +4888,55 @@ def _portal_from_rect(rect):
 FX_KINDS = ["frame_in", "frame_out"]
 
 
+FRAME_SIZE = min(1.0, max(0.15, float(os.environ.get("FRAME_SIZE") or "0.3")))  # size of the 16:9 frame the camera zooms through: 1.0 = the old (big) size, 0.3 = small
+
+
 def _frame_geom(portal, focus):
-    """Where the 16:9 frame is put on a picture: over its window / door if it has one (big enough to cover it), otherwise at its main subject. Returns the frame's box."""
+    """Where the 16:9 frame is put on a picture: over its window / door if it has one, otherwise at its main subject. The frame is small (FRAME_SIZE). Returns the frame's box."""
+    S = FRAME_SIZE
     if portal is not None:
         x0, y0, x1, y1 = portal["rect"]
         cx, cy = portal["c"]
-        fw = max((x1 - x0) * 1.15, (y1 - y0) * 1.15 * 16 / 9, 0.22 * W)
+        fw = max((x1 - x0) * 0.8 * S / 0.5, (y1 - y0) * 0.8 * S / 0.5 * 16 / 9, 0.22 * W * S)
     else:
         cx, cy = focus[0] * W, focus[1] * H
-        fw = 0.26 * W
-    fw = min(fw, 0.5 * W)
+        fw = 0.26 * W * S
+    fw = min(fw, 0.5 * W * S)
     fh = fw * 9 / 16
     fx0 = min(max(cx - fw / 2, 0.03 * W), W - fw - 0.03 * W)
     fy0 = min(max(cy - fh / 2, 0.04 * H), H - fh - 0.04 * H)
     return (fx0, fy0, fx0 + fw, fy0 + fh)
 
 
-def _frame_card(base, inner, x, y, w, h, alpha=1.0):
-    """The frame: the picture `inner` (w x h) with a dark border around it (outside its edge, so when it has grown to the full screen the border is gone), drawn over `base`."""
+def _persp_coeffs(dst, src):
+    """Coefficients that let PIL warp the picture `src` (4 corners) onto the quadrilateral `dst` with true perspective."""
+    np = _np()
+    M, v = [], []
+    for (x, y), (u, w_) in zip(dst, src):
+        M.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        v.append(u)
+        M.append([0, 0, 0, x, y, 1, -w_ * x, -w_ * y])
+        v.append(w_)
+    return tuple(np.linalg.solve(np.array(M, float), np.array(v, float)))
+
+
+def _frame_quad_card(base, inner, quad, alpha=1.0):
+    """The frame: the whole picture `inner` (a full screen picture) warped into the four-cornered shape `quad` (top-left, top-right, bottom-right, bottom-left, in screen
+    pixels, with the perspective the surface gives it), with a dark border around it, drawn over `base`. When the quad has grown to the whole screen the border is outside it."""
     layer = base.copy()
-    bt = max(2, int(round(0.035 * w)))
-    ImageDraw.Draw(layer).rectangle([x - bt, y - bt, x + w - 1 + bt, y + h - 1 + bt], fill=(26, 24, 22))
-    layer.paste(inner, (x, y))
+    cx, cy = sum(q[0] for q in quad) / 4, sum(q[1] for q in quad) / 4
+    ImageDraw.Draw(layer).polygon([(cx + (x - cx) * 1.07, cy + (y - cy) * 1.07) for x, y in quad], fill=(26, 24, 22))  # the border: the shape a little bigger
+    co = _persp_coeffs(quad, [(0, 0), (W, 0), (W, H), (0, H)])
+    warped = inner.transform((W, H), Image.PERSPECTIVE, co, Image.BICUBIC)
+    mask = Image.new("L", (W, H), 255).transform((W, H), Image.PERSPECTIVE, co, Image.BICUBIC)
+    layer.paste(warped, (0, 0), mask)
     return layer if alpha >= 0.999 else Image.blend(base, layer, max(0.0, alpha))
 
 
 def _transition_frame(kind, A, B, p, aux):
     """One frame (p = 0..1) of the zoom through the 16:9 frame. ONE zoom drives the outer picture and the picture in the frame, so they always zoom at the same speed.
-    The frame (aux["frame"]) is on picture A for frame_in and on picture B for frame_out."""
+    The frame (aux["frame"]) is on picture A for frame_in and on picture B for frame_out. If the frame already belongs to the rolling picture (aux["quad"]: the four corners it
+    has on the screen, in the perspective of the surface), it starts and ends in exactly that shape and turns into the plain 16:9 rectangle while it fills the screen."""
     x0, y0, x1, y1 = aux["frame"]
     if "Fp" in aux:  # the outer picture has been moving slowly meanwhile: the frame moved with it
         k, Fp = aux.get("k", 1.0), aux["Fp"]
@@ -4862,23 +4946,28 @@ def _transition_frame(kind, A, B, p, aux):
     x0, y0 = min(max(x0, 0.0), W - fw), min(max(y0, 0.0), H - fh)
     Zm = W / fw                                            # the zoom that makes the frame fill the screen
     fpx, fpy = x0 / (1 - 1 / Zm), y0 / (1 - 1 / Zm)        # the point that stays where it is while the camera zooms: the frame ends exactly on the screen
+    quad = aux.get("quad")
     if kind == "frame_in":
         q = min(1.0, p)
         Z = Zm ** (q * q * q * (q * (q * 6 - 15) + 10))   # very soft start and stop; the zoom is exponential, so in between its speed looks constant
         if Z >= Zm * 0.999:
             return B
-        outer, inner, alpha = A, B, _smooth01(p / 0.18) ** 2
+        outer, inner = A, _gain(B, aux.get("ratio"), 1 - _smooth01(p / 0.45))
+        wgt = _smooth01(p / 0.5) if quad else 0.0
+        alpha = 1.0 if quad else _smooth01(p / 0.18) ** 2
     else:
         q = min(1.0, p)
         Z = Zm ** (1 - q * q * q * (q * (q * 6 - 15) + 10))
         if Z >= Zm * 0.999:
             return A
-        outer, inner, alpha = B, A, 1.0 - _smooth01((p - 0.80) / 0.20)
+        outer, inner = B, A
+        wgt = 1.0 - _smooth01(max(0.0, (p - 0.25) / 0.75)) if quad else 1.0
+        alpha = 1.0 if quad else 1.0 - _smooth01((p - 0.80) / 0.20)
     bg = _zoomview(outer, Z, (fpx, fpy))
-    w, h = max(2, int(round(fw * Z))), max(2, int(round(fh * Z)))
-    if kind == "frame_in":
-        inner = _gain(inner, aux.get("ratio"), 1 - _smooth01(p / 0.45))
-    return _frame_card(bg, inner.resize((w, h), Image.LANCZOS), int(round(fpx + (x0 - fpx) * Z)), int(round(fpy + (y0 - fpy) * Z)), w, h, alpha)
+    rect = [(x0, y0), (x0 + fw, y0), (x0 + fw, y0 + fh), (x0, y0 + fh)]
+    qd = quad if quad else rect
+    corners = [(fpx + (qd[i][0] + (rect[i][0] - qd[i][0]) * wgt - fpx) * Z, fpy + (qd[i][1] + (rect[i][1] - qd[i][1]) * wgt - fpy) * Z) for i in range(4)]
+    return _frame_quad_card(bg, inner, corners, alpha)
 
 
 def _effect_setup(kind, a0, b0, rng, focus0=None, portal0=None):
@@ -4937,10 +5026,10 @@ ZOOM_GAP = 2  # after the camera has come out again there are at least this many
 SCROLL_SEC = float(os.environ.get("SCROLL_SEC") or "1.8")  # how long the scroll from one picture to the next takes (seconds)
 
 
-SCROLL_TILT = min(80.0, max(25.0, float(os.environ.get("SCROLL_TILT") or "52")))  # the pictures lie on a surface tilted back by this angle (degrees below the horizontal; smaller = stronger 3D)
+SCROLL_TILT = min(80.0, max(25.0, float(os.environ.get("SCROLL_TILT") or "58")))  # the pictures lie on a surface tilted back by this angle (degrees below the horizontal; smaller = stronger 3D)
 
 
-SCROLL_CURVE = max(0.0, float(os.environ.get("SCROLL_CURVE") or "4500"))  # radius (pixels) of the gentle curve of that surface into the distance; 0 = flat
+SCROLL_CURVE = max(0.0, float(os.environ.get("SCROLL_CURVE") or "6000"))  # radius (pixels) of the gentle curve of that surface into the distance; 0 = flat
 
 
 _PH = int(round(H * 1.08))
@@ -4949,7 +5038,24 @@ _PH = int(round(H * 1.08))
 _PW = int(round(_PH * 16 / 9))
 
 
-_PHS = int(round(_PH / math.sin(math.radians(SCROLL_TILT))))  # a picture is a little taller on the surface, because the tilt squeezes it back to its true shape on the screen
+def _calib_ratio():
+    """How much taller than a normal picture the panel on the surface must be so that things look UNSTRETCHED where the camera looks (the middle of the screen): the real
+    horizontal / vertical scale of the surface there, found from the same geometry the picture is drawn with (tilt, perspective and curve), not from the tilt angle alone."""
+    th, f = math.radians(SCROLL_TILT), 1.25 * W
+    hc = f * math.sin(th)
+
+    def world(x, y):
+        dx, dy = (x - W / 2) / f, (y - H / 2) / f
+        Dx, Dy, Dz = dx, math.cos(th) - dy * math.sin(th), -math.sin(th) - dy * math.cos(th)
+        t = 2 * hc / (-Dz + math.sqrt(max(Dz * Dz - 4 * ((Dx * Dx + Dy * Dy) / (2 * SCROLL_CURVE)) * hc, 0.0))) if SCROLL_CURVE > 0 else -hc / Dz
+        return t * Dx, -t * Dy
+    e = 1.0
+    du = abs(world(W / 2 + e, H / 2)[0] - world(W / 2 - e, H / 2)[0])
+    dv = abs(world(W / 2, H / 2 + e)[1] - world(W / 2, H / 2 - e)[1])
+    return (dv / du) if du > 0 and dv > 0 else 1.0 / math.sin(math.radians(SCROLL_TILT))
+
+
+_PHS = int(round(_PH * _calib_ratio()))  # a picture is a little taller on the surface, because the tilt squeezes it back to its true shape on the screen
 
 
 _GAP = int(round(0.12 * _PW))  # the narrow stretch between two neighbouring pictures where they melt into each other
@@ -4982,30 +5088,81 @@ def _ray_grid():
     return _RAYS["g"]
 
 
-def _world_canvas(k, imgs, pos):
-    """The part of the world around picture k as ONE texture: the pictures k-1 .. k+2 where they really lie, a narrow melting stretch between them and, beyond their
-    edges, their own mirrored edges melting into each other, so wherever the camera looks there is a connected picture and never an empty place."""
+SCROLL_SHADE = float(os.environ.get("SCROLL_SHADE") or "1")  # 1 = shading + colour matching where pictures meet and a soft depth shade into the distance; 0 = off
+_SHADE = {}
+
+
+def _edge_shade():
+    """A soft shadow along the edges of a picture (strongest at the very edge), so every join between two pictures has a little depth, like pictures lying on one sheet."""
+    if "e" not in _SHADE:
+        np = _np()
+        yy, xx = np.mgrid[0:_PHS, 0:_PW].astype(np.float32)
+        d = np.minimum(np.minimum(xx, _PW - 1 - xx), np.minimum(yy, _PHS - 1 - yy))
+        _SHADE["e"] = (1.0 - 0.22 * np.exp(-d / (0.035 * _PW)))[..., None]
+    return _SHADE["e"]
+
+
+def _graded_panel(path, gain):
+    """The picture as a panel of the world: its colour moved a part of the way towards the colour of the pictures around it (gain), and a soft shadow on its edges."""
+    np = _np()
+    a = np.asarray(_scroll_panel(path), np.float32)
+    if SCROLL_SHADE > 0:
+        a = a * gain[None, None, :]
+    return _to_img(a)
+
+
+def _world_canvas(k, imgs, pos, pitch=None):
+    """The part of the world around picture k as ONE texture: the pictures k-1 .. k+2 where they really lie, a narrow melting stretch between them. Every EMPTY place around
+    them is filled with ANOTHER picture of the video (never a mirror image of the same picture), so wherever the camera looks there is a connected, different picture."""
     np = _np()
     n = len(imgs)
+    pitch = pitch or (_PW + _GAP, _PHS + _GAP)
     idx = [i for i in range(k - 1, k + 3) if 0 <= i < n]
+    idx += [i for i in range(n) if i not in idx and abs(pos[i][0] - pos[k][0]) <= 1.6 * (_PW + _GAP) and abs(pos[i][1] - pos[k][1]) <= 1.6 * (_PHS + _GAP)]  # pictures that lie next to it (also by their place, not only by their turn) join the sheet
+    items = [(pos[i], imgs[i]) for i in idx]
+    taken = {(int(round(p_[0] / pitch[0])), int(round(p_[1] / pitch[1]))): i for i, p_ in enumerate(pos)}  # cells that hold a picture of the story
+    ring = {}
+    for i in idx:  # empty cells around the pictures that are in the canvas
+        c0 = (int(round(pos[i][0] / pitch[0])), int(round(pos[i][1] / pitch[1])))
+        for dx_ in (-1, 0, 1):
+            for dy_ in (-1, 0, 1):
+                c = (c0[0] + dx_, c0[1] + dy_)
+                if c not in taken and c not in ring:
+                    ring[c] = None
+    pool = list(dict.fromkeys(imgs))
+    for c in sorted(ring):
+        rr = random.Random(c[0] * 7919 + c[1] * 104729 + 17)
+        near = {imgs[taken[(c[0] + a_, c[1] + b_)]] for a_ in (-1, 0, 1) for b_ in (-1, 0, 1) if (c[0] + a_, c[1] + b_) in taken}
+        near |= {ring[(c[0] + a_, c[1] + b_)] for a_ in (-1, 0, 1) for b_ in (-1, 0, 1) if ring.get((c[0] + a_, c[1] + b_))}
+        cand = [p_ for p_ in pool if p_ not in near] or [p_ for p_ in pool if p_ != imgs[k]] or pool
+        ring[c] = rr.choice(cand)
+        items.append(((c[0] * pitch[0], c[1] * pitch[1]), ring[c]))
     mx, my = int(0.5 * _PW), int(0.7 * _PHS)
-    x0 = min(pos[i][0] for i in idx) - _PW / 2 - mx
-    y0 = min(pos[i][1] for i in idx) - _PHS / 2 - my
-    CW = int(max(pos[i][0] for i in idx) + _PW / 2 + mx - x0)
-    CH = int(max(pos[i][1] for i in idx) + _PHS / 2 + my - y0)
+    x0 = min(p_[0] for p_, _i in items) - _PW / 2 - mx
+    y0 = min(p_[1] for p_, _i in items) - _PHS / 2 - my
+    CW = int(max(p_[0] for p_, _i in items) + _PW / 2 + mx - x0)
+    CH = int(max(p_[1] for p_, _i in items) + _PHS / 2 + my - y0)
     q = 4
     lw, lh = CW // q + 2, CH // q + 2
     gx, gy = (np.arange(lw, dtype=np.float32) * q + x0)[None, :], (np.arange(lh, dtype=np.float32) * q + y0)[:, None]
     acc, wsum = np.zeros((lh, lw, 3), np.float32), np.zeros((lh, lw, 1), np.float32)
     delta = 0.12 * _PW
-    for i in idx:
-        px0, py0 = pos[i][0] - _PW / 2, pos[i][1] - _PHS / 2
+    panels, gains = {}, {}
+    uniq = list(dict.fromkeys(im_ for _p, im_ in items))
+    means = {u_: np.asarray(_scroll_panel(u_).resize((32, 18), Image.BILINEAR), np.float32).reshape(-1, 3).mean(axis=0) for u_ in uniq}
+    gmean = sum(means.values()) / len(means)  # the common colour / brightness of all the pictures that meet here
+    for u_ in uniq:
+        gains[u_] = np.clip((gmean + 8.0) / (means[u_] + 8.0), 0.75, 1.35) ** 0.3  # a gentle move towards it: the picture keeps its own look, the wide blend at the joins does the rest
+    for p_, im_ in items:
+        if im_ not in panels:
+            panels[im_] = _graded_panel(im_, gains[im_])
+        px0, py0 = p_[0] - _PW / 2, p_[1] - _PHS / 2
         dist = np.hypot(np.maximum(np.maximum(px0 - gx, gx - (px0 + _PW)), 0), np.maximum(np.maximum(py0 - gy, gy - (py0 + _PHS)), 0))
         w = (1.0 / (1.0 + (dist / delta) ** 4))[..., None]  # 1 inside its picture, quickly 0 away from it
-        small = np.asarray(_scroll_panel(imgs[i]).resize((_PW // q, _PHS // q), Image.BILINEAR), np.float32)
+        small = np.asarray(panels[im_].resize((_PW // q, _PHS // q), Image.BILINEAR), np.float32)
         sh, sw = small.shape[:2]
 
-        def refl(v, L):  # mirror the coordinate at the edges again and again
+        def refl(v, L):  # (only far outside everything: mirror the coordinate at the edges)
             v = np.mod(v, 2 * L)
             return np.where(v >= L, 2 * L - 1 - v, v)
         ix = refl(np.floor((gx - px0) / q).astype(np.int64), sw)
@@ -5013,45 +5170,47 @@ def _world_canvas(k, imgs, pos):
         acc += w * small[iy, ix]
         wsum += w
     canvas = _to_img(acc / wsum).resize((lw * q, lh * q), Image.BICUBIC).crop((0, 0, CW, CH))
-    fe = 8
-    ramp = np.minimum(1.0, (np.arange(_PW) + 1.0) / fe)
-    ramp = np.minimum(ramp, ramp[::-1])
-    rampv = np.minimum(1.0, (np.arange(_PHS) + 1.0) / fe)
-    rampv = np.minimum(rampv, rampv[::-1])
-    pmask = Image.fromarray((np.outer(rampv, ramp) * 255).astype(np.uint8), "L")  # the picture's own edge is feathered by a few pixels, so it grows out of its surroundings
-    for i in idx:
-        canvas.paste(_scroll_panel(imgs[i]), (int(round(pos[i][0] - _PW / 2 - x0)), int(round(pos[i][1] - _PHS / 2 - y0))), pmask)
+    def soft_mask(fe):
+        ramp = np.minimum(1.0, (np.arange(_PW) + 1.0) / fe)
+        ramp = np.minimum(ramp, ramp[::-1])
+        rampv = np.minimum(1.0, (np.arange(_PHS) + 1.0) / (fe * _PHS / _PW))
+        rampv = np.minimum(rampv, rampv[::-1])
+        r1, r2 = ramp * ramp * (3 - 2 * ramp), rampv * rampv * (3 - 2 * rampv)  # smoothstep: no visible start or end of the blend
+        return Image.fromarray((np.outer(r2, r1) * 255).astype(np.uint8), "L")
+    if "m_lo" not in _SHADE:
+        _SHADE["m_lo"], _SHADE["m_hi"] = soft_mask(0.30 * _PW), soft_mask(0.12 * _PW)
+    for p_, im_ in items:  # band 1: the smooth light and colour of every picture grows over a very wide stretch into its neighbours (nobody can see where it starts)
+        low = panels[im_].resize((_PW // 12, _PHS // 12), Image.BILINEAR).resize((_PW, _PHS), Image.BICUBIC)
+        canvas.paste(low, (int(round(p_[0] - _PW / 2 - x0)), int(round(p_[1] - _PHS / 2 - y0))), _SHADE["m_lo"])
+    for p_, im_ in items:  # band 2: the detail of every picture grows over a wide stretch
+        canvas.paste(panels[im_], (int(round(p_[0] - _PW / 2 - x0)), int(round(p_[1] - _PHS / 2 - y0))), _SHADE["m_hi"])
     return canvas, x0, y0
 
 
 def _screen_to_world(x, y, ux, uy):
-    """The point of the world (texture) that the camera, looking at (ux, uy), sees at the screen point (x, y)."""
-    xs, ys, X, Y, yc = _ray_grid()
-    fx, fy = x / (W / (len(xs) - 1)), y / (H / (len(ys) - 1))
-    ix, iy = min(max(int(fx), 0), len(xs) - 2), min(max(int(fy), 0), len(ys) - 2)
-    tx, ty = fx - ix, fy - iy
+    """The point of the world (texture) that the camera, looking at (ux, uy), sees at the screen point (x, y). Exactly the geometry the picture is drawn with."""
+    th, f = math.radians(SCROLL_TILT), 1.25 * W
+    hc = f * math.sin(th)
+    dx, dy = (x - W / 2) / f, (y - H / 2) / f
+    Dx, Dy, Dz = dx, math.cos(th) - dy * math.sin(th), -math.sin(th) - dy * math.cos(th)
+    if SCROLL_CURVE > 0:
+        t = 2 * hc / (-Dz + math.sqrt(max(Dz * Dz - 4 * ((Dx * Dx + Dy * Dy) / (2 * SCROLL_CURVE)) * hc, 0.0)))
+    else:
+        t = -hc / Dz
+    return ux + t * Dx, uy + _ray_grid()[4] - t * Dy
 
-    def at(M):
-        return (M[iy, ix] * (1 - tx) + M[iy, ix + 1] * tx) * (1 - ty) + (M[iy + 1, ix] * (1 - tx) + M[iy + 1, ix + 1] * tx) * ty
-    return ux + float(at(X)), uy + yc - float(at(Y))
 
-
-def _world_to_screen(U, V, ux, uy, guess):
-    """Where on the screen the world point (U, V) is seen by the camera looking at (ux, uy) (a few Newton steps from the last known place), so a frame put on a picture stays
-    on that picture while the camera drifts."""
-    x, y = guess
-    for _ in range(6):
-        u, v = _screen_to_world(x, y, ux, uy)
-        u1, v1 = _screen_to_world(x + 1.0, y, ux, uy)
-        u2, v2 = _screen_to_world(x, y + 1.0, ux, uy)
-        a, b_, c, d = u1 - u, u2 - u, v1 - v, v2 - v
-        det = a * d - b_ * c
-        if abs(det) < 1e-9:
-            break
-        ex_, ey_ = U - u, V - v
-        x += (d * ex_ - b_ * ey_) / det
-        y += (-c * ex_ + a * ey_) / det
-    return x, y
+def _world_to_screen(U, V, ux, uy):
+    """Where on the screen the camera, looking at (ux, uy), sees the world point (U, V); None if it is behind the camera. This is what keeps a frame stuck on a picture."""
+    th, f = math.radians(SCROLL_TILT), 1.25 * W
+    hc = f * math.sin(th)
+    X, Y = U - ux, (uy + _ray_grid()[4]) - V
+    Z = -(X * X + Y * Y) / (2 * SCROLL_CURVE) if SCROLL_CURVE > 0 else 0.0
+    zf = Y * math.cos(th) - (Z - hc) * math.sin(th)
+    yd = -Y * math.sin(th) - (Z - hc) * math.cos(th)
+    if zf <= 1e-3:
+        return None
+    return W / 2 + f * X / zf, H / 2 + f * yd / zf
 
 
 def _world_frame(canvas, x0, y0, ux, uy):
@@ -5065,7 +5224,21 @@ def _world_frame(canvas, x0, y0, ux, uy):
         for i in range(len(xs) - 1):
             mesh.append(((int(round(xs[i])), int(round(ys[j])), int(round(xs[i + 1])), int(round(ys[j + 1]))),
                          (u[j, i], v[j, i], u[j + 1, i], v[j + 1, i], u[j + 1, i + 1], v[j + 1, i + 1], u[j, i + 1], v[j, i + 1])))
-    return canvas.transform((W, H), Image.MESH, mesh, Image.BICUBIC)
+    out = canvas.transform((W, H), Image.MESH, mesh, Image.BICUBIC)
+    if SCROLL_SHADE > 0:  # the far part of the surface (top of the screen) gets softly darker, like distance haze: it gives depth and calms the joins far away
+        if "h" not in _SHADE:
+            yv = (np_clip(1.0 - np_clip(_np().arange(H, dtype=_np().float32) / (0.42 * H), 0, 1), 0, 1)) ** 2
+            _SHADE["h"] = (1.0 - 0.38 * SCROLL_SHADE * yv)[:, None, None]
+        out = _to_img(_np().asarray(out, _np().float32) * _SHADE["h"])
+    return out
+
+
+def _flat_frame(canvas, x0, y0, ux, uy):
+    """The FLAT view (no 3D): the picture the camera is over fills the screen as a plain 16:9 picture; the camera looks straight down at the same world and moves over it the same way."""
+    hw, hh = 0.42 * _PW, 0.42 * _PHS
+    CW, CH = canvas.size
+    bx0, by0 = min(max(ux - x0 - hw, 0.0), CW - 2 * hw), min(max(uy - y0 - hh, 0.0), CH - 2 * hh)
+    return canvas.resize((W, H), Image.BICUBIC, box=(bx0, by0, bx0 + 2 * hw, by0 + 2 * hh))
 
 
 def np_clip(a, lo, hi):
@@ -5129,10 +5302,12 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     for k in range(n - 1):  # the next picture lies on some side of the last one, never on top of an old one and not straight back
         free = [d for d in dirs if (cell[0] + d[0], cell[1] + d[1]) not in used]
         cand = [d for d in free if last is None or (d != last and d != (-last[0], -last[1]))] or free or dirs
-        d = rnd.choices(cand, weights=[3 if 0 in x else 2 for x in cand])[0]
+        d = rnd.choice(cand)  # every side and every corner equally likely
         cell, last = (cell[0] + d[0], cell[1] + d[1]), d
         used.add(cell)
         pos.append((cell[0] * Px, cell[1] * Py))
+    kx_, ky_ = _PW / Px, _PHS / Py  # the FLAT sheet (inside a frame): the same cells, but the pictures touch each other (no gap)
+    pos2 = [(p_[0] * kx_, p_[1] * ky_) for p_ in pos]
     ex, ey = [], []  # unit vector of the move from picture k to k+1
     for k in range(n - 1):
         dx, dy = pos[k + 1][0] - pos[k][0], pos[k + 1][1] - pos[k][1]
@@ -5144,33 +5319,37 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     m = 0.04 * W  # the slow drift while resting on a picture (pixels each way)
     tb = [s["t1"] for s in segs[:-1]]  # the end of every picture's sentence
     openings = {}
-    if mixed and not pattern:  # which pictures show a window or a door? (looked at exactly as the camera sees them when it leaves them)
-        from concurrent.futures import ThreadPoolExecutor as _Pool
-
-        def find(b):
-            cv, cx0, cy0 = _world_canvas(b, imgs, pos)
-            return b, _opening_check(_world_frame(cv, cx0, cy0, pos[b][0] + ex[b] * m, pos[b][1] + ey[b] * m))
-        with _Pool(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool_:
-            openings = {b: o for b, o in pool_.map(find, range(n - 1)) if o is not None}
+    if mixed and not pattern:  # which pictures show a window or a door? (looked at as a plain picture)
+        for b_ in range(n - 1):
+            o = _opening_check(_scroll_panel(imgs[b_]).resize((W, H), Image.BILINEAR))
+            if o is not None:
+                openings[b_] = o
         log(f"windows / doors found in {len(openings)} of {n - 1} pictures")
-    btype, kinds_eff, portals_eff, used_k = [], {}, {}, []  # how the next picture comes: "glide" (3D flight) or "effect" (a zoom)
-    inside, cool = False, 0
+    btype, kinds_eff, portals_eff = [], {}, {}  # how the next picture comes: "glide" (3D flight), "fglide" (the same glide but FLAT, inside the frame) or "effect" (a zoom through the frame)
+    flat_k = [False] * n  # True = the camera is INSIDE a frame on this picture: no 3D, a plain flat picture; the scroll between pictures goes on the same way, flat
+    inside, cool, flat_left = False, 0, 0
     for k in range(n - 1):
         if pattern:
-            btype.append(pattern[k % len(pattern)])
-            if btype[-1] == "effect":
-                kinds_eff[k] = rnd.choice([x for x in FX_KINDS if x not in used_k[-1:]] or FX_KINDS)
-                used_k.append(kinds_eff[k])
-        elif not mixed:
-            btype.append("glide")
-        elif inside:  # the camera went in through a window or a door: now it zooms out again
+            want_fx = pattern[k % len(pattern)] == "effect"
+        elif inside:
+            want_fx = flat_left <= 0
+        else:
+            want_fx = bool(mixed) and cool <= 0 and openings.get(k) is not None
+        if want_fx and not inside:  # the camera zooms INTO the frame: from now on flat
+            btype.append("effect")
+            kinds_eff[k] = "frame_in"
+            if openings.get(k) is not None:
+                portals_eff[k] = openings[k]
+            inside, flat_left = True, rnd.randint(2, 4)
+            flat_k[k + 1] = True
+        elif want_fx and inside:  # the camera comes OUT of a frame: 3D again
             btype.append("effect")
             kinds_eff[k] = "frame_out"
             inside, cool = False, ZOOM_GAP
-        elif cool <= 0 and openings.get(k) is not None:  # a window or a door: the camera zooms in through it
-            btype.append("effect")
-            kinds_eff[k], portals_eff[k] = "frame_in", openings[k]
-            inside = True
+        elif inside:  # flat scroll inside the frame
+            btype.append("fglide")
+            flat_left -= 1
+            flat_k[k + 1] = True
         else:
             btype.append("glide")
             cool = max(0, cool - 1)
@@ -5178,7 +5357,7 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     h = []
     for k, bt in enumerate(tb):  # half length of the change: a little different every time, never more than a third of the shorter neighbouring sentence
         lo, hi = (tb[k - 1] if k else 0.0), (tb[k + 1] if k + 1 < len(tb) else T)
-        base = SCROLL_SEC if btype[k] == "glide" else TRANSITION_SEC
+        base = SCROLL_SEC if btype[k] in ("glide", "fglide") else TRANSITION_SEC
         h.append(max(0.05, min(base / 2 * rnd.uniform(0.85, 1.15), 0.33 * min(bt - lo, hi - bt))))
     a = [0.0] + [tb[k] + h[k] for k in range(n - 1)]  # when the camera arrives at picture k
     d_ = [tb[k] - h[k] for k in range(n - 1)] + [T]   # when it leaves picture k
@@ -5197,15 +5376,40 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
         return (h00 * x0_ + h10 * dt * vk[k] * ex[k] + h01 * x1_ + h11 * dt * vk[k + 1] * ex[k + 1],
                 h00 * y0_ + h10 * dt * vk[k] * ey[k] + h01 * y1_ + h11 * dt * vk[k + 1] * ey[k + 1])
 
+    def world_frame_of(b_):
+        """Where the 16:9 frame of the change after picture b_ lies IN THE WORLD: on the window / door of its picture (or at its subject), put on the flat picture and
+        carried over to the surface, so it is a part of that picture and rolls with it. Returns (its four world corners, the colour ratio of the two pictures)."""
+        host = b_ if kinds_eff[b_] == "frame_in" else b_ + 1
+        flat = _scroll_panel(imgs[host]).resize((W, H), Image.BILINEAR)
+        rect = _frame_geom(portals_eff.get(b_) or _find_portal(flat), _focus_spot(flat))
+        ox, oy = pos[host][0] - _PW / 2, pos[host][1] - _PHS / 2
+        corners = [(ox + x_ * _PW / W, oy + y_ * _PHS / H) for x_, y_ in ((rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3]))]
+        ma = np.asarray(_scroll_panel(imgs[b_]).resize((64, 36), Image.BILINEAR), np.float32).reshape(-1, 3).mean(axis=0)
+        mb = np.asarray(_scroll_panel(imgs[b_ + 1]).resize((64, 36), Image.BILINEAR), np.float32).reshape(-1, 3).mean(axis=0)
+        return corners, np.clip((ma + 8.0) / (mb + 8.0), 0.6, 1.6)
+    places = {b_: world_frame_of(b_) for b_ in kinds_eff}
+    ov_plan = []  # a frame is a part of a picture: from the start on the picture the camera is going to zoom INTO; after the zoom OUT on the picture it comes out to
+    for bnd, kd in kinds_eff.items():
+        if kd == "frame_in":
+            ov_plan.append((bnd, 0.0, tb[bnd] - h[bnd]))
+        else:
+            ov_plan.append((bnd, tb[bnd] + h[bnd], (tb[bnd + 1] + h[bnd + 1]) if bnd + 1 < n - 1 else T))
     N = int(round(T * FPS))
     CH_ = 240  # the video is rendered in pieces of 8 seconds, several at the same time
 
     def render_chunk(c):
-        cache, wcache = {}, {}
+        cache, wcache, fcache = {}, {}, {}
+
+        def fcanvas_for(k):  # the flat sheet around picture k: the pictures lie edge to edge like one sheet
+            if k not in fcache:
+                for old in [x for x in fcache if abs(x - k) > 2]:
+                    del fcache[old]
+                fcache[k] = _world_canvas(k, imgs, pos2, (_PW, _PHS))
+            return fcache[k]
 
         def canvas_for(k):  # the world around picture k (the camera uses it from the middle of the change before k to the middle of the change after k)
             if k not in cache:
-                for old in [x for x in cache if abs(x - k) > 1]:
+                for old in [x for x in cache if abs(x - k) > 2]:
                     del cache[old]
                 cache[k] = _world_canvas(k, imgs, pos)
             return cache[k]
@@ -5214,40 +5418,65 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             cv, cx0, cy0 = canvas_for(k)
             return _world_frame(cv, cx0, cy0, p[0], p[1])
 
-        def effect_window(b):  # picture b changes into b+1 by a zoom through the 16:9 frame; the frame is put on a picture and stays on it while the camera drifts
+        def fview(k, p):  # the same place seen FLAT (inside a frame): one flat sheet of touching pictures, the camera only scrolls over it
+            cv, cx0, cy0 = fcanvas_for(k)
+            return _flat_frame(cv, cx0, cy0, p[0] * kx_, p[1] * ky_)
+
+        def effect_window(b):  # picture b changes into b+1 by a zoom through the 16:9 frame; the frame has its fixed place in the world (its corners), on one of the pictures
             if b not in wcache:
-                t0 = tb[b] - h[b]
-                pa0, pb0 = pos_rest(b, t0), pos_rest(b + 1, t0)
-                a0, b0 = view(b, pa0), view(b + 1, pb0)
-                kind, aux = _effect_setup(kinds_eff[b], a0, b0, random.Random(seeds[b]), None, portals_eff.get(b))
-                fx0, fy0, fx1, fy1 = aux["frame"]
-                po = pa0 if kind == "frame_in" else pb0
-                for old in [x for x in wcache if x < b - 1]:
+                for old in [x for x in wcache if x < b - 2]:
                     del wcache[old]
-                wcache[b] = (t0, kind, aux, _screen_to_world(fx0, fy0, *po), _screen_to_world(fx1, fy1, *po), [fx0, fy0, fx1, fy1])
+                wcache[b] = {"t0": tb[b] - h[b], "kind": kinds_eff[b], "aux": {"ratio": places[b][1]}, "corners": places[b][0], "inner": None}
             return wcache[b]
+
+        def frame_quad(win, po):  # the four corners the frame has on the screen, in the perspective of the surface the picture lies on
+            quad = [_world_to_screen(U, V, po[0], po[1]) for U, V in win["corners"]]
+            return None if any(q is None for q in quad) else quad
+
+        def with_frames(fr, t, ux, uy):  # the frames that are a part of the pictures rolling by
+            for bnd, t_from, t_to in ov_plan:
+                if t_from <= t < t_to:
+                    win = effect_window(bnd)
+                    quad = frame_quad(win, (ux, uy))
+                    if quad is None or all(q[0] < -0.4 * W for q in quad) or all(q[0] > 1.4 * W for q in quad) or all(q[1] < -0.4 * H for q in quad) or all(q[1] > 1.4 * H for q in quad):
+                        continue
+                    if win["inner"] is None:  # what is in the frame: the next picture (frame_in) / the picture the camera has come out of (frame_out), as the camera sees it
+                        win["inner"] = (_gain(fview(bnd + 1, pos_rest(bnd + 1, win["t0"])), win["aux"]["ratio"], 1.0) if win["kind"] == "frame_in"
+                                        else fview(bnd, pos_rest(bnd, tb[bnd] + h[bnd])))
+                    fr = _frame_quad_card(fr, win["inner"], quad)
+            return fr
 
         def frames():
             for i in range(c * CH_, min(N, (c + 1) * CH_)):
                 t = (i + 0.5) / FPS
                 bi = bisect.bisect_left(tb, t)
                 b = next((x for x in (bi - 1, bi) if 0 <= x < n - 1 and tb[x] - h[x] <= t <= tb[x] + h[x]), None)
-                if b is not None and btype[b] == "glide":
+                if b is not None and btype[b] == "fglide":
+                    cv, cx0, cy0 = fcanvas_for(bisect.bisect_right(tb, t))
+                    ux, uy = pos_glide(b, t)
+                    yield _flat_frame(cv, cx0, cy0, ux * kx_, uy * ky_)
+                elif b is not None and btype[b] == "glide":
                     cv, cx0, cy0 = canvas_for(bisect.bisect_right(tb, t))
                     ux, uy = pos_glide(b, t)
-                    yield _world_frame(cv, cx0, cy0, ux, uy)
+                    yield with_frames(_world_frame(cv, cx0, cy0, ux, uy), t, ux, uy)
                 elif b is not None:
-                    t0, kind, aux, wtl, wbr, guess = effect_window(b)
-                    p = min(max((t - t0) / (2 * h[b]), 0.001), 0.999)
+                    win = effect_window(b)
+                    kind, aux = win["kind"], win["aux"]
+                    p = min(max((t - win["t0"]) / (2 * h[b]), 0.001), 0.999)
                     pa, pb = pos_rest(b, t), pos_rest(b + 1, t)  # both pictures keep drifting, so nothing ever stands still
-                    po = pa if kind == "frame_in" else pb
-                    fx0, fy0 = _world_to_screen(wtl[0], wtl[1], po[0], po[1], (guess[0], guess[1]))
-                    fx1, fy1 = _world_to_screen(wbr[0], wbr[1], po[0], po[1], (guess[2], guess[3]))
-                    guess[:] = [fx0, fy0, fx1, fy1]
-                    yield _transition_frame(kind, view(b, pa), view(b + 1, pb), p, dict(aux, frame=(fx0, fy0, fx1, fy0 + (fx1 - fx0) * 9 / 16)))
+                    quad = frame_quad(win, pa if kind == "frame_in" else pb)
+                    fw = ((quad[1][0] - quad[0][0]) + (quad[2][0] - quad[3][0])) / 2 if quad is not None else 0.3 * W
+                    aux = dict(aux, frame=(quad[0][0], quad[0][1], quad[0][0] + fw, quad[0][1] + fw * 9 / 16) if quad is not None else _frame_geom(None, (0.5, 0.5)))
+                    if quad is not None:
+                        aux["quad"] = quad
+                    if kind == "frame_in":  # 3D outside, flat inside the frame
+                        yield _transition_frame(kind, view(b, pa), fview(b + 1, pb), p, aux)
+                    else:  # flat inside the frame, 3D outside
+                        yield _transition_frame(kind, fview(b, pa), view(b + 1, pb), p, aux)
                 else:
                     k = min(max(bisect.bisect_right(a, t) - 1, 0), n - 1)
-                    yield view(k, pos_rest(k, t))
+                    ux, uy = pos_rest(k, t)
+                    yield fview(k, (ux, uy)) if flat_k[k] else with_frames(view(k, (ux, uy)), t, ux, uy)
         part = tdir / f"scroll_{c:04d}.mp4"
         _pipe_encode(part, frames())
         return part
@@ -5264,7 +5493,7 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     lst.write_text("".join(f"file '{q.resolve().as_posix()}'\n" for q in parts), encoding="utf-8")
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
-    log(f"video built: 3D mode, {n} pictures joined on one curved surface, {N / FPS:.1f}s; changes: {btype.count('glide')} glides, {btype.count('effect')} zooms through the 16:9 frame ({', '.join(kinds_eff[k] for k in sorted(kinds_eff))})")
+    log(f"video built: 3D mode, {n} pictures joined on one curved surface, {N / FPS:.1f}s; changes: {btype.count('glide')} 3D glides, {btype.count('fglide')} flat glides inside frames, {btype.count('effect')} zooms through the 16:9 frame ({', '.join(kinds_eff[k] for k in sorted(kinds_eff))})")
     return silent
 
 
