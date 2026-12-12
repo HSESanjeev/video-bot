@@ -3,6 +3,7 @@
  "accent": 4,
  "styles": [
   "hero_right",
-  "banner_zoom"
+  "banner_zoom",
+  "doc_tag"
  ]
 }
