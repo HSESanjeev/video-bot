@@ -102,9 +102,10 @@ jobs:
           VIDEO_MODE: ${{ vars.VIDEO_MODE || 'mixed' }}   # mixed = the pictures lie on one tilted, curved 3D surface and the camera glides over them (in from every side / corner); where a picture shows a window or a door a 16:9 frame is put there and the camera zooms into it (and at the next change zooms out of a frame again) | scroll = only the 3D glide | transitions = flat pictures with only the zoom transitions
           OPENING_AI: ${{ vars.OPENING_AI || 'on' }}   # on = Gemini confirms that a picture really shows a window or a door (a few small calls); off = only the picture analysis decides
           SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # scroll mode: seconds the scroll from one picture to the next takes
-          SCROLL_TILT: ${{ vars.SCROLL_TILT || '52' }}   # scroll mode: the pictures lie on a surface tilted back by this angle (degrees); smaller = stronger 3D, 80 = almost flat
-          SCROLL_CURVE: ${{ vars.SCROLL_CURVE || '4500' }}   # scroll mode: radius (pixels) of the gentle curve of that surface into the distance; smaller = more curved, 0 = flat
+          SCROLL_TILT: ${{ vars.SCROLL_TILT || '58' }}   # scroll mode: the pictures lie on a surface tilted back by this angle (degrees); smaller = stronger 3D, 80 = almost flat
+          SCROLL_CURVE: ${{ vars.SCROLL_CURVE || '6000' }}   # scroll mode: radius (pixels) of the gentle curve of that surface into the distance; smaller = more curved, 0 = flat
           TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '2.0' }}   # length (seconds) of the zoom through the 16:9 frame between two pictures; 0 = plain cut
+          FRAME_SIZE: ${{ vars.FRAME_SIZE || '0.3' }}   # size of the 16:9 frame the camera zooms in / out through: 1.0 = old big size, 0.3 = small, 0.2 = very small
           SLOW_PUSH: ${{ vars.SLOW_PUSH || '0.035' }}   # very slow camera push-in on every picture, never stops during transitions; 0 = pictures stay still
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
