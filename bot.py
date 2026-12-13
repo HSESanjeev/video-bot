@@ -1208,6 +1208,7 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT
 VISUAL PLAN: the picture must match the exact words being spoken at that moment, and nothing else is drawn on the video (no text, labels, maps or effects).
 Every scene has "shots": split the scene narration into 2-5 consecutive shots ("text_hi" = a phrase of the narration, together EXACTLY the scene narration, in order). Each shot is the ONE real picture shown while that phrase is spoken.
 - Every shot has "prompt_en": a realistic cinematic description of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
+  Keep the picture SIMPLE so the body shapes come out right: one or two subjects, a clear natural pose seen from the side or the front, limbs not tangled or hidden behind each other, no crowds of overlapping bodies, hands not the main subject. A person is always a normal human body (two arms, two legs); an animal always has its own animal body; NEVER put a person and an animal in the same picture as one body, and never write a half-human half-animal creature.
 - "query_en": 1-3 plain English words for a REAL stock photo of that exact thing; "" if it cannot be photographed. "entity_en": the exact English Wikipedia title of a specific named place / animal / thing; "" otherwise.
 - Only when the phrase describes something that MOVES or is being DONE (walking, running, flying, flowing water, fire): "motion": true and "clip_en" = subject + the exact action in English (e.g. "lion running"). At most one shot in four.
 - Never show something different from what is said. Every picture and clip is a REAL photograph / real camera footage, never a cartoon, drawing, statue or 3D render.
@@ -2519,7 +2520,7 @@ def gen_image(prompt, out, kind="photo", fallback_query="", query="", entity="",
     if kind == "obj" and bg == "green":
         suffix = suffix.replace("plain pure white background", "plain flat bright green background")
     size = (1080, 1080) if kind in ("card", "obj") else (1920, 1080)
-    full = f"{prompt}, {suffix}"
+    full = f"{prompt}, {suffix}" + (f", {ANATOMY}" if kind in ("photo", "thumb") else "")
     dims = {"photo": (1344, 756), "thumb": (1344, 756), "card": (512, 512), "obj": (512, 512)}[kind]
     chain = [("cloudflare", lambda: img_cloudflare(full, out, size, dims))]
     rq = query or fallback_query or query_from_prompt(prompt)
@@ -3896,8 +3897,10 @@ CAST_REF_MAX = int(os.environ.get("CAST_REF_MAX", "4"))
 CAST_REF_USE = os.environ.get("CAST_REF_USE", "1") != "0"
 
 
+ANATOMY = ("anatomically correct, natural body proportions, every person has exactly one head, two arms and two legs, hands with five fingers, joints bending only the natural way, "
+           "animals have their own correct anatomy (four legs, no human legs or arms), never a mix of human and animal, no extra or merged limbs, simple clear natural pose")
 CAST_SUFFIX = ("photorealistic cinematic film still, natural real human faces and skin, shallow depth of field, 35mm lens, moody natural light, "
-               "highly detailed, no text, no letters, no watermark, no logo")
+               "highly detailed, no text, no letters, no watermark, no logo, " + ANATOMY)
 
 
 CAST_FRAMING = ("close-up", "medium", "wide", "over-the-shoulder", "low-angle", "detail")
@@ -3945,6 +3948,13 @@ Rules: only people who really appear or are named in the story, the main person 
     return CAST
 
 
+def _num(v, d):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return d
+
+
 def cast_apply(sh, r):
     """Rebuild one picture prompt from the fixed descriptions + what happens in this sentence."""
     ids = [c for c in (r.get("chars") or []) if c in CAST["chars"]][:2]
@@ -3964,6 +3974,15 @@ def cast_apply(sh, r):
     sh["ai_only"] = True
     sh["cast_ids"] = ids
     sh["cast_loc"], sh["cast_fr"] = loc, fr
+    acts = {}
+    for a_ in (r.get("acts") or []):
+        if isinstance(a_, dict) and a_.get("id") in ids:
+            acts[a_["id"]] = {"poses": [p_ for p_ in (a_.get("poses") or []) if p_ in POSE_NAMES][:3], "move": a_.get("move") if a_.get("move") in MOVES else "stay",
+                              "dir": a_.get("dir") if a_.get("dir") in ("left", "right") else "",
+                              "size": a_.get("size") if a_.get("size") in SIZES else "", "depth": a_.get("depth") if a_.get("depth") in DEPTHS else "mid",
+                              "appear": min(0.6, max(0.0, _num(a_.get("appear"), 0.0))), "leave": min(1.0, max(0.5, _num(a_.get("leave"), 1.0)))}
+    sh["cast_acts"] = acts
+    sh["cast_scene"] = clean_short(r.get("scene_en"), 200)
 
 
 def cast_plan(scenes, topic=""):
@@ -3989,8 +4008,9 @@ CHARACTERS (use only these ids):
 LOCATIONS (use only these ids):
 {places}
 For each sentence return: "chars": ids of the characters visible (0-2; [] for an empty place, an object or a detail), "loc": a location id or "", "action_en": what is visible, one English sentence (max 25 words: pose, action, emotion, objects; never repeat the characters' looks, they are added automatically), "framing": one of {', '.join(CAST_FRAMING)}.
+The characters will later be CUT-OUT ACTORS laid over an empty background, so also give: "scene_en": the SCENERY ONLY of this moment (place, terrain, water, objects, weather; no person and no animal in it; max 20 words, e.g. "a wide river between two grassy banks at dawn"), and "acts": for every visible character {{"id": id, "poses": 1-3 key-frame poses in the order they happen, from {', '.join(POSE_NAMES)} (an animal uses the same names: point = roaring / calling, attack = striking), "move": one of {', '.join(MOVES)} (walk_across / run_across = travels across the scene; jump_across = leaps over something such as a river, a wall or a fire; approach = comes toward the viewer; retreat = goes away; fall = collapses; lunge = strikes forward; stay = stays on the spot), "dir": "left" or "right" = the direction it travels or faces (keep it the same for the same journey in the next sentences), "size": how big it stands on the screen, one of {', '.join(SIZES)} (tiny/small = far away or small creature in a wide landscape, medium = normal, large = close, huge = a close-up that fills the screen; keep REAL proportions: a lion is smaller than a man standing next to it is tall only if the picture says so, an elephant is bigger than a man, a child is smaller than an adult), "depth": near, mid or far (how far from the camera it stands; far = smaller and higher on the ground), "appear": 0-0.6 = at which part of the sentence it comes into the picture (0 = at the start), "leave": 0.5-1 = at which part it leaves (1 = stays to the end)}}. Show exactly what the sentence says: if the lion jumps over the river, the move is jump_across.
 Vary the framing from sentence to sentence. Show only what the sentence says, never invent events.
-Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"loc":"","action_en":"","framing":"medium"}}]}}
+Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"loc":"","action_en":"","framing":"medium","scene_en":"","acts":[{{"id":"","poses":["stand"],"move":"stay","dir":"right","size":"medium","depth":"mid","appear":0,"leave":1}}]}}]}}
 {listing}"""
         try:
             out = gemini_json(prompt, 0.3)
@@ -4098,12 +4118,43 @@ CHAR_MAX = int(os.environ.get("CHAR_MAX", "3"))  # how many main characters get 
 CHAR_H = float(os.environ.get("CHAR_HEIGHT") or "0.66")  # height of a character, as part of the screen height
 CHAR_GLOW = float(os.environ.get("CHAR_GLOW") or "1")  # soft warm glow behind the cut-out characters (0 = none)
 CHAR_PARALLAX = float(os.environ.get("CHAR_PARALLAX") or "1.3")  # the character layer moves this much faster than the background while it glides in / out
-CAST_SHEET_SUFFIX = ("CHARACTER SHEET on a perfectly flat, solid, pure chroma-key green (#00FF00) background filling the whole picture: the SAME person drawn 3 times side by side in 3 different full-body poses "
-                     "(standing calm, worried / afraid, pointing or speaking), head to feet fully visible, every figure completely separate with clear green space between them, "
-                     "flat even studio light, no floor, no cast shadow, no props, no other objects, NO green clothes, no text, no letters, photorealistic, sharp, highly detailed")
+CHAR_SHEETS = max(1, min(2, int(os.environ.get("CHAR_SHEETS") or "2")))  # 2 sheets per main character = 10 poses; 1 = 5 poses
+POSE_SHEETS = [  # (pose id, how it is drawn) - ONE ROW of five figures, in exactly this order from left to right; side poses face RIGHT
+    [("stand", "standing calmly, facing the camera"),
+     ("walk", "walking, side view, facing RIGHT, mid-stride"),
+     ("run", "running fast, side view, facing RIGHT, full stride"),
+     ("crouch", "crouching low, gathering to spring (or hiding), side view, facing RIGHT"),
+     ("jump", "leaping through the air, side view, facing RIGHT, body stretched out, limbs bending naturally")],
+    [("sit", "sitting down, facing the camera"),
+     ("lie", "lying on the ground, fallen or resting, side view"),
+     ("afraid", "frightened, cowering or crying, facing the camera"),
+     ("point", "speaking and gesturing / pointing with one arm (an animal: calling or roaring with the mouth open), facing the camera"),
+     ("attack", "attacking or fighting, striking forward, side view, facing RIGHT")],
+]
+POSE_NAMES = [p for sh_ in POSE_SHEETS for p, _ in sh_]
+SIZES = {"tiny": 0.40, "small": 0.50, "medium": 0.62, "large": 0.76, "huge": 0.90}  # height of the character as a part of the screen height
+DEPTHS = {"near": (1.0, 0.0), "mid": (0.94, -0.03), "far": (0.86, -0.06)}  # (size factor, feet higher on the screen by this part of the height)
+MOVES = ("stay", "walk_across", "run_across", "jump_across", "approach", "retreat", "fall", "lunge")
+POSE_FALLBACK = {"walk": ["stand"], "run": ["walk", "stand"], "crouch": ["sit", "stand"], "jump": ["run", "stand"], "sit": ["crouch", "stand"], "lie": ["sit", "crouch", "stand"],
+                 "afraid": ["crouch", "stand"], "point": ["stand"], "attack": ["run", "stand"], "stand": ["walk", "point", "afraid"]}
 
 
-def chroma_cutouts(sheet, outdir, prefix, max_n=4):
+def pose_pick(cuts, pose):
+    """cuts = {pose: (png, relative height)}; the wanted pose, or the nearest one that exists."""
+    for p_ in [pose] + POSE_FALLBACK.get(pose, []) + ["stand"] + list(cuts):
+        if p_ in cuts:
+            return p_
+    return None
+
+
+def sheet_prompt_suffix(sheet_no):
+    order = "; ".join(f"{k + 1}) {d}" for k, (_, d) in enumerate(POSE_SHEETS[sheet_no]))
+    return (f"CHARACTER SHEET on a perfectly flat, solid, pure chroma-key green (#00FF00) background filling the whole picture: the SAME character drawn FIVE times in ONE row, left to right, in exactly this order: {order}. "
+            "Each figure is complete (the whole body from head to feet), about the same size, with clear empty green space between the figures so that none touches another, "
+            "flat even studio light, leave a clear empty green margin above every head and below every foot (nothing touches the picture edge), no floor, no cast shadow, no props, no other objects, NO green on the character, no text, no letters, photorealistic, sharp, highly detailed, " + ANATOMY)
+
+
+def chroma_cutouts(sheet, outdir, prefix, max_n=5):
     """A green-screen character sheet -> one transparent PNG per figure (left to right). The green is removed with a soft edge and the green light on the edges is taken out."""
     np = _np()
     from scipy import ndimage as ndi
@@ -4125,7 +4176,7 @@ def chroma_cutouts(sheet, outdir, prefix, max_n=4):
     for i, sl in enumerate(objs):
         area = int((lab[sl] == i + 1).sum())
         hh, ww = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
-        if area > 0.012 * h_ * w_ and hh > 0.28 * h_ and hh > 0.8 * ww * 0.5:
+        if area > 0.006 * h_ * w_ and hh > 0.16 * h_:
             cand.append((sl[1].start, i + 1, sl))
     cand.sort()
     outs = []
@@ -4143,13 +4194,14 @@ def chroma_cutouts(sheet, outdir, prefix, max_n=4):
         rgba = np.dstack([np.clip(clean[y0:y1, xa:xb], 0, 255), np.clip(a[y0:y1, xa:xb], 0, 1) * 255]).astype(np.uint8)
         p = Path(outdir) / f"{prefix}_{len(outs)}.png"
         Image.fromarray(rgba, "RGBA").save(p)
-        outs.append(p)
+        outs.append((p, int(sl[0].stop - sl[0].start)))
     return outs
 
 
 def cast_cutouts(scenes, imgdir):
-    """The characters as CUT-OUTS: one green-screen character sheet per main person -> transparent figures. Every picture that shows people gets an EMPTY background (the place only) and
-    the figures to glide in over it (shot['char_layers']). If a sheet fails, that person stays inside the pictures as before."""
+    """The characters as CUT-OUTS: green-screen character sheets (two per main character = ten poses: stand, walk, run, crouch, jump, sit, lie, afraid, point, attack) -> transparent figures.
+    Every picture that shows these people gets an EMPTY background (the scenery only) and the figures are laid over it as actors (shot['char_layers']): for every sentence the poses
+    (key frames) and the movement (walk / run / jump across, approach, fall ...) that the story needs. If a sheet fails, that person stays inside the pictures as before."""
     CAST["cuts"] = {}
     if not (CHAR_LAYER and CAST["on"]):
         return 0
@@ -4159,43 +4211,80 @@ def cast_cutouts(scenes, imgdir):
             for c in sh.get("cast_ids") or []:
                 freq[c] = freq.get(c, 0) + 1
     for cid in sorted(freq, key=lambda c: -freq[c])[:CHAR_MAX]:
-        sheet = imgdir / f"sheet_{cid}.png"
         pr = f"{CAST['chars'][cid]['name']}: {CAST['chars'][cid]['desc']}. {CAST['style']}"
         ref = [CAST["refs"][cid]] if cid in CAST["refs"] else []
-        for attempt in range(2):
-            try:
-                if gen_image_cast(pr, sheet, refs=ref, suffix=CAST_SHEET_SUFFIX):
-                    cuts = chroma_cutouts(sheet, imgdir, f"cut_{cid}")
-                    if cuts:
-                        CAST["cuts"][cid] = cuts
-                        break
-            except Exception as e:  # noqa
-                log(f"  character sheet {cid} failed: {type(e).__name__}: {str(e)[:100]}")
-    log(f"cast: character cut-outs ready for {sorted(CAST['cuts'])} ({sum(len(v) for v in CAST['cuts'].values())} figures)")
-    used, side, bgn, n = {}, 1, 0, 0
+        cuts = {}
+        for sn in range(CHAR_SHEETS):
+            sheet = imgdir / f"sheet_{cid}_{sn}.png"
+            best = []
+            for attempt in range(2):
+                try:
+                    if gen_image_cast(pr, sheet, refs=ref, suffix=sheet_prompt_suffix(sn)):
+                        got = chroma_cutouts(sheet, imgdir, f"cut_{cid}_{sn}")
+                        if len(got) > len(best):
+                            best = got
+                        if len(got) == 5:
+                            break
+                except Exception as e:  # noqa
+                    log(f"  character sheet {cid}/{sn} failed: {type(e).__name__}: {str(e)[:100]}")
+            if len(best) >= 3:  # the figures stand in the given order; with a missing or merged figure the order is only a guess, so at least 3 are needed
+                mh = max(hp for _, hp in best)
+                for (p, hp), (pose, _) in zip(best, POSE_SHEETS[sn]):
+                    cuts[pose] = (str(p), max(0.35, min(1.0, hp / float(mh))))
+        if cuts:
+            CAST["cuts"][cid] = cuts
+    log(f"cast: character cut-outs ready for {sorted(CAST['cuts'])} (poses: {dict((c, sorted(v)) for c, v in CAST['cuts'].items())})")
+    side, bgn, n = 1, 0, 0
     wide = ("wide shot", "medium wide shot", "low-angle wide shot", "eye-level wide shot")
     for sc in scenes:
         for sh in sc.get("shots") or []:
             ids = [c for c in (sh.get("cast_ids") or []) if c in CAST["cuts"]]  # only the background is drawn; the people come on top as cut-outs
             if not ids:
                 continue  # no cut-out at all (every sheet failed): the picture stays as it was
+            acts = sh.get("cast_acts") or {}
             layers = []
             for j, c in enumerate(ids[:2]):
                 cuts = CAST["cuts"][c]
-                i_ = used.get(c, 0)
-                used[c] = i_ + 1
-                slot = (-0.7, 0.7)[j] if len(ids) > 1 else 0.55 * side
-                layers.append({"png": str(cuts[i_ % len(cuts)]), "slot": slot})
+                a_ = acts.get(c) or {}
+                move = a_.get("move") if a_.get("move") in MOVES else "stay"
+                poses = [p_ for p_ in (a_.get("poses") or []) if p_ in POSE_NAMES][:3] or ["stand"]
+                wts = None
+                if move == "jump_across":  # a leap is always: crouch, the jump, the landing
+                    poses, wts = ["crouch", "jump", "crouch"], [0.2, 0.62, 0.18]
+                elif move in ("walk_across",) and poses == ["stand"]:
+                    poses = ["walk"]
+                elif move == "run_across" and poses == ["stand"]:
+                    poses = ["run"]
+                elif move == "fall" and poses == ["stand"]:
+                    poses = ["afraid", "lie"]
+                elif move == "lunge" and poses == ["stand"]:
+                    poses = ["crouch", "attack"]
+                keys = []
+                for p_ in poses:
+                    q_ = pose_pick(cuts, p_)
+                    if q_:
+                        keys.append({"png": cuts[q_][0], "rel": cuts[q_][1], "pose": q_})
+                if not keys:
+                    continue
+                d_ = a_.get("dir")
+                dr = 1 if d_ == "right" else (-1 if d_ == "left" else side)
+                moving = move in ("walk_across", "run_across", "jump_across", "lunge")
+                slot = 0.0 if (moving and len(ids) == 1) else ((-0.7, 0.7)[j] if len(ids) > 1 else 0.55 * side)
+                layers.append({"png": keys[0]["png"], "slot": slot, "keys": keys, "kw": wts, "move": move, "dir": dr, "size": a_.get("size") or "", "depth": a_.get("depth") or "mid",
+                           "appear": a_.get("appear", 0.0), "leave": a_.get("leave", 1.0)})
+            if not layers:
+                continue
             side = -side
             loc = sh.get("cast_loc") or next(iter(CAST["locs"]), "")
             place = CAST["locs"].get(loc, "a quiet place of the story")
+            scene_ = sh.get("cast_scene") or ""
             bgn += 1
-            sh["prompt_en"] = clean_short(f"{wide[bgn % len(wide)]} of an EMPTY place, nobody in it: {place}. No people, no humans, no figures, no silhouettes, no faces. "
-                                           f"Open free floor space in the lower middle. {CAST['style']}", 700)
+            sh["prompt_en"] = clean_short(f"{wide[bgn % len(wide)]} of an EMPTY place, nobody in it: {scene_ + '. ' if scene_ else ''}{place}. No people, no humans, no animals, no figures, no silhouettes, no faces. "
+                                           f"Open free ground space in the lower middle of the picture. {CAST['style']}", 800)
             sh["cast_ids"] = []
             sh["char_layers"] = layers
             n += 1
-    log(f"cast: {n} pictures are now empty places with character cut-outs on top")
+    log(f"cast: {n} pictures are now empty places with acting character cut-outs on top")
     return n
 
 
@@ -5361,6 +5450,11 @@ def _flat_frame(canvas, x0, y0, ux, uy):
 _SPR_MAX = 70
 
 
+def _unit(x, y):
+    d = math.hypot(x, y)
+    return (x / d, y / d) if d > 1e-6 else (1.0, 0.0)
+
+
 def _char_sprite(cache, png, hq):
     """A character as a sprite of height hq: the cut-out with a soft warm glow behind it and a small contact shadow under its feet. Returns (sprite, feet x, feet y inside the sprite)."""
     key = (png, hq)
@@ -5572,7 +5666,10 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             if R3 is None or R3b is None:
                 continue
             sd_ = (1 if ex[j - 1] > 0 else -1) if (j > 0 and abs(ex[j - 1]) > 0.35) else (1 if L["slot"] >= 0 else -1)  # from the side the new picture comes from
-            layers.setdefault(j, []).append({"side": sd_, "png": L["png"], "U": U, "V": V, "U2": pos2[j][0] + L["slot"] * 0.30 * _PW, "V2": pos2[j][1] + 0.30 * _PHS,
+            layers.setdefault(j, []).append({"keys": L.get("keys") or [{"png": L["png"], "rel": 1.0, "pose": "stand"}], "kw": L.get("kw"), "move": L.get("move") or "stay", "vin": (_unit((pos2[j][0] - pos2[j - 1][0]) * fxs, (pos2[j][1] - pos2[j - 1][1]) * fys) if j > 0 else (float(sd_), 0.0)),
+                                             "vout": (_unit(-(pos2[j + 1][0] - pos2[j][0]) * fxs, -(pos2[j + 1][1] - pos2[j][1]) * fys) if j < n - 1 else (-float(sd_), 0.0)),
+                                             "size": L.get("size") or "", "depth": L.get("depth") or "mid", "appear": L.get("appear", 0.0), "leave": L.get("leave", 1.0), "dir": L.get("dir") or sd_,
+                                             "side": sd_, "png": L["png"], "U": U, "V": V, "U2": pos2[j][0] + L["slot"] * 0.30 * _PW, "V2": pos2[j][1] + 0.30 * _PHS,
                                              "R3": R3, "sx0": (R3b[0] - R3[0]) / 100.0})
     if layers:
         log(f"character cut-outs: {sum(len(v) for v in layers.values())} on {len(layers)} pictures")
@@ -5652,21 +5749,108 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
                         Rr = L["R3"]
                         pers = min(2.0, max(0.3, ((A2[0] - A[0]) / 100.0) / L["sx0"]))
                     fx, fy = Rr[0] + CHAR_PARALLAX * (A[0] - Rr[0]), Rr[1] + CHAR_PARALLAX * (A[1] - Rr[1])
+                    dxp, dyp = fx - Rr[0], fy - Rr[1]  # how far the camera has carried it: this part is NEVER clamped, so the character travels with its picture the whole way
                     side = L["side"]  # the character slides in from the edge of the screen (fast, slowing down), while its picture glides in slowly; on leaving it slides out the other way
-                    q_in = (t - (a[j] - 0.95)) / 1.2
-                    if q_in < 1.0:
-                        fx += side * 0.62 * W * (1.0 - _smoother01(max(0.0, q_in))) ** 2
-                    elif j < n - 1 and t > d_[j]:
-                        q_out = (t - d_[j]) / max(a[j + 1] - d_[j], 0.3)
-                        fx -= side * 0.62 * W * _smooth01(q_out) ** 2
-                    z = 1.0 + 0.06 * min(1.0, max(0.0, (t - a[j]) / max(d_[j] - a[j], 1e-3)))
-                    hq = int(round(CHAR_H * H * pers * z / 4.0)) * 4
-                    if hq < 24 or hq > 2.2 * H or fx < -0.7 * W or fx > 1.7 * W or fy - hq > H or fy < 0:
+                    # direction rule: the character moves WITH its picture, the same way the background glides (the parallax below). Only a character that comes in later in the sentence
+                    # (appear > 0), the very first one, and one that leaves early get an extra slide, and that slide goes along the SAME glide direction.
+                    ein = eout = 0.0
+                    vin, vout = L["vin"], L["vout"]
+                    if j == 0:
+                        t_in0, t_in1 = a[0] - 0.9, a[0] + 0.3
+                    else:
+                        t_in0, t_in1 = d_[j - 1], a[j]
+                    if L["appear"] > 0.02 or j == 0:
+                        t_in0 += L["appear"] * (d_[j] - a[j])
+                        t_in1 += L["appear"] * (d_[j] - a[j])
+                        if t < t_in0 - 0.05:
+                            continue
+                        ein = (1.0 - _smoother01(min(1.0, max(0.0, (t - t_in0) / max(t_in1 - t_in0, 0.3))))) ** 2
+                    elif L["appear"] <= 0.02 and j > 0 and t < d_[j - 1] - 0.05:
                         continue
-                    todo.append((fy, fx, hq, L["png"]))
-            for fy, fx, hq, png in sorted(todo):  # the ones farther away (higher on the screen) first
+                    t_lv = a[j] + L["leave"] * (d_[j] - a[j])  # when it leaves early
+                    if L["leave"] < 0.999 and t > t_lv:
+                        q_out = (t - t_lv) / 0.9
+                        if q_out > 1.0:
+                            continue
+                        eout = _smooth01(q_out) ** 1.6
+                    dsz, dsy = DEPTHS.get(L["depth"], DEPTHS["mid"])
+                    base_h = SIZES.get(L["size"], CHAR_H)
+                    z = 1.0 + 0.06 * min(1.0, max(0.0, (t - a[j]) / max(d_[j] - a[j], 1e-3)))
+                    # the actor: key-frame poses of the sentence + its movement (walk / run / jump across, approach, fall, lunge)
+                    mv, dr, keys = L["move"], L["dir"], L["keys"]
+                    s_ = min(1.0, max(0.0, (t - (a[j] - 0.4)) / max(d_[j] - a[j] + 0.4, 1e-3)))
+                    dx = dy = ang = 0.0
+                    zz = 1.0
+                    if mv == "walk_across":
+                        dx, dy = dr * (s_ - 0.5) * 0.34 * W, -abs(math.sin(t * 7.0)) * 0.012 * H
+                    elif mv == "run_across":
+                        dx, dy = dr * (s_ - 0.5) * 0.62 * W, -abs(math.sin(t * 11.0)) * 0.022 * H
+                    elif mv == "jump_across":
+                        dx, dy = dr * (s_ - 0.5) * 0.74 * W, -4.0 * 0.24 * H * max(0.0, (s_ - 0.2) / 0.62) * (1 - min(1.0, max(0.0, (s_ - 0.2) / 0.62))) if 0.2 <= s_ <= 0.82 else 0.0
+                        if s_ < 0.2:
+                            dx = dr * (-0.5) * 0.74 * W + dr * 0.0
+                        elif s_ > 0.82:
+                            dx = dr * 0.5 * 0.74 * W
+                        else:
+                            dx = dr * (-0.5 + (s_ - 0.2) / 0.62) * 0.74 * W
+                    elif mv == "approach":
+                        zz, dy = 0.78 + 0.42 * _smooth01(s_), 0.03 * H * s_
+                    elif mv == "retreat":
+                        zz, dy = 1.18 - 0.42 * _smooth01(s_), -0.02 * H * s_
+                    elif mv == "fall":
+                        ang, dy = -dr * 82.0 * _smooth01(max(0.0, (s_ - 0.3) / 0.5)), 0.05 * H * _smooth01(max(0.0, (s_ - 0.3) / 0.5))
+                    elif mv == "lunge":
+                        dx = dr * 0.16 * W * math.sin(math.pi * min(1.0, s_ * 1.2) ) ** 2
+                    else:
+                        zz = 1.0 + 0.012 * math.sin(t * 2.3)
+                    fx = min(max(Rr[0] + dx, 0.06 * W), 0.94 * W) + dxp
+                    fy += dy + dsy * H
+                    todo_k = [(0, 1.0)]
+                    if len(keys) > 1:  # key frames: the pose that belongs to this part of the sentence; at a change the next pose is faded in over the old one (no pop)
+                        wts = L["kw"] or [1.0 / len(keys)] * len(keys)
+                        acc, cur = 0.0, 0
+                        todo_k = []
+                        for ki_ in range(len(keys) - 1):
+                            acc += wts[ki_]
+                            w_ = _smooth01((s_ - (acc - 0.05)) / 0.10)
+                            if w_ <= 0.0:
+                                break
+                            if w_ >= 1.0:
+                                cur = ki_ + 1
+                                continue
+                            todo_k = [(ki_, 1.0), (ki_ + 1, w_)]
+                            break
+                        if not todo_k:
+                            todo_k = [(cur, 1.0)]
+                    for kk, wgt in todo_k:
+                        rel = keys[kk]["rel"]
+                        hq = int(round(min(0.96, max(0.40, base_h * dsz)) * H * pers * z * zz * rel / 4.0)) * 4
+                        if hq < 24 or hq > 2.2 * H or fx < -0.7 * W or fx > 1.7 * W or fy - hq > H or fy < 0:
+                            continue
+                        todo.append((min(max(fy - dyp, hq * (1.04 * abs(math.cos(math.radians(ang))) + 0.32 * abs(math.sin(math.radians(ang)))) + 0.01 * H), 1.06 * H) + dyp, fx, hq, keys[kk]["png"], dr < 0, ang, wgt, ein, eout, vin, vout))  # the whole head stays in the picture
+            for fy, fx, hq, png, flip, ang, wgt, ein, eout, vin, vout in sorted(todo, key=lambda x: (x[0], -x[6])):  # the ones farther away (higher on the screen) first
                 spr, ax, ay = _char_sprite(spr_cache, png, hq)
-                fr.paste(spr, (int(round(fx - ax)), int(round(fy - ay))), spr)
+                if flip:
+                    spr = ImageOps.mirror(spr)
+                    ax = spr.width - ax
+                if ang:
+                    spr2 = spr.rotate(ang, Image.BICUBIC, expand=True, center=(ax, ay))
+                    ax, ay = ax + (spr2.width - spr.width) / 2.0, ay + (spr2.height - spr.height) / 2.0
+                    spr = spr2
+                half = spr.width / 2.0 + 0.02 * W  # a character slides in from outside the screen and leaves until it is completely out (nothing is cut off or switched off in the middle)
+                for amt, (ux, uy) in ((ein, vin), (eout, vout)):  # slide until the figure is completely outside the screen, along the glide direction
+                    if amt <= 0.0:
+                        continue
+                    ox = oy = 0.0
+                    if abs(ux) > 0.2:
+                        ox = ((W + half - fx) if ux > 0 else -(fx + half)) * min(1.0, abs(ux) * 1.6)
+                    if abs(uy) > 0.2:
+                        oy = ((H - (fy - ay) + 0.02 * H) if uy > 0 else -(fy + spr.height - ay + 0.02 * H)) * min(1.0, abs(uy) * 1.6)
+                    fx, fy = fx + amt * ox, fy + amt * oy
+                m_ = spr.split()[3]
+                if wgt < 0.999:
+                    m_ = m_.point(lambda v, w=wgt: int(v * w))
+                fr.paste(spr, (int(round(fx - ax)), int(round(fy - ay))), m_)
             return fr
 
         def around(k):
