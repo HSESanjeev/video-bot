@@ -51,7 +51,18 @@ W, H, FPS = 1280, 720, 30
 # ------------------------------------------------------------------ voice (natural, no effects; only the speed is set)
 VOICE = os.environ.get("TTS_VOICE", "hi-IN-MadhurNeural")
 # VOICE_SPEED comes from the GitHub Variable VOICE_SPEED: 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower.
-VOICE_SPEED = min(1.6, max(0.7, float(os.environ.get("VOICE_SPEED") or "1.0")))
+def _parse_speed(v):
+    """'1.2', '1,2', '1.2x', '120%' -> 1.2 ; anything unreadable -> 1.0"""
+    v = (v or "").strip().lower().replace(",", ".").replace("x", "")
+    try:
+        if v.endswith("%"):
+            return float(v[:-1]) / 100.0
+        return float(v) if v else 1.0
+    except ValueError:
+        return 1.0
+
+
+VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
     "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
     "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
@@ -4313,14 +4324,9 @@ def pipeline():
         log(f"saved speaking speed {wpm:.0f} words/min is outside {WPM_MIN:.0f}-{WPM_MAX:.0f}: {WPM:.0f} is used")
         wpm = WPM
     if custom:  # the owner's own topic or full story: used instead of the automatic topic
-        first = custom.splitlines()[0].strip()
-        if len(custom) > 220:  # a full story was given: first short line = title, everything = the story
-            own_story = custom
-            topic_en = first if len(first) <= 120 else first[:80]
-        else:
-            topic_en = custom.replace("\n", " ")
+        topic_en = " ".join(custom.split())[:200]  # only a one-line TITLE is given: the bot researches and writes the whole story itself
         cat, topic_hi = "custom", topic_en
-        log("CUSTOM_STORY is set: using the owner's own", "story" if own_story else "topic")
+        log(f"CUSTOM_STORY is set: the story is made from your title: {topic_en}")
         if own_story:  # a full story is never cut to the short test length
             globals()["TEST_SEC"] = 0
             globals()["MAX_IMAGES"] = int(os.environ.get("MAX_IMAGES", str(max(48, FIXED_SEC // 7))))
