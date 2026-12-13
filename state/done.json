@@ -1088,6 +1088,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-13T01:15:35+00:00",
+   "topic_en": "बुराड़ी परिवार का रहस्य",
+   "title_hi": "बुराड़ी कांड का अनसुलझा सच",
+   "category": "custom",
+   "style": "twist",
+   "mood": "mystery",
+   "seconds": 120,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
