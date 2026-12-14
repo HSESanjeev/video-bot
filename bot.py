@@ -4270,7 +4270,7 @@ def cast_cutouts(scenes, imgdir):
                 dr = 1 if d_ == "right" else (-1 if d_ == "left" else side)
                 moving = move in ("walk_across", "run_across", "jump_across", "lunge")
                 slot = 0.0 if (moving and len(ids) == 1) else ((-0.7, 0.7)[j] if len(ids) > 1 else 0.55 * side)
-                layers.append({"png": keys[0]["png"], "slot": slot, "keys": keys, "kw": wts, "move": move, "dir": dr, "size": a_.get("size") or "", "depth": a_.get("depth") or "mid",
+                layers.append({"name": CAST["chars"][c]["name"], "png": keys[0]["png"], "slot": slot, "keys": keys, "kw": wts, "move": move, "dir": dr, "size": a_.get("size") or "", "depth": a_.get("depth") or "mid",
                            "appear": a_.get("appear", 0.0), "leave": a_.get("leave", 1.0)})
             if not layers:
                 continue
@@ -4698,7 +4698,40 @@ def check():
 
 def selftest():
     """Offline build test: fake voice (tone bursts with pauses), fake pictures. Checks voice timeline, plain video build, music and final mix."""
+    os.environ["ES_MAP_AI"] = "0"
+    os.environ["ES_PERSON_PORTRAIT"] = "0"
     np = _np()
+    assert find_date("१९ जुलाई 1985 को सुमित्रा") == (1985, "19 JULY 1985") and find_date("सन 1947 में")[0] == 1947 and find_date("कोई साल नहीं") is None  # the year / date finder
+    for sd_ in EDIT_SYSTEMS:  # every registered overlay system must plan and draw once without an error
+        if sd_["builtin"]:
+            continue
+        cl_ = sd_["cls"]
+        smp_ = getattr(cl_, "sample", None) or [(0.0, 3.0, "१९ जुलाई 1985 को सुमित्रा"), (30.0, 33.0, "सन 1991 में कुछ हुआ")]
+        if sd_["name"] in ("year_slider", "name_tag"):
+            smp_ = [(0.0, 3.0, "१९ जुलाई 1985 को सुमित्रा"), (30.0, 33.0, "सन 1991 में कुछ हुआ")]
+        env_ = getattr(cl_, "sample_env", {})
+        old_ = {k_: os.environ.get(k_) for k_ in env_}
+        os.environ.update(env_)
+        try:
+            evs_ = cl_.plan({"sents": smp_, "dur": 60.0, "rnd": random.Random(1), "names": [{"en": "Sumitra", "hi": "सुमित्रा"}]})
+        finally:
+            for k_, v_ in old_.items():
+                if v_ is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v_
+        if not evs_:
+            assert getattr(cl_, "allow_empty", False), f"edit system {sd_['name']} planned nothing for a sentence that should trigger it"
+            continue
+        os.environ.update(env_)
+        for ev_ in evs_[:2]:
+            out_ = cl_.draw(Image.new("RGB", (W, H), (40, 30, 30)), (ev_["t0"] + ev_["t1"]) / 2, ev_)
+            assert out_.size == (W, H), sd_["name"]
+        for k_, v_ in old_.items():
+            if v_ is None:
+                os.environ.pop(k_, None)
+    # the picture-replacing systems are tested above; here only the base video joins are measured
+    os.environ["EDIT_SYSTEMS_OFF"] = "map_route,desk_collage,newspaper_headline,document_highlight,source_page,text_page,compare_split,dust,picture_wipe"
     t0 = WORK / "selftest"
     if t0.exists():
         shutil.rmtree(t0)
@@ -5139,6 +5172,125 @@ def _frame_quad_card(base, inner, quad, alpha=1.0):
     return layer if alpha >= 0.999 else Image.blend(base, layer, max(0.0, alpha))
 
 
+_POST = {}
+
+
+def _wood_post(w, h, seed):
+    """A blurred dark wooden post / pillar standing in front of the camera (vertical fibres, light in the middle, dark edges, soft shadow around)."""
+    key = (w, h, seed)
+    if key in _POST:
+        return _POST[key]
+    np = _np()
+    r = np.random.RandomState(seed)
+    pad = int(w * 0.5)
+    ww = w + 2 * pad
+    xs = np.linspace(-1, 1, w)[None, :]
+    fib = r.rand(1, w) * 0.5
+    fib = np.repeat(fib, h, axis=0)
+    wob = np.cumsum(r.randn(h, 1) * 0.02, axis=0)
+    base = 0.55 + 0.35 * (1 - xs ** 2) + 0.18 * (fib - 0.25) + 0.08 * np.sin(np.arange(h)[:, None] / 40.0 + wob)
+    col = np.stack([base * 118, base * 98, base * 76], axis=-1)
+    col = col * (0.85 + 0.3 * r.rand(h, w, 1) * 0.5 + 0.1 * np.sin(np.arange(w)[None, :, None] * 0.9))
+    edge = np.clip((1 - np.abs(xs)) / 0.18, 0, 1)[..., None]
+    col = col * (0.35 + 0.65 * edge)
+    rgb = Image.fromarray(np.clip(col, 0, 255).astype("uint8"))
+    lay = Image.new("RGBA", (ww, h), (0, 0, 0, 0))
+    sh = Image.new("L", (ww, h), 0)
+    ImageDraw.Draw(sh).rectangle((pad - int(w * 0.1), 0, pad + w + int(w * 0.1), h), fill=200)
+    sh = sh.filter(ImageFilter.GaussianBlur(w * 0.25))
+    lay.paste((0, 0, 0, 255), (0, 0), sh)
+    m = Image.new("L", (w, h), 255)
+    ImageDraw.Draw(m).rectangle((0, 0, 2, h), fill=170)
+    lay.paste(rgb.filter(ImageFilter.GaussianBlur(4.0)).convert("RGBA"), (pad, 0), m.filter(ImageFilter.GaussianBlur(1.5)))
+    _POST[key] = (lay, pad)
+    return _POST[key]
+
+
+def _post_wipe(A, B, p, dirn=1, seed=3):
+    """The wipe of the reference video: a blurred wooden post in the foreground crosses the screen; on its trailing side the next picture is already there,
+    on its leading side the old one is still seen. dirn 1 = left -> right, -1 = right -> left."""
+    ww_, hh_ = A.size
+    e = p * p * (3 - 2 * p)
+    pw = int(ww_ * 0.15)
+    xc = (-pw * 0.5 + (ww_ + pw) * e) if dirn > 0 else (ww_ + pw * 0.5 - (ww_ + pw) * e)
+    cut = int(round(xc))
+    out = A.copy()
+    if dirn > 0:
+        if cut > 0:
+            out.paste(B.crop((0, 0, min(cut, ww_), hh_)), (0, 0))
+    else:
+        if cut < ww_:
+            out.paste(B.crop((max(cut, 0), 0, ww_, hh_)), (max(cut, 0), 0))
+    if 0.0 < p < 1.0:
+        lay, pad = _wood_post(pw, hh_, seed)
+        top = Image.new("RGBA", out.size, (0, 0, 0, 0))
+        top.paste(lay, (int(xc - pw / 2 - pad), 0))
+        out = Image.alpha_composite(out.convert("RGBA"), top).convert("RGB")
+    return out
+
+
+def _curl_wipe(A, B, p, dirn=1, seed=3):
+    """Page curl: the old picture is a sheet of paper whose bottom corner is peeled up and over; its lighter back shows, the next picture lies under it."""
+    np = _np()
+    a_, b_ = np.asarray(A, np.float32), np.asarray(B, np.float32)
+    hh, ww = a_.shape[:2]
+    e = p * p * (3 - 2 * p)
+    nx, ny = (0.80, 0.60) if dirn > 0 else (-0.80, 0.60)
+    yy, xx = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    proj = xx * nx + yy * ny
+    cs = [0 * nx + 0 * ny, ww * nx, hh * ny, ww * nx + hh * ny] if dirn > 0 else [0, ww * nx, hh * ny, ww * nx + hh * ny]
+    lo, hi = min(cs), max(cs)
+    s_ = hi - (hi - lo) * 1.55 * e + 0.0   # fold position travels from the corner past the opposite one
+    d = proj - s_                           # > 0 : peeled side
+    out = a_.copy()
+    peel = d > 0
+    px_, py_ = xx - 2 * d * nx, yy - 2 * d * ny
+    inb = peel & (px_ >= 0) & (px_ < ww - 1) & (py_ >= 0) & (py_ < hh - 1)
+    out[peel] = b_[peel]
+    ix, iy = np.clip(px_, 0, ww - 1).astype(np.int32), np.clip(py_, 0, hh - 1).astype(np.int32)
+    back = a_[iy, ix] * 0.55 + 255.0 * 0.45
+    shade = np.clip(1.0 - np.exp(-d / 40.0), 0, 1)[..., None]      # darker right at the fold, lighter further away
+    back = back * (0.72 + 0.28 * shade)
+    out = np.where(inb[..., None], back, out)
+    sh = np.clip(1.0 - (d - 0) / 1.0, 0, 1) * 0  # placeholder keeps shapes simple
+    # soft shadow of the flap on the picture underneath (beyond the flap's far edge) and on the sheet before the fold
+    dd = np.where(peel & ~inb, 1.0, 0.0)
+    near = np.clip(1.0 - np.abs(d) / 38.0, 0, 1)[..., None] * (1 - inb[..., None]) * 0.35
+    out = out * (1.0 - near)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+_PAPERS = {}
+
+
+def _paper_wipe(A, B, p, dirn=1, seed=3):
+    """A big grey torn sheet of paper sweeps across the screen (reference: the grey torn paper that carries the source); under it the picture is changed."""
+    ww_, hh_ = A.size
+    sw = int(ww_ * 0.62)
+    key = (sw, hh_, seed)
+    if key not in _PAPERS:
+        sheet = _torn(sw, hh_ + 60, (150, 150, 152), seed, 14, grad=((176, 176, 178), (128, 128, 131)))
+        _PAPERS[key] = _shadow(sheet, off=(8, 6), blur=14, alpha=150)
+    lay = _PAPERS[key]
+    e = p * p * (3 - 2 * p)
+    xc = (-lay.width / 2 + (ww_ + lay.width) * e) if dirn > 0 else (ww_ + lay.width / 2 - (ww_ + lay.width) * e)
+    out = B if p >= 0.5 else A   # the swap happens when the sheet is in the middle of the screen
+    if p < 0.5 and False:
+        pass
+    out = out.convert("RGBA")
+    top = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    top.paste(lay, (int(xc - lay.width / 2), -30))
+    return Image.alpha_composite(out, top).convert("RGB")
+
+
+def _wipe_frame(A, B, p, dirn=1, seed=3, style="post"):
+    if style == "curl":
+        return _curl_wipe(A, B, p, dirn, seed)
+    if style == "paper":
+        return _paper_wipe(A, B, p, dirn, seed)
+    return _post_wipe(A, B, p, dirn, seed)
+
+
 def _transition_frame(kind, A, B, p, aux):
     """One frame (p = 0..1) of the zoom through the 16:9 frame. ONE zoom drives the outer picture and the picture in the frame, so they always zoom at the same speed.
     The frame (aux["frame"]) is on picture A for frame_in and on picture B for frame_out. If the frame already belongs to the rolling picture (aux["quad"]: the four corners it
@@ -5527,6 +5679,2109 @@ def _opening_check(frame):
     return local if (0.6 <= h / max(w, 1) <= 3.0 and w >= 0.07 * W) else None
 
 
+# ======================================================================================================================================================
+# EDIT SYSTEMS REGISTRY  -  every editing effect of the video is ONE "edit system": it has a NAME, an ORDER (which layer it lives on), a WHEN rule (when it shows) and an env switch.
+#
+# FOR A FUTURE CHAT  ("add the <something> system of this reference video to the bot"):
+#   1. Look at the reference video (ffmpeg: contact sheets every few seconds, then dense frames, 4-5 fps, around the moments where the effect appears). Describe what happens
+#      frame by frame (what appears, where, how it animates in, how long it stays, how it leaves).
+#   2. Decide the system's NAME (snake_case), its ORDER / LAYER (table below) and its WHEN rule = what in the SCRIPT or the TIMELINE makes it show (a year / date in the sentence,
+#      a quoted source, a number, a place name, every N seconds, first / last seconds ...). Write the WHEN rule in plain words in the decorator, so the catalog tells it.
+#   3. Write a class with two static methods and decorate it with @edit_system(...):
+#          plan(ctx)         -> list of events  [{"t0": s, "t1": s, ...}]  decided ONCE from the script (ctx["sents"] = [(t0, t1, text), ...], ctx["dur"], ctx["rnd"]).
+#          draw(fr, t, ev)   -> the PIL frame with the effect on it (ev = the event that is active at time t)
+#      Nothing else has to be touched: build_video_scroll already calls es_plan() once and es_apply() for every frame, in ORDER.
+#   4. Add the env switch to daily.yml (ES_<NAME>: ${{ vars.ES_<NAME> || '1' }}), add a line to EDIT_SYSTEMS.md, make sure `python3 bot.py --selftest` still passes (the selftest
+#      draws every registered system once) and make a preview mp4.
+#   5. `python3 bot.py --systems` prints the catalog: name, layer, order, switch, WHEN rule, source reference. Keep it truthful.
+# LAYERS (ORDER numbers): 10 picture motion (flat scroll)  |  20 characters  |  30 camera / transitions  |  40 colour & light  |  50 information overlays (year slider, date ...)  |
+#                         60 text call-outs (source cards, labels, speech bubbles)  |  70 branding (subscribe, handles).  Lower numbers are drawn first, higher ones on top.
+# SWITCH OFF: env ES_<NAME>=0 (one system)  or  EDIT_SYSTEMS_OFF=name1,name2  or  EDIT_SYSTEMS=0 (all overlay systems).
+# ======================================================================================================================================================
+EDIT_SYSTEMS = []
+EDIT_SYSTEMS_ON = (os.environ.get("EDIT_SYSTEMS") or "1") not in ("0", "off", "false", "no")
+
+
+def edit_system(name, order, layer, when, desc, source="", builtin=False):
+    def deco(cls):
+        EDIT_SYSTEMS.append({"name": name, "order": order, "layer": layer, "when": when, "desc": desc, "source": source, "builtin": builtin, "cls": cls,
+                             "env": "ES_" + name.upper()})
+        return cls
+    return deco
+
+
+def es_enabled(sysd):
+    off = {x.strip() for x in (os.environ.get("EDIT_SYSTEMS_OFF") or "").split(",") if x.strip()}
+    if sysd["name"] in off or (os.environ.get(sysd["env"]) or "1") in ("0", "off", "false", "no"):
+        return False
+    return EDIT_SYSTEMS_ON or sysd["builtin"]
+
+
+def es_plan(ctx):
+    """Plans every enabled overlay system once, from the script: [(system, events)] in ORDER."""
+    out = []
+    for sd in sorted(EDIT_SYSTEMS, key=lambda x: x["order"]):
+        if sd["builtin"] or sd["cls"] is None or not es_enabled(sd):
+            continue
+        try:
+            ev = sd["cls"].plan(ctx) or []
+        except Exception as e:  # noqa  (an overlay must never stop the video)
+            log(f"edit system {sd['name']}: plan failed ({type(e).__name__}: {str(e)[:100]}), skipped")
+            ev = []
+        if ev:
+            log(f"edit system {sd['name']}: {len(ev)} events at " + ", ".join(f"{e['t0']:.0f}s" for e in ev[:12]))
+        out.append((sd, ev))
+    try:
+        out = es_director(out, ctx)
+    except Exception as e:  # noqa
+        log(f"director failed ({type(e).__name__}: {str(e)[:100]}), all overlays kept")
+    return out
+
+
+def es_apply(plans, fr, t):
+    for sd, evs in plans:
+        for ev in evs:
+            if ev["t0"] <= t <= ev["t1"]:
+                try:
+                    fr = sd["cls"].draw(fr, t, ev)
+                except Exception:  # noqa
+                    pass
+                break
+    return fr
+
+
+def es_catalog():
+    rows = ["EDIT SYSTEMS (order: lower = drawn first)", ""]
+    for sd in sorted(EDIT_SYSTEMS, key=lambda x: x["order"]):
+        rows.append(f"[{sd['order']:>3}] {sd['name']:<16} layer={sd['layer']:<10} switch={sd['env']:<18} {'built-in' if sd['builtin'] else ('ON' if es_enabled(sd) else 'OFF')}")
+        rows.append(f"       what : {sd['desc']}")
+        rows.append(f"       when : {sd['when']}")
+        if sd["source"]:
+            rows.append(f"       from : {sd['source']}")
+    return "\n".join(rows)
+
+
+@edit_system("flat_scroll", 10, "motion", "every change of picture (always)",
+             "All pictures lie on ONE flat sheet; the camera glides over it from every side and corner (flat, no 3D, no frame zoom).", "the owner's own request", builtin=True)
+class _FlatScroll:
+    cls = None
+
+
+@edit_system("characters", 20, "characters", "in every sentence whose picture shows a main character that has cut-outs (planned by Gemini: poses, move, size, depth, appear / leave)",
+             "Green-screen character sheets -> cut-out actors that slide in with the background glide, change pose (key frames) and walk / run / jump across the empty background.",
+             "reference video c43090fe, 4-27 s, 54 s", builtin=True)
+class _Characters:
+    cls = None
+
+
+@edit_system("picture_wipe", 12, "motion", "every ES_PICTURE_WIPE_EVERY-th change of picture (about every 4th, a little different each time): instead of the glide, a foreground wooden post sweeps across and uncovers the next picture",
+             "The wipe of the reference video: a blurred dark wooden post (foreground) crosses the screen, left->right or right->left; the next picture is already there behind it, the old one still ahead of it; both pictures keep drifting.",
+             "reference video c43090fe (picture change by a diagonal wipe)", builtin=True)
+class _PictureWipe:
+    cls = None
+
+
+_MONTHS = {"january": "JANUARY", "february": "FEBRUARY", "march": "MARCH", "april": "APRIL", "may": "MAY", "june": "JUNE", "july": "JULY", "august": "AUGUST",
+           "september": "SEPTEMBER", "october": "OCTOBER", "november": "NOVEMBER", "december": "DECEMBER",
+           "जनवरी": "JANUARY", "फरवरी": "FEBRUARY", "फ़रवरी": "FEBRUARY", "मार्च": "MARCH", "अप्रैल": "APRIL", "मई": "MAY", "जून": "JUNE", "जुलाई": "JULY", "अगस्त": "AUGUST",
+           "सितंबर": "SEPTEMBER", "सितम्बर": "SEPTEMBER", "अक्टूबर": "OCTOBER", "अक्तूबर": "OCTOBER", "नवंबर": "NOVEMBER", "नवम्बर": "NOVEMBER", "दिसंबर": "DECEMBER", "दिसम्बर": "DECEMBER"}
+_DEV = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
+def find_date(text):
+    """(year, label) of the first year in a sentence, with day and month if they stand next to it ('19 जुलाई 1985' -> (1985, '19 JULY 1985')); None if no year."""
+    tx = str(text or "").translate(_DEV)
+    m = re.search(r"(?<!\d)(1[5-9]\d\d|20[0-4]\d)(?!\d)", tx)
+    if not m:
+        return None
+    yr = int(m.group(1))
+    near = tx[max(0, m.start() - 28):m.end() + 14]
+    mon = None
+    for k_, v_ in _MONTHS.items():
+        if re.search(r"(?<![A-Za-zऀ-ॿ])" + re.escape(k_) + r"(?![A-Za-zऀ-ॿ])", near, re.I):
+            mon = (k_, v_)
+            break
+    if not mon:
+        return yr, str(yr)
+    dm = re.search(r"(?<!\d)(\d{1,2})(?:\s*(?:वीं|वी|st|nd|rd|th))?\s*" + re.escape(mon[0]), near, re.I)
+    return yr, (f"{int(dm.group(1))} " if dm and 1 <= int(dm.group(1)) <= 31 else "") + f"{mon[1]} {yr}"
+
+
+@edit_system("year_slider", 50, "overlay",
+             "when a spoken sentence contains a YEAR (1500-2049), with its day and month if said: shown for ~4-6 s from the start of that sentence; at least ES_YEAR_GAP s (default 12) after the last one; at most ES_YEAR_MAX (default 8) per video; only when the year changes or a new date is said",
+             "A dark strip at the bottom; a white line draws itself from the left; decade ticks (1970s 1980s 1990s ...) fade in and the scale SCROLLS until a white dot stops on the exact year; a label (19 JULY 1985) pops up over the dot on a stem; everything fades out.",
+             "reference video c43090fe, ~362 s ('19 JULY 1985') and ~390 s")
+class _YearSlider:
+    _font = {}
+    _grad = {}
+
+    @staticmethod
+    def plan(ctx):
+        gap, mx = float(os.environ.get("ES_YEAR_GAP") or 12), int(os.environ.get("ES_YEAR_MAX") or 8)
+        evs, last_y, last_t, last_lab = [], None, -1e9, None
+        sents = ctx["sents"]
+        for k, sent_ in enumerate(sents):
+            t0, t1, text = sent_[0], sent_[1], sent_[2]
+            d = find_date(text)
+            if not d or len(evs) >= mx:
+                continue
+            yr, lab = d
+            if t0 - last_t < gap or (last_lab == lab):
+                continue
+            if last_y == yr and len(lab) <= 4:
+                continue
+            start = t0 + 0.15
+            dur = min(6.0, max(4.2, (t1 - t0) + 1.0))
+            end = min(start + dur, ctx["dur"] - 0.2)
+            if end - start < 3.0 or not _free(ctx, start, end, "bottom"):
+                continue
+            _take(ctx, start, end, "bottom")
+            evs.append({"t0": start, "t1": end, "year": yr, "label": lab, "from": last_y if last_y is not None else yr - 42})
+            last_y, last_t, last_lab = yr, end, lab
+        return evs
+
+    @classmethod
+    def _f(cls, size):
+        if size not in cls._font:
+            cls._font[size] = load_font(size, "sub")
+        return cls._font[size]
+
+    @staticmethod
+    def draw(fr, t, ev):
+        np = _np()
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        e = _smooth01
+        fa = e(u / 0.35) * (1.0 - e((u - (D - 0.5)) / 0.5))
+        if fa <= 0.01:
+            return fr
+        hs = int(0.30 * H)
+        key = (W, hs)
+        if key not in _YearSlider._grad:
+            g = (np.linspace(0, 1, hs, dtype=np.float32) ** 1.6) * 0.86
+            _YearSlider._grad[key] = g
+        g = _YearSlider._grad[key] * fa
+        ov = Image.new("RGBA", (W, hs), (0, 0, 0, 0))
+        ov.putalpha(Image.fromarray((g * 255).astype(np.uint8)[:, None].repeat(W, axis=1), "L"))
+        dr = ImageDraw.Draw(ov)
+        yl = int(hs * 0.74)  # the line
+        x0, x1 = int(0.09 * W), int(0.91 * W)
+        lp = e(u / 0.55)
+        xe = int(x0 + (x1 - x0) * lp)
+        a255 = int(255 * fa)
+        dr.line([(x0, yl), (xe, yl)], fill=(255, 255, 255, int(a255 * 0.95)), width=max(2, W // 640))
+        # the scale scrolls from the old year to the new one
+        sp = e((u - 0.35) / 1.35)
+        cy = ev["from"] + (ev["year"] - ev["from"]) * sp
+        ppy = 0.0162 * W  # pixels per year
+        ta = e((u - 0.2) / 0.4)
+        f_tick = _YearSlider._f(max(12, int(H * 0.022)))
+        dec0 = int(cy // 10) * 10 - 40
+        for dec in range(dec0, dec0 + 90, 10):
+            x = W / 2 + (dec - cy) * ppy
+            if x < x0 or x > x1 or x > xe:
+                continue
+            edge = min(1.0, (x - x0) / (0.07 * W), (x1 - x) / (0.07 * W))
+            al = int(a255 * ta * max(0.0, edge) * 0.9)
+            if al <= 2:
+                continue
+            tk = int(H * 0.018)
+            dr.line([(x, yl - tk), (x, yl + 1)], fill=(255, 255, 255, al), width=max(2, W // 700))
+            lab = f"{dec}s"
+            tw = dr.textlength(lab, font=f_tick)
+            dr.text((x - tw / 2, yl - tk - int(H * 0.034)), lab, font=f_tick, fill=(255, 255, 255, al))
+        # the dot and the label
+        cx = W // 2
+        dp = e((u - 1.55) / 0.25)
+        if dp > 0.01:
+            r = int(max(3, W * 0.0065) * (0.4 + 0.6 * dp) * (1.0 + 0.35 * math.sin(math.pi * min(1.0, max(0.0, (u - 1.55) / 0.5)))))
+            dr.ellipse([cx - r, yl - r, cx + r, yl + r], fill=(255, 255, 255, int(a255 * dp)))
+        lp2 = e((u - 1.75) / 0.3)
+        if lp2 > 0.01:
+            f_lab = _YearSlider._f(max(16, int(H * 0.046)))
+            tw = dr.textlength(ev["label"], font=f_lab)
+            padx, pady = int(H * 0.022), int(H * 0.010)
+            th = int(H * 0.046)
+            sc = 0.7 + 0.3 * lp2
+            bw, bh = (tw + 2 * padx) * sc, (th + 2 * pady) * sc
+            by1 = yl - int(H * 0.06)
+            by0 = by1 - bh
+            al = int(a255 * lp2)
+            dr.line([(cx, by1), (cx, yl - 2)], fill=(255, 255, 255, int(al * 0.9)), width=max(2, W // 640))
+            dr.rounded_rectangle([cx - bw / 2, by0, cx + bw / 2, by1], radius=int(H * 0.008), fill=(110, 10, 22, int(al * 0.92)), outline=(255, 255, 255, int(al * 0.35)))
+            f2 = _YearSlider._f(max(12, int(H * 0.046 * sc)))
+            tw2 = dr.textlength(ev["label"], font=f2)
+            dr.text((cx - tw2 / 2, by0 + pady * sc * 0.9), ev["label"], font=f2, fill=(255, 255, 255, al))
+        fr = fr.convert("RGB")
+        fr.paste(ov, (0, H - hs), ov)
+        return fr
+
+
+def _name_hits(text, names):
+    """[(name dict, word position 0..1)] for every cast name that is spoken in this sentence (Devanagari or Latin spelling, full name or first name)."""
+    tx = str(text or "")
+    words = tx.split()
+    out = []
+    for nm in names:
+        cands = [x for x in {nm.get("hi") or "", (nm.get("hi") or "").split(" ")[0], nm.get("en") or "", (nm.get("en") or "").split(" ")[0]} if len(x) >= 3]
+        best = None
+        for cd in sorted(cands, key=len, reverse=True):
+            m = re.search(r"(?<![A-Za-zऀ-ॿ])" + re.escape(cd) + r"(?![A-Za-zऀ-ॿ])", tx, re.I)
+            if m:
+                best = m.start()
+                break
+        if best is not None:
+            out.append((nm, len(tx[:best].split()) / max(1.0, float(len(words)))))
+    return out
+
+
+@edit_system("name_tag", 60, "callout",
+             "when a spoken sentence says the NAME of a story character (the cast list: Devanagari or Latin spelling, full or first name): the first time ever, and again when the name comes back after ES_NAME_AGAIN s (default 45); shown ~3.4 s from the moment the name is said; at least 2.5 s after the last tag; at most ES_NAME_MAX (default 12) per video",
+             "The name in big bold white capital letters with an orange edge and shadow, on two lines (first name / surname), type-on reveal from left to right while it slides in a little; placed beside the character (on the side where the character is not) at face height, or low on the left when no character cut-out is on the picture; then it fades out.",
+             "reference video c43090fe, ~63-68 s ('JAGDISH SINGH', 'SUMITRA'); ~189 s ('Dr. Stevenson' badge)")
+class _NameTag:
+    _font = {}
+
+    @staticmethod
+    def plan(ctx):
+        names = ctx.get("names") or []
+        if not names:
+            return []
+        again, mx, sec = float(os.environ.get("ES_NAME_AGAIN") or 45), int(os.environ.get("ES_NAME_MAX") or 12), float(os.environ.get("ES_NAME_SEC") or 3.4)
+        evs, last_seen, last_end = [], {}, -1e9
+        for sent in ctx["sents"]:
+            t0, t1, text = sent[0], sent[1], sent[2]
+            slots = sent[3] if len(sent) > 3 else {}
+            for nm, frac in _name_hits(text, names):
+                key = nm.get("en") or nm.get("hi")
+                ts = t0 + frac * (t1 - t0) - 0.1
+                ts = max(ts, last_end + 2.5, t0)
+                if len(evs) >= mx or (key in last_seen and ts - last_seen[key] < again) or ts + 2.0 > ctx["dur"]:
+                    continue
+                if ts > t1 + 0.8:  # it would come far too late for this sentence
+                    continue
+                if not _free(ctx, ts, min(ts + sec, ctx["dur"]), "top"):
+                    continue
+                _take(ctx, ts, min(ts + sec, ctx["dur"]), "top")
+                en = (nm.get("en") or "").strip().upper()
+                if not en:
+                    continue
+                parts = en.split()
+                lines = [parts[0], " ".join(parts[1:])] if len(parts) > 1 else [en]
+                evs.append({"t0": ts, "t1": min(ts + sec, ctx["dur"] - 0.1), "lines": lines, "slot": slots.get(nm.get("en"))})
+                last_seen[key], last_end = ts, min(ts + sec, ctx["dur"])
+        return evs
+
+    @classmethod
+    def _f(cls, size):
+        if size not in cls._font:
+            cls._font[size] = load_font(size, "sub")
+        return cls._font[size]
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        e = _smooth01
+        rv, ao = e(u / 0.55), 1.0 - e((u - (D - 0.4)) / 0.4)
+        if rv <= 0.01 or ao <= 0.01:
+            return fr
+        size = max(20, int(0.15 * H))  # tall, heavy and narrow like the reference (any font is squeezed to a condensed look)
+        f = _NameTag._f(size)
+        sw = max(2, size // 20)
+        lines = ev["lines"]
+        tmp = Image.new("L", (4, 4))
+        td = ImageDraw.Draw(tmp)
+        lws = [td.textlength(x_, font=f) for x_ in lines]
+        tw = int(max(lws)) + 2 * sw + 8
+        lh = int(size * 0.98)
+        th = lh * len(lines) + 2 * sw + 14
+        lay = Image.new("RGBA", (tw + 16, th + 16), (0, 0, 0, 0))
+        d = ImageDraw.Draw(lay)
+        for k_, ln in enumerate(lines):
+            xy = (sw + 6 + (max(lws) - lws[k_]) / 2.0, sw + 4 + k_ * lh)  # the lines are centred on each other
+            d.text((xy[0] + 6, xy[1] + 7), ln, font=f, fill=(0, 0, 0, 190), stroke_width=sw + 1, stroke_fill=(0, 0, 0, 190))  # hard shadow
+            d.text(xy, ln, font=f, fill=(255, 255, 255, 255), stroke_width=sw, stroke_fill=(238, 118, 40, 255))  # white letters, orange edge
+        glow = lay.filter(ImageFilter.GaussianBlur(sw * 2.2))
+        glow = Image.merge("RGBA", (glow.split()[0].point(lambda v: 255), glow.split()[0].point(lambda v: 120), glow.split()[0].point(lambda v: 30), glow.split()[3].point(lambda v: int(v * 0.55))))
+        lay = Image.alpha_composite(glow, lay)
+        lay = lay.resize((int(lay.width * 0.80), lay.height), Image.LANCZOS)  # condensed
+        lw_ = lay.width
+        cw = max(1, int(lw_ * rv))  # type-on: the letters appear from the left to the right
+        lay = lay.crop((0, 0, cw, lay.height))
+        slot = ev.get("slot")
+        if slot is None:  # no character on the picture: low on the left
+            x, y = int(0.07 * W), int(0.56 * H)
+        elif slot > 0:  # the character is on the right: the name stands on the left of it
+            x, y = int(0.07 * W), int(0.26 * H)
+        else:
+            x, y = int(W - 0.07 * W - lw_), int(0.26 * H)
+        x += int((1.0 - rv) * 0.05 * W * (1 if (slot or 0) <= 0 else -1))
+        if ao < 0.999:
+            lay.putalpha(lay.split()[3].point(lambda v, a=ao: int(v * a)))
+        fr = fr.convert("RGB")
+        fr.paste(lay, (x, y), lay)
+        return fr
+
+
+# ======================================================================================================================================================
+# THE 14 MORE EDIT SYSTEMS (from the reference video c43090fe).  All are triggered by words in the narration; all have an ES_<NAME> switch.
+# Shared rules: two overlays never use the same screen REGION at the same time (ctx["busy"]); "full" = whole screen (blocks everything).
+# ======================================================================================================================================================
+import unicodedata as _ud
+
+_ESF = {}
+
+
+def _esf(size):
+    k = max(8, int(size))
+    if k not in _ESF:
+        _ESF[k] = load_font(k, "sub")
+    return _ESF[k]
+
+
+def _rx(p):
+    return re.compile(_ud.normalize("NFD", p), re.I)
+
+
+def _has(rx, text):
+    return rx.search(_ud.normalize("NFD", str(text or "")))
+
+
+def _envf(name, suffix, default):
+    try:
+        return float(os.environ.get(f"ES_{name.upper()}_{suffix}") or default)
+    except ValueError:
+        return float(default)
+
+
+def _free(ctx, t0, t1, region):
+    for a, b, r in ctx.setdefault("busy", []):
+        if t0 < b + 0.3 and t1 > a - 0.3 and (region == "full" or r == "full" or r == region):
+            return False
+    return True
+
+
+def _take(ctx, t0, t1, region):
+    ctx.setdefault("busy", []).append((t0, t1, region))
+
+
+def _wrap(text, font, maxw):
+    tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+    lines, cur = [], ""
+    for w_ in str(text).split():
+        tr = (cur + " " + w_).strip()
+        if not cur or tmp.textlength(tr, font=font) <= maxw:
+            cur = tr
+        else:
+            lines.append(cur)
+            cur = w_
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _paper(w, h, seed=1, tone=(244, 238, 222), torn=True):
+    rnd = random.Random(seed)
+    im = Image.new("RGBA", (w, h), tone + (255,))
+    d = ImageDraw.Draw(im)
+    for _ in range(w * h // 700):
+        c = rnd.randint(-16, 5)
+        d.point((rnd.randrange(w), rnd.randrange(h)), (tone[0] + c, tone[1] + c, tone[2] + c, 255))
+    if torn:
+        m = Image.new("L", (w, h), 255)
+        md = ImageDraw.Draw(m)
+        for x in range(0, w, 6):
+            md.rectangle((x, 0, x + 6, rnd.randint(0, 5)), fill=0)
+            md.rectangle((x, h - rnd.randint(0, 5), x + 6, h), fill=0)
+        for y in range(0, h, 6):
+            md.rectangle((0, y, rnd.randint(0, 5), y + 6), fill=0)
+            md.rectangle((w - rnd.randint(0, 5), y, w, y + 6), fill=0)
+        im.putalpha(m)
+    return im
+
+
+def _shadow(lay, off=(8, 10), blur=10, alpha=150):
+    """The layer with a soft drop shadow; the result is padded by 30 px on every side."""
+    sh = Image.new("RGBA", (lay.width + 60, lay.height + 60), (0, 0, 0, 0))
+    blk = Image.new("RGBA", lay.size, (0, 0, 0, 255))
+    blk.putalpha(lay.split()[3].point(lambda v: int(v * alpha / 255)))
+    sh.paste(blk, (30 + off[0], 30 + off[1]))
+    sh = sh.filter(ImageFilter.GaussianBlur(blur))
+    sh.alpha_composite(lay, (30, 30))
+    return sh
+
+
+def _put(fr, lay, x, y, a=1.0):
+    fr = fr.convert("RGB")
+    if a <= 0.01:
+        return fr
+    if a < 0.999:
+        lay = lay.copy()
+        lay.putalpha(lay.split()[3].point(lambda v: int(v * a)))
+    fr.paste(lay, (int(x), int(y)), lay)
+    return fr
+
+
+def _back(x):
+    x = min(1.0, max(0.0, x))
+    c1 = 1.70158
+    return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+
+def _inout(u, D, fin=0.45, fout=0.4):
+    return _smooth01(u / fin) * (1.0 - _smooth01((u - (D - fout)) / fout))
+
+
+def _plan_hits(name, ctx, region, match, dur, gap, mx, first=0.0, order_pre=0.1):
+    """The common trigger loop: match(text) -> payload dict or None; one event per hit with a gap, a maximum and a free screen region."""
+    gap, mx, dur = _envf(name, "GAP", gap), int(_envf(name, "MAX", mx)), _envf(name, "SEC", dur)
+    evs, last = [], -1e9
+    for si, sent in enumerate(ctx["sents"]):
+        t0, t1, text = sent[0], sent[1], sent[2]
+        slots = sent[3] if len(sent) > 3 else {}
+        if len(evs) >= mx or t0 < first or t0 - last < gap:
+            continue
+        pl = match(text)
+        if pl is None:
+            continue
+        ts = t0 + order_pre
+        te = min(ts + dur, ctx["dur"] - 0.1)
+        if te - ts < min(2.0, dur) or not _free(ctx, ts, te, region):
+            continue
+        ev = {"t0": ts, "t1": te, "slot": next(iter(slots.values()), None) if slots else None, "text": str(text),
+              "after": " ".join(str(x[2]) for x in ctx["sents"][si + 1:si + 4]), "why": "«" + _clip(text, 46) + "»"}
+        ev.update(pl)
+        evs.append(ev)
+        _take(ctx, ts, te, region)
+        last = te
+    return evs
+
+
+def _clip(text, n):
+    s = " ".join(str(text).split())
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + "…"
+
+
+# ---------------------------------------------------------------- 1 source_card
+_SRC_KINDS = [("NEWSPAPER", _rx(r"अखबार|अख़बार|समाचार|newspaper")), ("BOOK", _rx(r"किताब|पुस्तक|\bbook")), ("PODCAST", _rx(r"पॉडकास्ट|podcast")),
+              ("RESEARCH", _rx(r"रिसर्च|शोध|research")), ("REPORT", _rx(r"रिपोर्ट|के अनुसार|report|according to"))]
+_SRC_TITLE = {"NEWSPAPER": "Newspaper", "BOOK": "Book", "PODCAST": "Podcast", "RESEARCH": "Research Paper", "REPORT": "Report"}
+
+
+def _torn(w, h, tone, seed=1, amp=6, grad=None):
+    """A torn paper piece (rough edge on all four sides); grad = (top colour, bottom colour) for a vertical gradient."""
+    rnd = random.Random(seed)
+    im = Image.new("RGBA", (w, h), tone + (255,))
+    if grad:
+        d = ImageDraw.Draw(im)
+        for y in range(h):
+            k = y / max(1, h - 1)
+            d.line((0, y, w, y), fill=tuple(int(grad[0][i] + (grad[1][i] - grad[0][i]) * k) for i in range(3)) + (255,))
+    m = Image.new("L", (w, h), 255)
+    md = ImageDraw.Draw(m)
+    for x in range(0, w, 5):
+        md.rectangle((x, 0, x + 5, rnd.randint(0, amp)), fill=0)
+        md.rectangle((x, h - rnd.randint(0, amp), x + 5, h), fill=0)
+    for y in range(0, h, 5):
+        md.rectangle((0, y, rnd.randint(0, amp), y + 5), fill=0)
+        md.rectangle((w - rnd.randint(0, amp), y, w, y + 5), fill=0)
+    im.putalpha(m)
+    return im
+
+
+@edit_system("source_card", 60, "callout",
+             "when a spoken sentence names a SOURCE (report / रिपोर्ट, के अनुसार, newspaper / अखबार, book / किताब, podcast, research / शोध); ~5.5 s from the start of that sentence; at least ES_SOURCE_CARD_GAP s (20) apart; at most ES_SOURCE_CARD_MAX (6)",
+             "Two torn paper pieces slide in at the bottom-left: a grey strip 'Source: <kind>' on top and a white piece below with a bold first line and the sentence as an excerpt; red underlines are drawn under two phrases.",
+             "reference video c43090fe, 6-12 s (grey torn strip + white torn piece with red underlines), 44-48 s, 280 s")
+class _SourceCard:
+    sample = [(2.0, 5.0, "इस रिपोर्ट के अनुसार गाँव में तीन लोग रात को गायब हुए थे")]
+
+    @staticmethod
+    def plan(ctx):
+        def m(text):
+            for kind, rx in _SRC_KINDS:
+                if _has(rx, text):
+                    return {"kind": kind, "text": _clip(text, 150)}
+        evs = _plan_hits("source_card", ctx, "bottom", m, 5.5, 20, 6)
+        for i, e in enumerate(evs):
+            e["var"] = i % 4  # 0 two torn pieces bottom-left, 1 tilted note top-right with yellow highlighter, 2 orange label + white text on a dark fade, 3 blue box
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if ev.get("var") == 1:
+            return _SourceCard._note(fr, u, D, ev)
+        if ev.get("var") == 2:
+            return _SourceCard._orange(fr, u, D, ev)
+        if ev.get("var") == 3:
+            return _blue_box(fr, u, D, ev)
+        if "_c" not in ev:
+            cw = int(0.54 * W)
+            fb, fs = _esf(0.036 * H), _esf(0.031 * H)
+            words = ev["text"].split()
+            head = " ".join(words[:7])
+            body = " ".join(words[7:]) or ev["text"]
+            sh1 = int(0.092 * H)
+            top = _torn(int(cw * 0.86), sh1, (190, 198, 206), seed=int(ev["t0"]) % 50, amp=4, grad=((170, 180, 190), (222, 226, 230)))
+            d = ImageDraw.Draw(top)
+            d.text((cw * 0.045, sh1 / 2), "Source: " + _SRC_TITLE.get(ev["kind"], "Report"), font=fb, fill=(25, 25, 28, 255), anchor="lm")
+            lines = _wrap(body, fs, cw * 0.91)[:3]
+            lh = int(0.044 * H)
+            sh2 = int(0.066 * H + lh * (len(lines)) + 0.014 * H)
+            pg = _torn(cw, sh2, (250, 249, 246), seed=int(ev["t0"]) % 50 + 3, amp=6)
+            d = ImageDraw.Draw(pg)
+            d.text((cw * 0.045, 0.033 * H), head, font=_esf(0.033 * H), fill=(20, 20, 20, 255), anchor="lm")
+            ys, rects = 0.066 * H, []
+            for ln in lines:
+                d.text((cw * 0.045, ys), ln, font=fs, fill=(55, 55, 58, 255))
+                rects.append((cw * 0.045, ys + lh * 0.86, cw * 0.045 + d.textlength(ln, font=fs), ys + lh * 0.86))
+                ys += lh
+            ev["_c"] = (top, pg, rects, cw)
+        top, pg, rects, cw = ev["_c"]
+        pg2 = pg.copy()
+        d = ImageDraw.Draw(pg2)
+        tot = sum(r[2] - r[0] for r in rects[:2])
+        hp = _smooth01((u - 1.0) / 1.6) * tot
+        for r in rects[:2]:
+            wd = r[2] - r[0]
+            tk = max(0.0, min(wd, hp))
+            hp -= wd
+            if tk > 0:
+                d.line((r[0], r[1], r[0] + tk, r[1]), fill=(205, 30, 36, 255), width=3)
+        lay = Image.new("RGBA", (cw + 20, top.height + pg2.height + 8), (0, 0, 0, 0))
+        lay.alpha_composite(top, (int(cw * 0.02), 0))
+        lay.alpha_composite(pg2, (10, top.height - 2))
+        lay = _shadow(lay.rotate(0.6, resample=Image.BICUBIC, expand=True), off=(5, 7), blur=8, alpha=130)
+        e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.45)) / 0.45)
+        x = -lay.width + (0.012 * W + lay.width) * e_in - e_out * (lay.width + 40)
+        return _put(fr, lay, x, H - lay.height - 0.03 * H)
+
+    @staticmethod
+    def _note(fr, u, D, ev):
+        if "_n" not in ev:
+            nw, nh = int(0.27 * W), int(0.40 * H)
+            pg = _torn(nw, nh, (248, 247, 243), seed=int(ev["t0"]) % 40, amp=6)
+            d = ImageDraw.Draw(pg)
+            d.text((nw * 0.07, nh * 0.07), "Source: " + _SRC_TITLE.get(ev["kind"], "Report"), font=_esf(0.034 * H), fill=(20, 20, 20, 255))
+            d.text((nw * 0.07, nh * 0.07 + 0.045 * H), " ".join(ev["text"].split()[:6]).upper(), font=_esf(0.027 * H), fill=(20, 20, 20, 255))
+            f, ys, rects = _esf(0.025 * H), nh * 0.07 + 0.105 * H, []
+            for ln in _wrap(ev["text"], f, nw * 0.86)[:7]:
+                d.text((nw * 0.07, ys), ln, font=f, fill=(60, 60, 64, 255))
+                rects.append((nw * 0.07, ys, nw * 0.07 + d.textlength(ln, font=f), ys + 0.032 * H))
+                ys += 0.034 * H
+            ev["_n"] = (pg, rects)
+        pg, rects = ev["_n"]
+        lay = pg.copy()
+        hl = Image.new("RGBA", lay.size, (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hl)
+        hp = _smooth01((u - 0.8) / 2.0) * sum(r[2] - r[0] for r in rects[1:4])
+        for r in rects[1:4]:
+            tk = max(0.0, min(r[2] - r[0], hp))
+            hp -= r[2] - r[0]
+            if tk > 0:
+                hd.rectangle((r[0], r[1], r[0] + tk, r[3]), fill=(255, 222, 40, 150))
+        lay.alpha_composite(hl)
+        lay = _shadow(lay.rotate(-4.0, resample=Image.BICUBIC, expand=True), off=(6, 9), blur=9, alpha=140)
+        e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.45)) / 0.45)
+        x = W + 10 - (lay.width + 0.03 * W + 10) * e_in + e_out * (lay.width + 60)
+        return _put(fr, lay, x, 0.06 * H)
+
+    @staticmethod
+    def _orange(fr, u, D, ev):
+        np = _np()
+        a = _smooth01(u / 0.45) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
+        if a <= 0.01:
+            return fr
+        fr = fr.convert("RGB")
+        ph = int(0.34 * H)
+        g = (np.linspace(0, 1, ph, dtype=np.float32) ** 1.4 * 0.75 * a)[:, None, None]
+        arr = np.asarray(fr, dtype=np.float32).copy()
+        arr[H - ph:] *= (1 - g)
+        fr = Image.fromarray(arr.astype("uint8"))
+        if "_o" not in ev:
+            lay = Image.new("RGBA", (int(0.62 * W), int(0.27 * H)), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            lab = "SOURCE: " + _SRC_TITLE.get(ev["kind"], "Report").upper()
+            f0 = _esf(0.026 * H)
+            d.rectangle((0, 0, d.textlength(lab, font=f0) + 20, 0.040 * H), fill=(240, 150, 20, 255))
+            d.text((10, 0.020 * H), lab, font=f0, fill=(20, 14, 6, 255), anchor="lm")
+            d.text((0, 0.058 * H), " ".join(ev["text"].split()[:7]).upper(), font=_esf(0.030 * H), fill=(255, 255, 255, 255))
+            f, ys = _esf(0.0275 * H), 0.105 * H
+            for ln in _wrap(ev["text"], f, 0.60 * W)[:3]:
+                d.text((0, ys), ln, font=f, fill=(235, 235, 235, 255))
+                ys += 0.038 * H
+            ev["_o"] = lay
+        return _put(fr, ev["_o"], 0.04 * W, H - 0.30 * H, a)
+
+
+# ---------------------------------------------------------------- 2 document_highlight
+def _serif(size, bold=True):
+    k = ("serif", int(size), bold)
+    if k not in _ESF:
+        for p in ("/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"):
+            if Path(p).exists():
+                _ESF[k] = ImageFont.truetype(p, int(size))
+                break
+        else:
+            _ESF[k] = _esf(size)
+    return _ESF[k]
+
+
+def _blur_dark(fr, k=0.45, r=14):
+    return Image.blend(fr.convert("RGB").filter(ImageFilter.GaussianBlur(r)), Image.new("RGB", (W, H), (0, 0, 0)), k)
+
+
+@edit_system("document_highlight", 60, "callout",
+             "when a spoken sentence names a DOCUMENT (दस्तावेज़, फाइल, रिकॉर्ड, चिट्ठी, पत्र, FIR, certificate, letter, file, record); ~5.5 s; at least ES_DOCUMENT_HIGHLIGHT_GAP s (25) apart; at most ES_DOCUMENT_HIGHLIGHT_MAX (4)",
+             "The whole picture is replaced by a close-up of a printed page (tilted a little, heading in big bold letters, the narration as the body text); a yellow highlighter sweeps over the first lines word by word and a red circle / underline is drawn; the page slides away.",
+             "reference video c43090fe, 72-76 s and 478-486 s (page close-up with yellow highlighter)")
+class _DocHighlight:
+    sample = [(4.0, 8.0, "पुलिस को एक पुराना दस्तावेज़ और चिट्ठी मिली")]
+    RX = _rx(r"दस्तावेज|दस्तावेज़|फाइल|फ़ाइल|रिकॉर्ड|चिट्ठी|पत्र\b|एफआईआर|प्रमाण ?पत्र|\bFIR\b|document|certificate|letter|\bfile\b|record")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("document_highlight", ctx, "full", lambda tx: {} if _has(_DocHighlight.RX, tx) else None, 5.5, 25, 4, first=3.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if "_c" not in ev:
+            pw, ph = int(1.02 * W), int(1.45 * H)
+            pg = _paper(pw, ph, seed=int(ev["t0"]) % 40, tone=(246, 244, 238), torn=False)
+            tl = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            d = ImageDraw.Draw(tl)
+            fh, fb = _serif(0.080 * H), _esf(0.054 * H)
+            words = ev["text"].split()
+            d.text((pw * 0.08, ph * 0.04), " ".join(words[:4]).upper(), font=fh, fill=(20, 20, 20, 255))
+            d.text((pw * 0.08, ph * 0.04 + 0.105 * H), "REPORT - " + " ".join(words[4:7]), font=_serif(0.048 * H), fill=(40, 40, 40, 255))
+            body = ev["text"] + " " + (ev.get("after") or "")
+            ys, lines, hl = ph * 0.04 + 0.23 * H, _wrap(body, fb, pw * 0.80), []
+            lh = int(0.080 * H)
+            for ln in lines[:9]:
+                d.text((pw * 0.08, ys), ln, font=fb, fill=(28, 28, 30, 255))
+                hl.append((pw * 0.08, ys + 0.004 * H, pw * 0.08 + d.textlength(ln, font=fb), ys + 0.075 * H))
+                ys += lh
+            ev["_c"] = (pg, hl, tl)
+        pg, hl, tl = ev["_c"]
+        a_in, a_out = _smooth01(u / 0.6), _smooth01((u - (D - 0.5)) / 0.5)
+        lay = pg.copy()
+        d = ImageDraw.Draw(lay, "RGBA")
+        n_hl = min(3, len(hl))
+        tot = sum(r[2] - r[0] for r in hl[:n_hl])
+        hp = _smooth01((u - 0.9) / 2.2) * tot
+        for r in hl[:n_hl]:
+            wd = r[2] - r[0]
+            tk = max(0.0, min(wd, hp))
+            hp -= wd
+            if tk > 0:
+                d.rectangle((r[0] - 6, r[1], r[0] + tk, r[3]), fill=(252, 232, 20, 255))
+        lay.alpha_composite(tl)
+        d = ImageDraw.Draw(lay, "RGBA")
+        if len(hl) > 4 and u > 3.2:
+            r = hl[4]
+            pr = _smooth01((u - 3.2) / 0.7)
+            d.line((r[0], r[3], r[0] + (r[2] - r[0]) * pr, r[3]), fill=(205, 25, 32, 255), width=5)
+        sc = 1.0 + 0.05 * (u / D)
+        ang = -3.0 + 2.0 * (1 - a_in)
+        lay = lay.rotate(ang, resample=Image.BICUBIC, expand=True)
+        lay = lay.resize((int(lay.width * sc), int(lay.height * sc)), Image.BILINEAR)
+        base = _blur_dark(fr, 0.7 * a_in * (1 - a_out))
+        y = -0.03 * H - lay.height * 0.045 + (1 - a_in) * H * 0.9 + a_out * H * 0.9
+        return _put(base, _shadow(lay, off=(10, 14), blur=18, alpha=170), W / 2 - lay.width / 2, y)
+
+
+# ---------------------------------------------------------------- 3 desk_collage
+_DESKC = {}
+
+
+def _desk():
+    if "d" not in _DESKC:
+        np = _np()
+        rnd = random.Random(5)
+        im = Image.new("RGB", (W, H))
+        d = ImageDraw.Draw(im)
+        for y in range(H):
+            k = y / H
+            d.line((0, y, W, y), fill=(int(88 - 30 * k), int(56 - 22 * k), int(34 - 14 * k)))
+        for _ in range(520):
+            y, x0 = rnd.randrange(H), rnd.randrange(W)
+            c = rnd.randint(-26, 16)
+            d.line((x0, y, x0 + rnd.randint(80, 560), y + rnd.randint(-3, 3)), fill=(72 + c, 46 + c, 28 + c), width=1)
+        for x in range(160, W, 330):  # board gaps
+            d.line((0, int(x * 0.55), W, int(x * 0.55) + 4), fill=(24, 14, 8), width=3)
+        im = im.filter(ImageFilter.GaussianBlur(0.8))
+        yy, xx = np.mgrid[0:H, 0:W]
+        v = 1.0 - 0.62 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2
+        im = Image.fromarray((np.asarray(im, dtype=np.float32) * v[..., None]).clip(0, 255).astype("uint8"))
+        _DESKC["d"] = im
+    return _DESKC["d"]
+
+
+@edit_system("desk_collage", 30, "camera",
+             "when a spoken sentence names a PHOTO / EVIDENCE (फोटो, तस्वीर, सबूत, सुराग, नक्शा, photo, picture, evidence, clue, map); ~5 s; at least ES_DESK_COLLAGE_GAP s (45) apart; at most ES_DESK_COLLAGE_MAX (3)",
+             "The picture is replaced by a dark wooden desk seen from above: a big white document page with small text and red underlines, two torn-edge photos (cut from the current picture) lying crooked at the corner; they slide in, the page's corner curls over at the end.",
+             "reference video c43090fe, 190-200 s (dark wood desk, document page, photos)")
+class _DeskCollage:
+    sample = [(9.0, 12.0, "पुलिस को घटनास्थल से एक पुरानी फोटो और कुछ सबूत मिले")]
+    RX = _rx(r"फोटो|तस्वीर|सबूत|सुराग|नक्शा|नक़्शा|photo|picture|evidence|clue|\bmap\b")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("desk_collage", ctx, "full", lambda tx: {} if _has(_DeskCollage.RX, tx) else None, 5.0, 45, 3, first=8.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.45) * (1 - _smooth01((u - (D - 0.45)) / 0.45))
+        if a <= 0.004:
+            return fr
+        fr = fr.convert("RGB")
+        if "_c" not in ev:
+            pw, ph = int(0.46 * W), int(1.02 * H)
+            pg = _paper(pw, ph, seed=9, tone=(250, 250, 248), torn=False)
+            d = ImageDraw.Draw(pg)
+            d.text((pw / 2, ph * 0.07), " ".join(ev["text"].split()[:5]).upper(), font=_serif(0.030 * H), fill=(20, 20, 20, 255), anchor="mm")
+            d.text((pw / 2, ph * 0.105), "(" + " ".join(ev["text"].split()[5:9]) + ")", font=_esf(0.017 * H), fill=(90, 90, 90, 255), anchor="mm")
+            f = _esf(0.0185 * H)
+            ys, lines = ph * 0.15, _wrap(ev["text"] + " " + (ev.get("after") or "") + " " + ev["text"], f, pw * 0.82)
+            for i, ln in enumerate(lines[:30]):
+                d.text((pw * 0.09, ys), ln, font=f, fill=(55, 55, 58, 255))
+                if i in (3, 4, 11):
+                    d.line((pw * 0.09, ys + 0.021 * H, pw * 0.09 + d.textlength(ln, font=f), ys + 0.021 * H), fill=(205, 30, 36, 255), width=2)
+                ys += 0.0262 * H
+            ev["_c"] = _shadow(pg.rotate(-4, resample=Image.BICUBIC, expand=True), off=(10, 14), blur=16, alpha=170)
+        ev.setdefault("_ph", {})
+        base = Image.blend(fr, _desk(), min(1.0, a * 1.4))
+        base = _put(base, ev["_c"], W * 0.27 + (1 - a) * W * 0.4, -H * 0.05)
+        for k, (cx, cy, ang) in enumerate(((0.12, 0.30, -9), (0.15, 0.74, 7))):
+            key = f"_p{k}"
+            if key not in ev:
+                pw2, ph2 = int(0.20 * W), int(0.20 * W * 0.75)
+                pic = fr.resize((pw2, ph2), Image.BILINEAR) if k == 0 else ImageOps.mirror(fr).resize((pw2, ph2), Image.BILINEAR)
+                pic = pic.convert("RGBA") if k == 0 else ImageEnhance.Color(pic).enhance(0.5).convert("RGBA")
+                bd = 12
+                card = _torn(pw2 + 2 * bd, ph2 + 2 * bd, (244, 242, 236), seed=k + 3, amp=5)
+                card.paste(pic, (bd, bd))
+                ev[key] = _shadow(card.rotate(ang, resample=Image.BICUBIC, expand=True), off=(6, 9), blur=9, alpha=170)
+            lay = ev[key]
+            sl = _smooth01((u - 0.25 - 0.25 * k) / 0.6)
+            base = _put(base, lay, W * cx - lay.width / 2 - (1 - sl) * W * 0.5, H * cy - lay.height / 2)
+        if u > D - 1.6:  # the page corner curls over
+            pr = _smooth01((u - (D - 1.6)) / 1.0)
+            cw_, ch_ = int(0.20 * W * pr) + 2, int(0.34 * H * pr) + 2
+            x0, y0 = int(W * 0.27 + 0.46 * W * 0.92), 0
+            curl = Image.new("RGBA", (cw_, ch_), (0, 0, 0, 0))
+            cd = ImageDraw.Draw(curl)
+            for yy in range(ch_):
+                g = int(250 - 60 * yy / ch_)
+                cd.line((0, yy, cw_, yy), fill=(g, g, g - 2, 235))
+            base = _put(base, _shadow(curl, off=(-6, 8), blur=8, alpha=120), x0 - cw_, y0 + int(0.62 * H) - 30)
+        return base
+
+
+# ---------------------------------------------------------------- 4 newspaper_headline
+@edit_system("newspaper_headline", 30, "camera",
+             "when a spoken sentence names a NEWSPAPER / NEWS (अखबार, समाचार, खबर, सुर्खी, headline, newspaper, news); ~4.6 s; at least ES_NEWSPAPER_HEADLINE_GAP s (40) apart; at most ES_NEWSPAPER_HEADLINE_MAX (3)",
+             "Over a dark blurred copy of the picture a cream newspaper page rises in, slightly turned: serif masthead, a big headline made from the first words of the sentence, a sepia photo cut from the picture and text columns; a red torn ribbon label sits on its lower corner.",
+             "reference video c43090fe, 16-24 s and 36 s (newspaper 'A woman took rebirth in India' with red ribbon labels)")
+class _Newspaper:
+    sample = [(9.0, 12.0, "अगले दिन अखबार में खबर छपी कि गाँव में अजीब घटना हुई")]
+    RX = _rx(r"अखबार|अख़बार|समाचार|खबर|ख़बर|सुर्खी|सुर्ख़ी|headline|newspaper|\bnews\b")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            if _has(_Newspaper.RX, tx):
+                return {"head": _clip(" ".join(str(tx).split()[:8]), 60)}
+        return _plan_hits("newspaper_headline", ctx, "full", m, 4.6, 40, 3, first=8.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        fr = fr.convert("RGB")
+        a_in, a_out = _smooth01(u / 0.7), _smooth01((u - (D - 0.5)) / 0.5)
+        if "_c" not in ev:
+            sw, sh = int(0.62 * W), int(1.02 * H)
+            pg = _paper(sw, sh, seed=3, tone=(236, 224, 196), torn=False)
+            d = ImageDraw.Draw(pg)
+            d.text((sw * 0.06, sh * 0.045), "The Daily News", font=_serif(sh * 0.040), fill=(25, 25, 25, 255))
+            d.line((sw * 0.05, sh * 0.085, sw * 0.95, sh * 0.085), fill=(45, 40, 30, 255), width=2)
+            y = sh * 0.10
+            fh = _esf(sh * 0.062)
+            for ln in _wrap(ev["head"], fh, sw * 0.86)[:3]:
+                d.text((sw / 2, y), ln, font=fh, fill=(12, 12, 12, 255), anchor="ma")
+                y += sh * 0.072
+            bx = (int(sw * 0.14), int(y + sh * 0.015), int(sw * 0.74), int(y + sh * 0.30))
+            rnd = random.Random(8)
+            for c in range(2):
+                x0 = sw * (0.06 + c * 0.45)
+                yy = bx[3] + sh * 0.03
+                for _ in range(max(0, int((sh - yy) / (sh * 0.022)) - 2)):
+                    d.line((x0, yy, x0 + sw * 0.40 * rnd.uniform(0.82, 1), yy), fill=(105, 98, 86, 255), width=2)
+                    yy += sh * 0.021
+            for j in range(9):
+                d.line((sw * 0.77, bx[1] + j * sh * 0.026, sw * 0.95, bx[1] + j * sh * 0.026), fill=(105, 98, 86, 255), width=2)
+            ev["_c"] = (pg, bx)
+        pg, bx = ev["_c"]
+        lay = pg.copy()
+        ph = ImageOps.colorize(ImageOps.grayscale(fr).resize((bx[2] - bx[0], bx[3] - bx[1]), Image.BILINEAR), (20, 14, 8), (236, 222, 190)).convert("RGBA")
+        lay.paste(ph, (bx[0], bx[1]))
+        lay = lay.rotate(-3.5 + (1 - a_in) * 4, resample=Image.BICUBIC, expand=True)
+        rb = Image.new("RGBA", (int(0.24 * W), int(0.07 * H)), (0, 0, 0, 0))
+        rd = ImageDraw.Draw(rb)
+        rr = random.Random(2)
+        rd.polygon([(rr.randint(0, 10), 8)] + [(x, rr.randint(0, 12)) for x in range(20, rb.width - 10, 22)] + [(rb.width - rr.randint(0, 10), 10), (rb.width - 4, rb.height - 12)] +
+                   [(x, rb.height - rr.randint(0, 12)) for x in range(rb.width - 20, 10, -22)] + [(4, rb.height - 10)], fill=(205, 28, 34, 255))
+        rd.text((rb.width / 2, rb.height / 2), "DAILY NEWS", font=_esf(0.032 * H), fill=(255, 255, 255, 255), anchor="mm")
+        lay.alpha_composite(rb, (int(lay.width * 0.03), int(lay.height * 0.60)))
+        lay = _shadow(lay, off=(10, 14), blur=16, alpha=170)
+        base = _blur_dark(fr, 0.55 * a_in * (1 - a_out), 16)
+        y = H * 0.5 - lay.height / 2 + (1 - a_in) * H * 0.8 + a_out * H * 0.8 - 0.01 * H * math.sin(u * 2.0)
+        return _put(base, lay, W * 0.5 - lay.width / 2 + 0.04 * W, y)
+
+
+# ---------------------------------------------------------------- 5 map_route
+_MAPC = {}
+
+
+def _homog(src, dst):
+    """8 coefficients of the perspective map that sends the 4 points src to the 4 points dst."""
+    np = _np()
+    A, B = [], []
+    for (x, y), (u, v) in zip(src, dst):
+        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        A.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        B += [u, v]
+    return [float(c) for c in np.linalg.solve(np.array(A, float), np.array(B, float))]
+
+
+def _hpt(c, x, y):
+    k = c[6] * x + c[7] * y + 1.0
+    return (c[0] * x + c[1] * y + c[2]) / k, (c[3] * x + c[4] * y + c[5]) / k
+
+
+def _sat_procedural(w, h, seed):
+    """A satellite-looking picture without any network: patchwork of crop fields with furrows, a river, roads, village clusters, trees and grain."""
+    np = _np()
+    rnd = random.Random(seed)
+    im = Image.new("RGB", (w, h), (74, 86, 44))
+    d = ImageDraw.Draw(im)
+    pal = [(86, 112, 48), (116, 132, 60), (156, 142, 82), (130, 98, 62), (66, 98, 44), (168, 154, 98), (96, 124, 56), (140, 112, 70), (104, 90, 54)]
+    y = 0
+    while y < h:
+        rh = rnd.randint(46, 120)
+        x = 0
+        while x < w:
+            rw = rnd.randint(60, 190)
+            c = rnd.choice(pal)
+            j = rnd.randint(-12, 12)
+            c = tuple(max(0, min(255, v + j)) for v in c)
+            d.rectangle((x, y, x + rw, y + rh), fill=c)
+            dark = tuple(max(0, v - 14) for v in c)
+            if rnd.random() < 0.5:
+                for k in range(0, rw, 7):
+                    d.line((x + k, y, x + k, y + rh), fill=dark)
+            else:
+                for k in range(0, rh, 7):
+                    d.line((x, y + k, x + rw, y + k), fill=dark)
+            x += rw
+        y += rh
+    px, py, pts = -20, int(h * rnd.uniform(0.25, 0.7)), []  # river
+    while px < w + 40:
+        px += rnd.randint(18, 40)
+        py += rnd.randint(-26, 26)
+        pts.append((px, py))
+    d.line(pts, fill=(150, 142, 108), width=44)
+    d.line(pts, fill=(78, 104, 112), width=28)
+    for _ in range(5):  # roads
+        x0, y0 = rnd.randint(0, w), rnd.randint(0, h)
+        q = [(x0, y0)]
+        for _k in range(rnd.randint(6, 12)):
+            x0 += rnd.randint(-120, 160)
+            y0 += rnd.randint(-90, 90)
+            q.append((x0, y0))
+        d.line(q, fill=(176, 160, 126), width=4)
+    for _ in range(9):  # villages: small clusters of house roofs + trees
+        vx, vy = rnd.randint(60, w - 60), rnd.randint(60, h - 60)
+        for _k in range(rnd.randint(25, 60)):
+            hx, hy = vx + rnd.randint(-46, 46), vy + rnd.randint(-34, 34)
+            tone = rnd.choice(((132, 108, 90), (150, 130, 108), (110, 96, 84), (168, 152, 130)))
+            d.rectangle((hx, hy, hx + rnd.randint(4, 9), hy + rnd.randint(4, 7)), fill=tone)
+        for _k in range(rnd.randint(10, 22)):
+            hx, hy = vx + rnd.randint(-60, 60), vy + rnd.randint(-46, 46)
+            r_ = rnd.randint(3, 6)
+            d.ellipse((hx - r_, hy - r_, hx + r_, hy + r_), fill=(40, 72, 34))
+    im = im.filter(ImageFilter.GaussianBlur(0.9))
+    arr = np.asarray(im, dtype=np.float32)
+    nz = np.random.RandomState(seed).normal(0, 7, (h, w, 1)).astype(np.float32)
+    return Image.fromarray((arr + nz).clip(0, 255).astype("uint8"))
+
+
+def _map_world(ev):
+    """The map seen from above: a real-looking satellite picture, the area the narration is about in full colour, everything else dark and grey."""
+    np = _np()
+    SW, SH = int(1.30 * W), int(1.30 * H)
+    base = None
+    if ev.get("img") and Path(ev["img"]).exists():
+        try:
+            base = Image.open(ev["img"]).convert("RGB").resize((SW, SH), Image.LANCZOS)
+        except Exception:  # noqa
+            base = None
+    if base is None:
+        base = _sat_procedural(SW, SH, int(ev["t0"] * 7) % 997)
+    rnd = random.Random(int(ev["t0"] * 3))
+    cx, cy, R, ph1, ph2 = 0.60 * SW, 0.44 * SH, 0.26 * SW, rnd.random() * 6.28, rnd.random() * 6.28
+    poly = [(cx + R * (1 + 0.20 * math.sin(3 * a + ph1) + 0.10 * math.sin(5 * a + ph2)) * math.cos(a), cy + R * 0.78 * (1 + 0.20 * math.sin(3 * a + ph1) + 0.10 * math.sin(5 * a + ph2)) * math.sin(a))
+            for a in [i * 2 * math.pi / 90 for i in range(90)]]
+    mk = Image.new("L", (SW, SH), 0)
+    ImageDraw.Draw(mk).polygon(poly, fill=255)
+    mk = mk.filter(ImageFilter.GaussianBlur(5))
+    vivid = ImageEnhance.Color(base).enhance(1.35)
+    vivid = ImageEnhance.Brightness(vivid).enhance(1.06)
+    dull = ImageEnhance.Brightness(ImageEnhance.Color(base).enhance(0.30)).enhance(0.45)
+    world = Image.composite(vivid, dull, mk).convert("RGBA")
+    d = ImageDraw.Draw(world)
+    d.line(poly + [poly[0]], fill=(245, 245, 240, 255), width=4)
+    for k in range(2):  # faint neighbouring borders
+        x, y, q = -20, int(SH * (0.18 + 0.62 * k)), []
+        while x < SW + 40:
+            x += rnd.randint(16, 36)
+            y += rnd.randint(-18, 18)
+            q.append((x, y))
+        d.line(q, fill=(225, 225, 215, 150), width=2)
+    big = (ev.get("place") or "").upper()
+    if big:
+        fb = _esf(0.15 * H)
+        bx, by = 0.30 * SW, 0.60 * SH
+        for k in range(16, 0, -2):  # 3-D letters: stacked dark copies below the white face
+            d.text((bx + k * 0.8, by + k * 1.2), big, font=fb, fill=(28, 34, 22, 255))
+        d.text((bx, by), big, font=fb, fill=(248, 248, 242, 255))
+    return world, (cx, cy)
+
+
+@edit_system("map_route", 30, "camera",
+             "when a spoken sentence gives a DISTANCE (120 km / किमी) or a PLACE (<name> गाँव / शहर / जिला / village / city); ~5.4 s; at least ES_MAP_ROUTE_GAP s (30) apart; at most ES_MAP_ROUTE_MAX (3)",
+             "The picture is replaced by a satellite view seen a little from the side (3-D tilt, slow drift): the area the narration is about is in full colour inside a white border, everything else is dark and grey; the place name stands on it in big white 3-D letters, a round portrait ring on a red pin with a yellow 'Name Village' tag and a white curved arrow with '<N> km away'. On the server the satellite picture is AI-made (ES_MAP_AI=0 uses the built-in field/river/village drawing).",
+             "reference video c43090fe, 44-52 s and 90 s (satellite map, MAINPURI / ETAWAH, 'Angad ka Nagla' Village tag, curved arrow, 15 km away)")
+class _MapRoute:
+    sample = [(5.0, 9.0, "वह सुमित्रा के गाँव से करीब 120 किमी दूर रहता था")]
+    KM = _rx(r"(\d+(?:[.,]\d+)?)\s*(?:किमी|किलोमीटर|कि\.मी|km|kilometres?|kilometers?)")
+    PL = _rx(r"([ऀ-ॿA-Za-z]{3,}(?:\s[ऀ-ॿA-Za-z]{3,})?)\s+(?:गाँव|गांव|शहर|जिले|जिला|कस्बे|village|city|district)")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            k = _has(_MapRoute.KM, tx)
+            pl = _has(_MapRoute.PL, tx)
+            if k or pl:
+                return {"km": (k.group(1).replace(",", ".") + " km away") if k else None, "place": _ud.normalize("NFC", pl.group(1)) if pl else None}
+        evs = _plan_hits("map_route", ctx, "full", m, 5.4, 30, 3, first=4.0)
+        for i, e in enumerate(evs):
+            e["why"] = ("distance " if e.get("km") else "place ") + "«" + _clip(e["text"], 40) + "»"
+            if (os.environ.get("ES_MAP_AI") or "1") not in ("0", "off", "false", "no"):
+                try:
+                    out = WORK / f"es_map_{i}.png"
+                    pr = (f"aerial top-down satellite photograph of {(e.get('place') or 'a rural area') + ' ' if e.get('place') else ''}rural Uttar Pradesh India, patchwork of farmland fields, "
+                          "a winding river, roads, clusters of mud-brick village houses and trees, realistic Google Earth satellite imagery, no text, no labels, no lines, no borders")
+                    if gen_image_cast(pr, out, (), suffix="satellite imagery, top-down, natural colours, sharp detail"):
+                        e["img"] = str(out)
+                        log(f"map_route: satellite picture {i + 1} made by AI")
+                except Exception as ex:  # noqa
+                    log(f"map_route: AI satellite picture failed ({type(ex).__name__}), built-in drawing used")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        fr = fr.convert("RGB")
+        a = _smooth01(u / 0.4) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
+        if a <= 0.004:
+            return fr
+        if "_w" not in ev:
+            ev["_w"] = _map_world(ev)
+        world, (cx, cy) = ev["_w"]
+        SW, SH = world.size
+        sc = (1.0 + 0.07 * (u / D)) * (1.0 + 0.55 * (1 - _smooth01(u / 1.0)))  # zooms in from close while it glitches open
+        dx = 0.02 * W * math.sin(u * 0.6)
+        quad = [(W / 2 + (-0.65 * W) * sc + dx, 0.0), (W / 2 + (0.65 * W) * sc + dx, 0.0), (W / 2 + 0.95 * W * sc + dx, H * 1.0), (W / 2 - 0.95 * W * sc + dx, H * 1.0)]
+        src = [(0, 0), (SW, 0), (SW, SH), (0, SH)]
+        co = _homog(quad, src)   # output pixel -> source pixel (what Image.transform wants)
+        cf = _homog(src, quad)   # source pixel -> output pixel (where things on the map end up)
+        view = world.transform((W, H), Image.PERSPECTIVE, tuple(co), Image.BICUBIC, fillcolor=(12, 14, 10, 255)).convert("RGB")
+        px, py = _hpt(cf, cx, cy)
+        py = min(max(py, 0.22 * H), 0.62 * H)
+        px = min(max(px, 0.15 * W), 0.88 * W)
+        lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(lay)
+        sx, sy = px - 0.07 * W, H * 1.03
+        ctrl = (px - 0.24 * W, py + 0.30 * H)
+        n = 60
+        pts = [((1 - s) ** 2 * sx + 2 * (1 - s) * s * ctrl[0] + s * s * px, (1 - s) ** 2 * sy + 2 * (1 - s) * s * ctrl[1] + s * s * (py + 0.01 * H)) for s in [i / n for i in range(n + 1)]]
+        pr = _smooth01((u - 0.7) / 1.6)
+        m_ = int(n * pr)
+        if m_ > 1:
+            d.line(pts[:m_ + 1], fill=(255, 255, 255, 255), width=6)
+            (x0, y0), (x1, y1) = pts[max(0, m_ - 3)], pts[m_]
+            ang = math.atan2(y1 - y0, x1 - x0)
+            d.polygon([(x1 + 22 * math.cos(ang), y1 + 22 * math.sin(ang)), (x1 + 14 * math.cos(ang + 2.4), y1 + 14 * math.sin(ang + 2.4)), (x1 + 14 * math.cos(ang - 2.4), y1 + 14 * math.sin(ang - 2.4))], fill=(255, 255, 255, 255))
+        if pr > 0.97:
+            if "_ph" not in ev:
+                ring = int(0.16 * H)
+                face = fr.crop((int(W * 0.30), int(H * 0.05), int(W * 0.70), int(H * 0.70))).resize((ring, ring), Image.BILINEAR)
+                av = Image.new("RGBA", (ring + 14, ring + 14), (0, 0, 0, 0))
+                ImageDraw.Draw(av).ellipse((0, 0, ring + 13, ring + 13), fill=(240, 176, 128, 255))
+                mk = Image.new("L", (ring, ring), 0)
+                ImageDraw.Draw(mk).ellipse((0, 0, ring - 1, ring - 1), fill=255)
+                av.paste(face, (7, 7), mk)
+                ev["_ph"] = av
+            ph_ = ev["_ph"]
+            lay.alpha_composite(ph_, (int(px - ph_.width / 2), int(py - ph_.height - 0.07 * H)))
+            d.ellipse((px - 7, py - 7, px + 7, py + 7), fill=(210, 30, 30, 255))
+            tag = (ev["place"] + " Village") if ev.get("place") else "Destination"
+            f = _esf(0.030 * H)
+            tw = d.textlength('"' + tag + '"', font=f)
+            d.rectangle((px - tw / 2 - 12, py - 0.048 * H, px + tw / 2 + 12, py - 0.008 * H), fill=(250, 214, 20, 255))
+            d.text((px, py - 0.028 * H), '"' + tag + '"', font=f, fill=(20, 20, 20, 255), anchor="mm")
+        if ev.get("km") and pr > 0.4:
+            mx, my = pts[len(pts) // 2]
+            d.text((mx + 0.015 * W, my - 0.02 * H), ev["km"], font=_esf(0.050 * H), fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
+        view = Image.alpha_composite(view.convert("RGBA"), lay).convert("RGB")
+        if u < 0.55 or u > D - 0.3:  # glitch: sliced rows shifted sideways + colour split, as in the reference when the map opens / closes
+            np = _np()
+            arr = np.asarray(view).copy()
+            rr = random.Random(int(t * 30))
+            amt = 1.0 - min(u / 0.55, 1.0) if u < 0.55 else min(1.0, (u - (D - 0.3)) / 0.3)
+            for _ in range(int(4 + 12 * amt)):
+                y0 = rr.randrange(0, H - 12)
+                hh = rr.randint(6, int(0.12 * H))
+                arr[y0:y0 + hh] = np.roll(arr[y0:y0 + hh], rr.randint(-int(0.12 * W * amt) - 4, int(0.12 * W * amt) + 4), axis=1)
+            sh = int(10 * amt) + 2
+            arr[..., 0] = np.roll(arr[..., 0], sh, axis=1)
+            arr[..., 2] = np.roll(arr[..., 2], -sh, axis=1)
+            view = Image.fromarray(arr)
+        return Image.blend(fr, view, a)
+
+
+# ---------------------------------------------------------------- 6 person_badge
+@edit_system("person_badge", 50, "overlay",
+             "when a spoken sentence has a TITLE + NAME of someone who is not a main character (डॉक्टर / डॉ. / प्रोफेसर / इंस्पेक्टर / वकील + name, Dr. / Professor / Inspector / Officer + name); ~4 s; at least ES_PERSON_BADGE_GAP s (15); at most ES_PERSON_BADGE_MAX (5)",
+             "At the bottom-right a portrait panel (soft head-and-shoulders on a dark blue-grey ground) with a blue rounded label over its lower edge carrying the title and name in big white letters; slides up and fades.",
+             "reference video c43090fe, 190-200 s ('Dr. Stevenson' blue label on a portrait)")
+class _PersonBadge:
+    sample = [(2.0, 5.0, "डॉक्टर अनिल वर्मा ने बच्चे की जाँच की")]
+    RX = _rx(r"(डॉ\.?|डॉक्टर|प्रोफेसर|इंस्पेक्टर|दरोगा|वकील|Dr\.?|Professor|Inspector|Officer|Detective)\s+([ऀ-ॿA-Za-z]{2,}(?:\s[ऀ-ॿA-Za-z]{2,})?)")
+
+    @staticmethod
+    def plan(ctx):
+        names = [x for nm in (ctx.get("names") or []) for x in (nm.get("hi"), nm.get("en")) if x]
+
+        def m(tx):
+            mm = _has(_PersonBadge.RX, tx)
+            if not mm:
+                return None
+            nm = " ".join(_ud.normalize("NFC", mm.group(2)).split()[:2])
+            if any(nm.split()[0].lower() == (c or "").split(" ")[0].lower() for c in names):
+                return None
+            return {"title": _ud.normalize("NFC", mm.group(1)), "who": nm}
+        evs = _plan_hits("person_badge", ctx, "bottom", m, 4.0, 15, 5)
+        role = {"डॉ": "doctor", "डॉक्टर": "doctor", "dr": "doctor", "प्रोफेसर": "professor", "professor": "professor", "इंस्पेक्टर": "police inspector", "inspector": "police inspector",
+                "दरोगा": "police inspector", "officer": "police officer", "detective": "detective", "वकील": "lawyer"}
+        for i, e in enumerate(evs):  # a real portrait of the person (made by AI), like the reference; the drawn silhouette stays as fallback
+            if (os.environ.get("ES_PERSON_PORTRAIT") or "1") in ("0", "off", "false", "no"):
+                break
+            try:
+                out = WORK / f"es_person_{i}.png"
+                r_ = role.get(e["title"].lower().strip("."), "") or "respected local person"
+                pr = (f"realistic head-and-shoulders portrait photograph of an Indian {r_} named {e['who']}, middle-aged, looking at the camera, natural skin, "
+                      "plain dark blurred background, centred face, no text, no letters")
+                if gen_image_cast(pr, out, (), suffix="portrait photo, sharp face, natural light, 85mm lens"):
+                    e["img"] = str(out)
+                    log(f"person_badge: portrait of {e['who']} made by AI")
+            except Exception as ex:  # noqa
+                log(f"person_badge: AI portrait failed ({type(ex).__name__}), drawn silhouette used")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if "_c" not in ev:
+            pw, ph = int(0.165 * W), int(0.34 * H)
+            lay = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            for y in range(ph):
+                k = y / ph
+                d.line((0, y, pw, y), fill=(int(70 - 30 * k), int(86 - 30 * k), int(110 - 36 * k), 255))
+            d.ellipse((pw * 0.30, ph * 0.10, pw * 0.70, ph * 0.46), fill=(176, 160, 150, 255))
+            d.ellipse((pw * 0.10, ph * 0.44, pw * 0.90, ph * 1.20), fill=(48, 52, 62, 255))
+            d.polygon([(pw * 0.44, ph * 0.46), (pw * 0.56, ph * 0.46), (pw * 0.52, ph * 0.70), (pw * 0.48, ph * 0.70)], fill=(210, 210, 210, 255))
+            lay = lay.filter(ImageFilter.GaussianBlur(1.2))
+            if ev.get("img"):
+                try:
+                    pim = Image.open(ev["img"]).convert("RGB")
+                    sc = max(pw / pim.width, ph / pim.height)
+                    pim = pim.resize((int(pim.width * sc) + 1, int(pim.height * sc) + 1), Image.LANCZOS)
+                    pim = pim.crop(((pim.width - pw) // 2, 0, (pim.width - pw) // 2 + pw, ph))
+                    lay = ImageEnhance.Color(pim).enhance(0.85).convert("RGBA")
+                except Exception:  # noqa
+                    pass
+            mk = Image.new("L", (pw, ph), 0)
+            ImageDraw.Draw(mk).rounded_rectangle((0, 0, pw - 1, ph - 1), 16, fill=255)
+            lay.putalpha(mk)
+            nm = (ev["title"] + (" " if not ev["title"].endswith(".") and ev["title"].lower() in ("dr", "डॉ") else " ") + ev["who"]).replace("Dr ", "Dr. ")
+            f = _esf(0.05 * H)
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            lw = int(tmp.textlength(nm, font=f)) + 36
+            lh = int(0.075 * H)
+            lab = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lab)
+            for y in range(lh):
+                k = y / lh
+                ld.line((0, y, lw, y), fill=(int(28 - 10 * k), int(92 - 30 * k), int(210 - 60 * k), 255))
+            lm = Image.new("L", (lw, lh), 0)
+            ImageDraw.Draw(lm).rounded_rectangle((0, 0, lw - 1, lh - 1), 8, fill=255)
+            lab.putalpha(lm)
+            ld = ImageDraw.Draw(lab)
+            ld.text((lw / 2, lh / 2), nm, font=f, fill=(255, 255, 255, 255), anchor="mm")
+            tot = Image.new("RGBA", (max(pw, lw) + 10, ph + lh // 2), (0, 0, 0, 0))
+            tot.alpha_composite(lay, (tot.width - pw - 5, 0))
+            tot.alpha_composite(lab, (tot.width - lw - 5, ph - lh // 2))
+            ev["_c"] = _shadow(tot, off=(4, 6), blur=7, alpha=130)
+        lay = ev["_c"]
+        e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.4)) / 0.4)
+        y = H - lay.height - 0.01 * H + (1 - e_in) * lay.height * 0.9 + e_out * lay.height
+        return _put(fr, lay, W - lay.width - 0.012 * W, y, 1 - e_out * 0.5)
+
+
+_DX_RX = _rx(r"पिछले\s*जन्म|पूर्व\s*जन्म|पुनर्जन्म|दोबारा\s*जन्म|आत्मा|रूह|भूत|प्रेत|साया|किसी\s*और|दूसरी\s*औरत|दूसरा\s*इंसान|बदल\s*गई|बदल\s*गया|past\s*life|reincarnat|rebirth|possess|\bsoul\b|spirit|ghost")
+
+
+@edit_system("double_exposure", 56, "callout",
+             "when a spoken sentence is about a PAST LIFE / rebirth / possession / a soul or spirit / someone turning into someone else (पिछले जन्म, पुनर्जन्म, आत्मा, रूह, साया, किसी और, बदल गई ...); ~3.6 s from the start of that sentence; at least ES_DOUBLE_EXPOSURE_GAP s (45) apart; at most ES_DOUBLE_EXPOSURE_MAX (3)",
+             "The picture gets a second, ghostly face: a larger mirrored copy of the same picture fades in on top (screen blend, cold teal tint, soft oval window), drifts slowly, then fades away - the two-faces look of the reference.",
+             "reference video c43090fe, ~150 s (two faces in one frame: the woman and her other self)")
+class _DoubleExposure:
+    sample = [(4.0, 8.0, "लोग कहते थे कि उसके अंदर किसी और की आत्मा आ गई है")]
+
+    @staticmethod
+    def plan(ctx):
+        evs = _plan_hits("double_exposure", ctx, "full", lambda tx: {} if _has(_DX_RX, tx) else None, 3.6, 45, 3, first=3.0)
+        for e in evs:
+            e["why"] = "past life / soul «" + _clip(e["text"], 36) + "»"
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.8) * (1 - _smooth01((u - (D - 0.8)) / 0.8))
+        if a <= 0.004:
+            return fr
+        np = _np()
+        fr = fr.convert("RGB")
+        left = (ev.get("slot") or 0) > 0
+        g = fr.transpose(Image.FLIP_LEFT_RIGHT)
+        z = 1.22 + 0.04 * (u / D)
+        gw, gh = int(W * z), int(H * z)
+        g = g.resize((gw, gh), Image.BILINEAR)
+        ox = int((-0.10 if left else -0.12) * W - 0.02 * W * (u / D))
+        g = g.crop((max(0, -ox) + int(0.0 * W), int(0.04 * H), max(0, -ox) + int(0.0 * W) + W, int(0.04 * H) + H)) if False else g.crop((int(0.10 * W), int(0.06 * H), int(0.10 * W) + W, int(0.06 * H) + H))
+        g = ImageEnhance.Color(g).enhance(0.35).filter(ImageFilter.GaussianBlur(2.0))
+        if "_m" not in ev:
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            cx = (0.28 if left else 0.72) * W
+            m = np.clip(1.0 - (((xx - cx) / (0.30 * W)) ** 2 + ((yy - 0.45 * H) / (0.52 * H)) ** 2), 0, 1) ** 0.8
+            ev["_m"] = m
+        m = ev["_m"][..., None] * a
+        base_ = np.asarray(fr, np.float32)
+        gh_ = np.asarray(g, np.float32) * np.array([0.78, 1.0, 1.05], np.float32)   # cold teal ghost
+        scr = 255.0 - (255.0 - base_) * (255.0 - gh_ * 0.9) / 255.0                 # screen blend
+        out = base_ * (1 - m * 0.75) + scr * (m * 0.75)
+        out = out * (1.0 - 0.18 * a) + np.array([0, 18, 22], np.float32) * 0.18 * a
+        return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+# ---------------------------------------------------------------- 7 speech_bubble
+_QB_RX = _rx(r"मर\s*(?:जा|ज़ा)|मर\s*जाऊँ|मरूँ|मरुँ|मर गय|मौत|मरने|नहीं\s*बच|\d+\s*(?:दिन|घंटे|महीने|साल)|तीन\s*दिन|\bdie\b|\bdeath\b|\bdays?\b|\bkill")
+
+
+@edit_system("quote_big", 58, "callout",
+             "when a spoken sentence holds a short quoted line (in quotes, or after कहा/बोली) that is DRAMATIC (death / मर जाऊँगी / मौत / a count of days, months, years); ~3.6 s from the start of that sentence; at least ES_QUOTE_BIG_GAP s (14) apart; at most ES_QUOTE_BIG_MAX (4)",
+             "The quoted line in huge bold white capitals on the side of the picture where the character is not, with a black shadow; numbers and time words (3 DAYS / 3 दिन) in orange; slides in from the edge and fades out. (Other short quotes go to speech_bubble.)",
+             "reference video c43090fe, ~224 s ('I'LL DIE AFTER 3 DAYS', 'YOU SAID YOU'LL DIE IN 3 ...')")
+class _QuoteBig:
+    sample = [(2.0, 5.5, "उसने कहा “मैं तीन दिन में मर जाऊँगी”")]
+    NUM = _rx(r"\d+|दिन|घंटे|महीने|साल|days?|hours?|months?|years?|तीन|दो|चार|पाँच|पांच")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            q = _SpeechBubble.Q.search(str(tx))
+            if q:
+                s_ = q.group(1)
+            else:
+                a = _has(_SpeechBubble.A, tx)
+                s_ = a.group(1) if a else None
+            if s_ and 2 <= len(s_.split()) <= 9 and _has(_QB_RX, s_):
+                return {"quote": _ud.normalize("NFC", s_).strip(" ,.।!?")}
+        evs = _plan_hits("quote_big", ctx, "mid", m, 3.6, 14, 4)
+        for e in evs:
+            e["why"] = "dramatic quote «" + _clip(e["quote"], 36) + "»"
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.35) * (1 - _smooth01((u - (D - 0.35)) / 0.35))
+        if a <= 0.004:
+            return fr
+        left = (ev.get("slot") or 0) > 0   # the character stands on the right -> the text is on the left
+        if "_c" not in ev:
+            f = _esf(0.092 * H)
+            q = ev["quote"].upper() if ev["quote"].isascii() else ev["quote"]
+            lines = _wrap(q, f, 0.36 * W)[:4]
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            lh = int(0.105 * H)
+            tw = int(max(tmp.textlength(x_, font=f) for x_ in lines)) + 40
+            lay = Image.new("RGBA", (tw, lh * len(lines) + 30), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            for i, ln in enumerate(lines):
+                x = 12 if left else tw - 12
+                an = "lm" if left else "rm"
+                words = ln.split(" ")
+                # draw word by word so that numbers / time words can be orange
+                widths = [tmp.textlength(w_ + " ", font=f) for w_ in words]
+                x0 = 12 if left else tw - 12 - sum(widths) + tmp.textlength(" ", font=f)
+                cx = x0
+                for w_, wd in zip(words, widths):
+                    col = (255, 150, 40, 255) if _has(_QuoteBig.NUM, w_) else (255, 255, 255, 255)
+                    d.text((cx + 4, 15 + i * lh + lh / 2 + 5), w_, font=f, fill=(0, 0, 0, 200), anchor="lm", stroke_width=3, stroke_fill=(0, 0, 0, 200))
+                    d.text((cx, 15 + i * lh + lh / 2), w_, font=f, fill=col, anchor="lm", stroke_width=2, stroke_fill=(20, 20, 20, 255))
+                    cx += wd
+            ev["_c"] = (_shadow(lay, off=(0, 0), blur=10, alpha=120), lay.width)
+        lay, lw_ = ev["_c"]
+        x_end = int(0.04 * W) - 30 if left else int(W - 0.04 * W - lw_) - 30
+        slide = int((1 - _smooth01(u / 0.5)) * (-0.06 * W if left else 0.06 * W))
+        y = int(0.30 * H) - 30
+        if a < 1.0:
+            lay = lay.copy()
+            lay.putalpha(lay.split()[3].point(lambda v: int(v * a)))
+        out = fr.convert("RGBA")
+        out.alpha_composite(lay, (max(0, x_end + slide), max(0, y)))
+        return out.convert("RGB")
+
+
+@edit_system("speech_bubble", 60, "callout",
+             "when a spoken sentence has a SHORT QUOTE (inside “ ” / \" \" or after कहा / बोला, up to 7 words); ~3.2 s; at least ES_SPEECH_BUBBLE_GAP s (10); at most ES_SPEECH_BUBBLE_MAX (8)",
+             "A small cream comic bubble with a thin black outline and a little tail, bold black words in it, pops in near the top of the picture on the side where the character stands (with a small overshoot) and pops out.",
+             "reference video c43090fe, 310-320 s ('WHAT HAPPENED TO YOU?', 'I DON'T REMEMBER ANYTHING.'), 470-500 s")
+class _SpeechBubble:
+    sample = [(2.0, 5.0, "उसने डरते हुए कहा “मुझे यहाँ से जाना है”")]
+    Q = re.compile(r"[“\"‘']([^”\"’']{3,60})[”\"’']")
+    A = _rx(r"(?:कहा|बोला|बोली|चिल्लाया|चिल्लाई)[:,]?\s+(.{4,50})")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            q = _SpeechBubble.Q.search(str(tx))
+            if q:
+                s = q.group(1)
+            else:
+                a = _has(_SpeechBubble.A, tx)
+                s = a.group(1) if a else None
+            if s and 1 <= len(s.split()) <= 7 and not _has(_QB_RX, s):  # dramatic lines go to quote_big
+                return {"quote": _ud.normalize("NFC", s).strip(" ,.।!?")}
+        return _plan_hits("speech_bubble", ctx, "top", m, 3.2, 10, 8)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        right = (ev.get("slot") or 0) > 0
+        if "_c" not in ev:
+            f = _esf(0.034 * H)
+            lines = _wrap(ev["quote"], f, 0.17 * W)
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            tw = int(max(tmp.textlength(x, font=f) for x in lines))
+            lh = int(0.042 * H)
+            bw, bh = tw + 34, lh * len(lines) + 22
+            lay = Image.new("RGBA", (bw + 20, bh + 40), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            fill, ol = (255, 252, 240, 255), (20, 20, 20, 255)
+            d.rounded_rectangle((8, 6, 8 + bw, 6 + bh), 22, fill=fill, outline=ol, width=3)
+            tx = 8 + bw * (0.30 if right else 0.70)
+            d.polygon([(tx - 11, 6 + bh - 2), (tx + 11, 6 + bh - 2), (tx + (-10 if right else 10), 6 + bh + 26)], fill=fill, outline=ol)
+            d.rectangle((tx - 9, 6 + bh - 4, tx + 9, 6 + bh), fill=fill)
+            for i, ln in enumerate(lines):
+                d.text((8 + bw / 2, 6 + 11 + i * lh + lh / 2), ln, font=f, fill=(15, 15, 15, 255), anchor="mm")
+            ev["_c"] = _shadow(lay, off=(3, 5), blur=5, alpha=100)
+        lay = ev["_c"]
+        sc = _back(u / 0.3) * (1 - _smooth01((u - (D - 0.25)) / 0.25))
+        if sc <= 0.03:
+            return fr
+        lay2 = lay.resize((max(4, int(lay.width * sc)), max(4, int(lay.height * sc))), Image.BILINEAR)
+        ax, ay = (0.60 * W if right else 0.40 * W), 0.20 * H
+        return _put(fr, lay2, ax - lay2.width / 2, ay - lay2.height)
+
+
+# ---------------------------------------------------------------- 8 impact_text
+@edit_system("impact_text", 60, "callout",
+             "when a spoken sentence ends with '!' or has a shock word (मौत, खून, चीख, लाश, भूत, आत्मा, हत्या, death, kill ...); ~2.6 s; at least ES_IMPACT_TEXT_GAP s (40) apart; at most ES_IMPACT_TEXT_MAX (5)",
+             "On the right a rough black brush-stroke band with the key words on two lines in heavy condensed white letters (first letter of a line bigger, small words smaller) with a slight red offset; slams in with a quick scale and glitch, then fades.",
+             "reference video c43090fe, 366-374 s ('I'LL D*E After 3 DAYS'), 380-395 s ('Do you remember what you said?')")
+class _ImpactText:
+    sample = [(2.0, 4.5, "तभी कमरे में एक तेज़ चीख गूँज उठी!")]
+    RX = _rx(r"(मौत|खून|चीख|लाश|भूत|आत्मा|हत्या|कत्ल|क़त्ल|मर गया|मर गई|death|dead|kill|corpse|scream)")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            s = str(tx).strip()
+            mm = _has(_ImpactText.RX, s)
+            if not mm and not s.rstrip().endswith("!"):
+                return None
+            if mm:
+                ws = _ud.normalize("NFC", _ud.normalize("NFD", s)[mm.start():]).split()[:3]
+            else:
+                ws = s.rstrip("!").split()[-4:]
+            tx2 = " ".join(ws).strip(" ,.।!?“”\"'")
+            return {"big": tx2} if 0 < len(tx2) <= 28 else None
+        return _plan_hits("impact_text", ctx, "mid", m, 2.6, 40, 5, order_pre=0.3)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if "_c" not in ev:
+            ws = ev["big"].split()
+            half = (len(ws) + 1) // 2
+            rows = [" ".join(ws[:half]), " ".join(ws[half:])] if len(ws) > 1 else [ev["big"]]
+            fsz = int(0.115 * H)
+            f = _esf(fsz)
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            cw = int(max(tmp.textlength(r_, font=f) for r_ in rows) * 0.80) + 40
+            ch = int(fsz * 1.18) * len(rows) + 30
+            txt = Image.new("RGBA", (int(cw / 0.80) + 20, ch), (0, 0, 0, 0))
+            d = ImageDraw.Draw(txt)
+            for i, r_ in enumerate(rows):
+                d.text((14, 6 + i * int(fsz * 1.18)), r_, font=f, fill=(190, 20, 24, 255))
+                d.text((10, 3 + i * int(fsz * 1.18)), r_, font=f, fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(255, 255, 255, 255))
+            txt = txt.resize((cw, ch), Image.LANCZOS)  # condensed
+            bw, bh = cw + 70, ch + 40
+            bar = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(bar)
+            rr = random.Random(int(ev["t0"] * 5))
+            for x in range(0, bw, 6):
+                top, bot = rr.randint(0, 14), bh - rr.randint(0, 14)
+                bd.rectangle((x, top, x + 6, bot), fill=(6, 6, 6, 240))
+            for _ in range(60):
+                x, y = rr.randrange(bw), rr.choice((rr.randint(0, 16), bh - rr.randint(0, 16)))
+                bd.ellipse((x, y, x + rr.randint(3, 9), y + rr.randint(3, 9)), fill=(6, 6, 6, 235))
+            bar.alpha_composite(txt, (35, 20))
+            ev["_c"] = bar
+        lay = ev["_c"]
+        a = min(1.0, u / 0.12) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
+        sc = 1.0 + 0.45 * max(0.0, 1 - u / 0.2)
+        rr = random.Random(int(t * 30) * 31 + 7)
+        jx, jy = (rr.randint(-5, 5), rr.randint(-3, 3)) if u < 0.6 else (0, 0)
+        lay2 = lay.resize((int(lay.width * sc), int(lay.height * sc)), Image.BILINEAR) if sc > 1.01 else lay
+        x, y = W * 0.99 - lay2.width + jx + (1 - min(1.0, u / 0.15)) * 60, H * 0.30 + jy
+        if u < 0.5 and rr.random() < 0.3:
+            gh = Image.new("RGBA", lay2.size, (255, 40, 40, 255))
+            gh.putalpha(lay2.split()[3].point(lambda v: int(v * 0.45)))
+            fr = _put(fr, gh, x + rr.randint(8, 16), y + rr.randint(-5, 5), a)
+        return _put(fr, lay2, x, y, a)
+
+
+# ---------------------------------------------------------------- 9 caption_strip
+@edit_system("caption_strip", 60, "callout",
+             "when a spoken sentence has a LONG QUOTE (more than 8 words inside quotes) or says what something WROTE (लिखा है / लिखा था / written); ~5.8 s; at least ES_CAPTION_STRIP_GAP s (25); at most ES_CAPTION_STRIP_MAX (4)",
+             "No box: the bottom of the picture darkens and, at the bottom-left, 'SOURCE: <KIND>' (grey + bold white), a thin line with a blue progress bar that grows, a bold caps title line and the quoted text in white with a blue highlight that runs over the words.",
+             "reference video c43090fe, 148-152 s and 500-520 s ('SOURCE: PODSCRIPTS.CO' + blue-highlighted excerpt)")
+class _CaptionStrip:
+    sample = [(2.0, 6.0, "डायरी में लिखा था “मैं हर रात उस खिड़की के पास किसी की परछाई देखती हूँ जो मुझे बुलाती है”")]
+    Q = re.compile(r"[“\"]([^”\"]{20,160})[”\"]")
+    L = _rx(r"लिखा (?:है|था|गया)|written")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            q = _CaptionStrip.Q.search(str(tx))
+            if q and len(q.group(1).split()) > 8:
+                return {"cap": _clip(q.group(1), 120), "src": "QUOTE", "title": " ".join(str(tx).split()[:5])}
+            if _has(_CaptionStrip.L, tx):
+                return {"cap": _clip(tx, 120), "src": "WRITTEN", "title": " ".join(str(tx).split()[:5])}
+        return _plan_hits("caption_strip", ctx, "bottom", m, 5.8, 25, 4)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        np = _np()
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.4) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
+        if a <= 0.01:
+            return fr
+        if "_c" not in ev:
+            f = _esf(0.037 * H)
+            lines = _wrap(ev["cap"], f, 0.80 * W)[:2]
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            pos, y = [], 0
+            for ln in lines:
+                x = 0
+                for w_ in ln.split():
+                    wd = tmp.textlength(w_ + " ", font=f)
+                    pos.append((x, y, wd, w_))
+                    x += wd
+                y += 0.050 * H
+            ev["_c"] = (f, pos)
+        f, pos = ev["_c"]
+        fr = fr.convert("RGB")
+        ph = int(0.30 * H)
+        g = (np.linspace(0, 1, ph, dtype=np.float32) ** 1.5 * 0.72 * a)[:, None, None]
+        arr = np.asarray(fr, dtype=np.float32).copy()
+        arr[H - ph:] *= (1 - g)
+        fr = Image.fromarray(arr.astype("uint8"))
+        x0, y0 = int(0.04 * W), int(H - 0.255 * H)
+        lay = Image.new("RGBA", (int(0.86 * W), int(0.24 * H)), (0, 0, 0, 0))
+        d = ImageDraw.Draw(lay)
+        fs = _esf(0.029 * H)
+        d.text((0, 0), "SOURCE: ", font=fs, fill=(190, 190, 195, 255))
+        d.text((d.textlength("SOURCE: ", font=fs), 0), ev["src"], font=fs, fill=(255, 255, 255, 255))
+        bw = int(0.80 * W)
+        d.rectangle((0, int(0.042 * H), bw, int(0.042 * H) + 3), fill=(255, 255, 255, 60))
+        d.rectangle((0, int(0.042 * H), int(bw * _smooth01((u - 0.3) / max(1.0, D - 1.2))), int(0.042 * H) + 3), fill=(45, 130, 235, 255))
+        d.text((0, 0.058 * H), ev["title"].upper(), font=_esf(0.029 * H), fill=(255, 255, 255, 255))
+        hp = _smooth01((u - 0.5) / max(1.0, D - 1.4)) * len(pos)
+        for i, (x, y, wd, w_) in enumerate(pos):
+            yy = 0.100 * H + y
+            if i < hp:
+                d.rectangle((x - 2, yy - 1, x + wd - 3, yy + 0.043 * H), fill=(24, 76, 138, 255))
+            d.text((x, yy), w_, font=f, fill=(255, 255, 255, 255))
+        return _put(fr, lay, x0, y0, a)
+
+
+# ---------------------------------------------------------------- 10 colour_mood
+_MOOD_RX = {
+    "horror": _rx(r"भूत|आत्मा|चुड़ैल|प्रेत|डरावन|साया|साये|परछाई|श्राप|शैतान|कब्र|क़ब्र|श्मशान|हवेली|खौफ|चीख|अंधेरी रात|haunted|ghost|curse|scream|\bdemon"),
+    "tense": _rx(r"पुलिस|जांच|जाँच|कत्ल|क़त्ल|हत्या|मुकदमा|अपराध|चोर|गिरफ्तार|धमकी|police|murder|crime|investigat"),
+    "sad": _rx(r"रोया|रोई|रोने|रोते|आँसू|आंसू|बिछड़|अकेल|दर्द|तन्हा|दुख|गम\b|sad|tears|\bcry|lonely"),
+    "happy": _rx(r"खुश|ख़ुश|हँस|हंस|शादी|जश्न|मुस्कान|त्योहार|happy|laugh|wedding|celebrat"),
+    "flashback": _rx(r"बचपन|साल पहले|पुरानी बात|यादें|याद आ|flashback|years ago|childhood"),
+    "shock": _rx(r"मर गया|मर गई|मौत|लाश|खून|हत्या|चीख|dead|died|killed|corpse"),
+}
+_GRADES = {  # sat, contrast, gain, tint (r, g, b), vignette
+    "neutral": dict(sat=1.0, con=1.0, gain=1.0, tint=(1.0, 1.0, 1.0), vig=0.10),
+    "horror": dict(sat=0.68, con=1.14, gain=0.92, tint=(1.06, 0.94, 0.94), vig=0.42),
+    "tense": dict(sat=0.78, con=1.12, gain=0.95, tint=(0.94, 1.0, 1.04), vig=0.30),
+    "sad": dict(sat=0.55, con=1.04, gain=0.94, tint=(0.92, 0.98, 1.08), vig=0.30),
+    "happy": dict(sat=1.12, con=1.04, gain=1.04, tint=(1.05, 1.0, 0.94), vig=0.10),
+    "flashback": dict(sat=0.45, con=1.05, gain=1.0, tint=(1.08, 1.0, 0.86), vig=0.28),
+    "bw": dict(sat=0.04, con=1.20, gain=1.0, tint=(1.0, 1.0, 1.0), vig=0.35),
+}
+
+
+def _mood_scores(text):
+    return {k: len(rx.findall(_ud.normalize("NFD", str(text or "")))) for k, rx in _MOOD_RX.items()}
+
+
+def story_mood(ctx):
+    """The mood of the WHOLE story from its narration: horror / tense / sad / happy / neutral (decided from the words, never fixed)."""
+    if "_mood" in ctx:
+        return ctx["_mood"]
+    tot = {k: 0 for k in _MOOD_RX}
+    n = max(1, len(ctx["sents"]))
+    for s in ctx["sents"]:
+        for k, v in _mood_scores(s[2]).items():
+            tot[k] += v
+    if tot["horror"] >= max(3, 0.10 * n):
+        m = "horror"
+    else:
+        cand = {k: v for k, v in tot.items() if k in ("tense", "sad", "happy") and v >= max(2, 0.06 * n)}
+        m = max(cand, key=cand.get) if cand else "neutral"
+    ctx["_mood"] = m
+    return m
+
+
+_VIG = {}
+
+
+def _grade(fr, P):
+    np = _np()
+    fr = fr.convert("RGB")
+    if abs(P["sat"] - 1) > 0.02:
+        fr = ImageEnhance.Color(fr).enhance(max(0.0, P["sat"]))
+    if abs(P["con"] - 1) > 0.02:
+        fr = ImageEnhance.Contrast(fr).enhance(P["con"])
+    if "m" not in _VIG:
+        yy, xx = np.mgrid[0:H, 0:W]
+        _VIG["m"] = (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2).astype(np.float32) / 2.0
+    mul = (1.0 - P["vig"] * _VIG["m"])[..., None] * (np.array(P["tint"], np.float32) * P["gain"])[None, None, :]
+    return Image.fromarray((np.asarray(fr, dtype=np.float32) * mul).clip(0, 255).astype("uint8"))
+
+
+def _glerp(a, b, k):
+    return {"sat": a["sat"] + (b["sat"] - a["sat"]) * k, "con": a["con"] + (b["con"] - a["con"]) * k, "gain": a["gain"] + (b["gain"] - a["gain"]) * k,
+            "vig": a["vig"] + (b["vig"] - a["vig"]) * k, "tint": tuple(a["tint"][i] + (b["tint"][i] - a["tint"][i]) * k for i in range(3))}
+
+
+@edit_system("colour_mood", 40, "colour",
+             "ALWAYS, decided from the story: the whole narration is scanned for mood words (horror / tense-crime / sad / happy) and gives the story's base grade; each sentence can change it (flashback words -> faded sepia, a strong word of another mood -> that grade); a death / shock word turns the picture black-and-white for ~1 s and then colour returns (at most once per ES_COLOUR_MOOD_SHOCK_GAP s, default 30)",
+             "A colour grade over the whole video: horror = desaturated, dark red-tinted, heavy vignette; tense = cold blue-green; sad = pale blue; happy = warm and bright; flashback = faded sepia; neutral = almost untouched. Changes glide over 0.8 s.",
+             "reference video c43090fe (dark desaturated horror grade, black-and-white flashes); made automatic for any story mood")
+class _ColourMood:
+    sample = [(0.0, 3.0, "रात को हवेली में एक भूत की चीख सुनाई दी"), (3.0, 6.0, "बचपन की याद आई"), (6.0, 9.0, "उसकी लाश मिली"), (9.0, 12.0, "सब कुछ शांत था")]
+
+    @staticmethod
+    def plan(ctx):
+        base = story_mood(ctx)
+        log(f"colour mood of this story: {base}")
+        gap = _envf("colour_mood", "SHOCK_GAP", 30)
+        segs, last_shock = [], -1e9
+        for s in ctx["sents"]:
+            sc = _mood_scores(s[2])
+            name = base
+            if sc["flashback"] >= 1:
+                name = "flashback"
+            else:
+                best = max(("horror", "tense", "sad", "happy"), key=lambda k: sc[k])
+                if sc[best] >= 2 or (sc[best] >= 1 and base == "neutral"):
+                    name = best
+            shock = sc["shock"] >= 1 and s[0] - last_shock >= gap and s[0] > 3.0
+            if shock:
+                last_shock = s[0]
+            segs.append([s[0], s[1], name, shock])
+        evs = []
+        for i, (a, b, name, shock) in enumerate(segs):
+            a = 0.0 if i == 0 else a
+            if not shock and evs and evs[-1]["name"] == name and not evs[-1]["shock"]:
+                evs[-1]["t1"] = max(evs[-1]["t1"], b)
+                continue
+            p = _GRADES[name]
+            evs.append({"t0": a, "t1": b, "name": name, "p": p, "pre": _GRADES["bw"] if shock else (evs[-1]["p"] if evs else p),
+                        "hold": 1.0 if shock else 0.0, "ramp": 0.9 if shock else 0.8, "shock": shock})
+        for i in range(len(evs) - 1):
+            evs[i]["t1"] = evs[i + 1]["t0"]
+        if evs:
+            evs[-1]["t1"] = ctx["dur"] + 1.0
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u = t - ev["t0"]
+        k = _smooth01((u - ev["hold"]) / ev["ramp"])
+        return _grade(fr, _glerp(ev["pre"], ev["p"], k))
+
+
+# ---------------------------------------------------------------- 11 horror_fx
+_FOG = {}
+
+
+@edit_system("horror_fx", 41, "colour",
+             "only when the story mood is horror / tense (from colour_mood's scan): in every sentence with fear words (डर, चीख, भूत, आत्मा, साया, खून, लाश, कब्र, श्राप, ghost, scream, blood ...) for up to 5 s; in other moods only sentences with 2 or more fear words",
+             "Pulsing red tint, drifting fog, small camera shake and short glitch strips with colour split while the scary sentence is spoken; builds up and dies down smoothly.",
+             "reference video c43090fe (horror story: red flashes, glitch hits)")
+class _HorrorFx:
+    sample = [(0.0, 3.0, "रात को हवेली में भूत की चीख सुनाई दी"), (3.0, 6.0, "डर के मारे उसका खून जम गया, साया दिखा"), (6.0, 9.0, "आत्मा का श्राप और चीख")]
+    FEAR = _rx(r"डर|खौफ|चीख|भूत|आत्मा|साया|साये|परछाई|खून|लाश|कब्र|क़ब्र|श्राप|शैतान|haunted|ghost|scream|blood|dark")
+
+    @staticmethod
+    def plan(ctx):
+        base = story_mood(ctx)
+        need = 1 if base in ("horror", "tense") else 2
+        evs = []
+        for s in ctx["sents"]:
+            n = len(_HorrorFx.FEAR.findall(_ud.normalize("NFD", str(s[2]))))
+            if n >= need:
+                ts, te = s[0], min(s[1] + 0.3, s[0] + 5.0, ctx["dur"] - 0.05)
+                if te - ts >= 1.0 and (not evs or ts >= evs[-1]["t1"]):
+                    evs.append({"t0": ts, "t1": te, "amp": min(1.0, 0.55 + 0.15 * n)})
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        np = _np()
+        u = t - ev["t0"]
+        k = min(1.0, u / 0.5) * min(1.0, (ev["t1"] - t) / 0.6) * ev["amp"]
+        if k <= 0.02:
+            return fr
+        if "f" not in _FOG:
+            sm = Image.new("L", (14, 8))
+            rr0 = random.Random(3)
+            sm.putdata([rr0.randint(0, 255) for _ in range(112)])
+            _FOG["f"] = np.asarray(sm.resize((W, H), Image.BICUBIC).filter(ImageFilter.GaussianBlur(25)), dtype=np.float32) / 255.0
+        arr = np.asarray(fr.convert("RGB"), dtype=np.float32).copy()
+        rr = random.Random(int(t * 30) * 7919 + int(ev["t0"] * 10))
+        pulse = 0.5 + 0.5 * math.sin(t * 5.5)
+        arr[..., 0] += 38 * k * pulse
+        arr[..., 1:] *= 1.0 - 0.20 * k * pulse
+        fog = np.roll(_FOG["f"], int(t * 22), axis=1)
+        arr += (fog[..., None] * (34 * k)) * np.array([1.0, 0.9, 0.9], np.float32)
+        if rr.random() < 0.28 * k:
+            arr = np.roll(arr, (rr.randint(-int(5 * k) - 1, int(5 * k) + 1), rr.randint(-int(7 * k) - 1, int(7 * k) + 1)), axis=(0, 1))
+        if rr.random() < 0.20 * k:
+            for _ in range(rr.randint(1, 3)):
+                y0 = rr.randrange(0, H - 40)
+                hh = rr.randint(8, 40)
+                dx = rr.randint(25, 80) * rr.choice((-1, 1))
+                st = np.roll(arr[y0:y0 + hh], dx, axis=1)
+                st[..., 0] = np.roll(st[..., 0], 10, axis=1)
+                arr[y0:y0 + hh] = st
+        return Image.fromarray(arr.clip(0, 255).astype("uint8"))
+
+
+# ======================================================================================================================================================
+# ROUND 3: the remaining overlays seen in the reference + the DIRECTOR that decides which overlay may appear and when.
+# ======================================================================================================================================================
+_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_NUMW = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "बारह": 12, "पंद्रह": 15, "बीस": 20, "तीस": 30}
+
+
+def _why(ev, text, key):
+    ev["why"] = f"{key}: «{_clip(text, 46)}»"
+
+
+# ---------------------------------------------------------------- 15 location_title
+@edit_system("location_title", 45, "callout",
+             "once, at the very start (first 3 sentences) when the narration names the PLACE of the story (<name> गाँव / शहर / जिला / village / city); ~4.5 s from the first sentence",
+             "A big white place name with a soft shadow and a small line below it (the date if the narration has one, else 'A TRUE STORY') rises at the bottom-left and fades.",
+             "reference video c43090fe, 0-4 s ('SHARIFPURA / Mainpuri, Uttar Pradesh')")
+class _LocationTitle:
+    sample = [(0.5, 4.0, "शरीफपुरा गाँव में १९ जुलाई 1985 की बात है")]
+
+    @staticmethod
+    def plan(ctx):
+        for s in ctx["sents"][:3]:
+            m = _has(_MapRoute.PL, s[2])
+            if not m:
+                continue
+            ts, te = max(0.4, s[0]), min(max(0.4, s[0]) + 4.5, ctx["dur"] - 0.1)
+            if te - ts < 2.5 or not _free(ctx, ts, te, "bottom"):
+                continue
+            _take(ctx, ts, te, "bottom")
+            fd = find_date(" ".join(str(x[2]) for x in ctx["sents"][:3]))
+            ev = {"t0": ts, "t1": te, "place": _ud.normalize("NFC", m.group(1)), "sub": fd[1] if fd else "A TRUE STORY"}
+            _why(ev, s[2], "place at the start")
+            return [ev]
+        return []
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if "_c" not in ev:
+            f1, f2 = _esf(0.085 * H), _esf(0.030 * H)
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            name = ev["place"].upper()
+            lay = Image.new("RGBA", (int(max(tmp.textlength(name, font=f1), tmp.textlength(ev["sub"], font=f2)) + 40), int(0.16 * H)), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            d.text((22, 10), name, font=f1, fill=(0, 0, 0, 170), stroke_width=3, stroke_fill=(0, 0, 0, 170))
+            d.text((18, 6), name, font=f1, fill=(255, 255, 255, 255))
+            d.text((20, int(0.105 * H)), ev["sub"], font=f2, fill=(235, 235, 235, 255))
+            ev["_c"] = lay.filter(ImageFilter.GaussianBlur(0.4))
+        lay = ev["_c"]
+        a = _smooth01(u / 0.6) * (1 - _smooth01((u - (D - 0.6)) / 0.6))
+        return _put(fr, lay, 0.03 * W, H - lay.height - 0.075 * H + (1 - _smooth01(u / 0.6)) * 30, a)
+
+
+# ---------------------------------------------------------------- 16 compare_split
+@edit_system("compare_split", 55, "callout",
+             "when ONE sentence compares before and now (an 'old' word पहले / पुराना / बीते AND a 'new' word अब / नया / आज / बदल); ~4 s; at least ES_COMPARE_SPLIT_GAP s (60) apart; at most ES_COMPARE_SPLIT_MAX (2)",
+             "The picture is split in two halves: the left stays as it is with the word NOW, the right turns faded black-and-white sepia with the word BEFORE; a white line divides them.",
+             "reference video c43090fe, 340-346 s ('NEW STYLE' / 'OLD STYLE' split)")
+class _CompareSplit:
+    sample = [(7.0, 11.0, "पहले वह साड़ी पहनती थी लेकिन अब नए कपड़े पहनने लगी")]
+    OLD = _rx(r"पहले|पुराना|पुरानी|पुराने|बीते|\bold\b|before")
+    NEW = _rx(r"\bअब\b|नया|नई|नए|आज|बदल|\bnow\b|\bnew\b")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            return {} if (_has(_CompareSplit.OLD, tx) and _has(_CompareSplit.NEW, tx)) else None
+        evs = _plan_hits("compare_split", ctx, "bottom", m, 4.0, 60, 2, first=6.0)
+        for e in evs:
+            _why(e, e["text"], "old + new in one sentence")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.5) * (1 - _smooth01((u - (D - 0.5)) / 0.5))
+        if a <= 0.01:
+            return fr
+        fr = fr.convert("RGB")
+        sx = int(W * (1.0 - 0.5 * a))  # the split line slides in from the right edge to the middle
+        old = ImageOps.colorize(ImageOps.grayscale(fr), (22, 16, 10), (232, 214, 176))
+        old = ImageEnhance.Contrast(old).enhance(0.9)
+        out = fr.copy()
+        out.paste(old.crop((sx, 0, W, H)), (sx, 0))
+        d = ImageDraw.Draw(out)
+        d.line((sx, 0, sx, H), fill=(255, 255, 255), width=4)
+        if "_l" not in ev:
+            ev["_l"] = _esf(0.052 * H)
+        f = ev["_l"]
+        al = _smooth01((u - 0.5) / 0.4)
+        if al > 0.05:
+            lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lay)
+            ld.text((0.06 * W, 0.80 * H), "NOW", font=f, fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+            ld.text((W - 0.06 * W - ld.textlength("BEFORE", font=f), 0.80 * H), "BEFORE", font=f, fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+            out = _put(out, lay, 0, 0, al * (1 - _smooth01((u - (D - 0.5)) / 0.5)))
+        return out
+
+
+# ---------------------------------------------------------------- 17 zoom_circle
+@edit_system("zoom_circle", 60, "callout",
+             "when a spoken sentence points at a DETAIL (हाथ, उंगली, आँख, पैर, चेहरा, निशान, अंगूठी, चप्पल / जूते, ताला, घड़ी, hand, eyes, foot, face, mark, ring); ~3.6 s; at least ES_ZOOM_CIRCLE_GAP s (20) apart; at most ES_ZOOM_CIRCLE_MAX (5); a red X is drawn over it when the sentence says नहीं / never",
+             "A round magnifier with a white ring pops in on the side where the character is not standing, showing a 2x close-up of the middle of the picture; if the sentence denies something a red cross is drawn over it.",
+             "reference video c43090fe, 340-350 s (round close-up insets with a red cross)")
+class _ZoomCircle:
+    sample = [(6.0, 10.0, "उसके हाथ में कोई अंगूठी नहीं थी")]
+    RX = _rx(r"हाथ|उंगली|उँगली|आँख|आंख|पैर|पाँव|चेहरा|निशान|अंगूठी|चप्पल|जूते|ताला|घड़ी|\bhands?\b|\beyes?\b|\bfoot\b|\bface\b|\bmark\b|\bring\b")
+    NEG = _rx(r"नहीं|कभी न|न था|न थी|\bnot\b|\bnever\b")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            return {"neg": bool(_has(_ZoomCircle.NEG, tx))} if _has(_ZoomCircle.RX, tx) else None
+        evs = _plan_hits("zoom_circle", ctx, "right", m, 3.6, 20, 5, first=5.0)
+        for e in evs:
+            _why(e, e["text"], "detail word")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        sc = _back(u / 0.4) * (1 - _smooth01((u - (D - 0.35)) / 0.35))
+        if sc <= 0.03:
+            return fr
+        fr = fr.convert("RGB")
+        dm = int(0.34 * H)
+        cw = int(dm / 2.2)
+        cx, cy = int(W * 0.5), int(H * 0.46)
+        crop = fr.crop((cx - cw // 2, cy - cw // 2, cx + cw // 2, cy + cw // 2)).resize((dm, dm), Image.LANCZOS)
+        lay = Image.new("RGBA", (dm + 20, dm + 20), (0, 0, 0, 0))
+        mk = Image.new("L", (dm, dm), 0)
+        ImageDraw.Draw(mk).ellipse((0, 0, dm - 1, dm - 1), fill=255)
+        d = ImageDraw.Draw(lay)
+        d.ellipse((0, 0, dm + 19, dm + 19), fill=(255, 255, 255, 255))
+        lay.paste(crop, (10, 10), mk)
+        if ev.get("neg"):
+            pr = _smooth01((u - 0.7) / 0.4)
+            pr2 = _smooth01((u - 1.0) / 0.4)
+            d = ImageDraw.Draw(lay)
+            a_, b_ = dm * 0.12 + 10, dm * 0.88 + 10
+            d.line((a_, a_, a_ + (b_ - a_) * pr, a_ + (b_ - a_) * pr), fill=(215, 25, 32, 255), width=max(6, dm // 22))
+            d.line((b_, a_, b_ - (b_ - a_) * pr2, a_ + (b_ - a_) * pr2), fill=(215, 25, 32, 255), width=max(6, dm // 22))
+        lay = _shadow(lay, off=(4, 6), blur=8, alpha=150)
+        right = (ev.get("slot") or 0) <= 0  # characters on the right -> circle on the left
+        lay2 = lay.resize((max(4, int(lay.width * sc)), max(4, int(lay.height * sc))), Image.BILINEAR)
+        ax = 0.74 * W if right else 0.24 * W
+        return _put(fr, lay2, ax - lay2.width / 2, 0.30 * H - lay2.height / 2)
+
+
+# ---------------------------------------------------------------- 18 time_span
+@edit_system("time_span", 60, "callout",
+             "when a spoken sentence says a LENGTH OF TIME (3 महीने, तीन दिन, 10 साल, 2 हफ्ते, 5 घंटे, 3 months ...); ~3.6 s; at least ES_TIME_SPAN_GAP s (25) apart; at most ES_TIME_SPAN_MAX (6)",
+             "The number and unit in big red heavy letters ('3 MONTHS') with a black shadow pop in at the lower right; a small white caption (the sentence) stays under it.",
+             "reference video c43090fe, 560-570 s ('3 MONTH' in red over the picture with a small caption)")
+class _TimeSpan:
+    sample = [(5.0, 9.0, "ठीक तीन महीने बाद वह दोबारा बीमार पड़ गई")]
+    RX = _rx(r"(?<![0-9०-९])([0-9०-९]{1,2}|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|बारह|पंद्रह|बीस|तीस)\s*(महीने|महीना|दिन|साल|वर्ष|हफ्ते|हफ़्ते|घंटे|मिनट|years?|months?|days?|weeks?|hours?)")
+    UN = [("महीन", "MONTH"), ("month", "MONTH"), ("दिन", "DAY"), ("day", "DAY"), ("साल", "YEAR"), ("वर्ष", "YEAR"), ("year", "YEAR"), ("हफ", "WEEK"), ("week", "WEEK"), ("घंटे", "HOUR"), ("hour", "HOUR"), ("मिनट", "MINUTE")]
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            mm = _has(_TimeSpan.RX, tx)
+            if not mm:
+                return None
+            raw = _ud.normalize("NFC", mm.group(1)).translate(_DIGITS)
+            n = int(raw) if raw.isdigit() else _NUMW.get(raw)
+            if not n or n > 99 or (n == 1 and "दिन" in _ud.normalize("NFC", mm.group(2))):  # 'एक दिन' = 'one day', a story opener, not a length of time
+                return None
+            un = next((v for k, v in _TimeSpan.UN if k in mm.group(2).lower() or k in _ud.normalize("NFC", mm.group(2))), None)
+            if not un:
+                return None
+            return {"big": f"{n} {un}{'S' if n > 1 else ''}"}
+        evs = _plan_hits("time_span", ctx, "mid", m, 3.6, 25, 6, first=4.0)
+        for e in evs:
+            _why(e, e["text"], "length of time")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        if "_c" not in ev:
+            f, f2 = _esf(0.135 * H), _esf(0.027 * H)
+            tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
+            tw = int(tmp.textlength(ev["big"], font=f))
+            cap = _wrap(_clip(ev["text"], 90), f2, max(tw, 0.28 * W))[:2]
+            lay = Image.new("RGBA", (int(max(tw, 0.28 * W)) + 50, int(0.135 * H * 1.45 + 0.04 * H * len(cap) + 20)), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            d.text((16, 14), ev["big"], font=f, fill=(0, 0, 0, 190), stroke_width=4, stroke_fill=(0, 0, 0, 190))
+            d.text((10, 8), ev["big"], font=f, fill=(214, 24, 34, 255), stroke_width=2, stroke_fill=(255, 235, 235, 255))
+            y = int(0.135 * H * 1.30)
+            for ln in cap:
+                d.text((12, y), ln, font=f2, fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0, 200))
+                y += int(0.036 * H)
+            ev["_c"] = lay
+        lay = ev["_c"]
+        sc = _back(u / 0.3) * (1 - _smooth01((u - (D - 0.35)) / 0.35))
+        if sc <= 0.03:
+            return fr
+        lay2 = lay.resize((max(4, int(lay.width * sc)), max(4, int(lay.height * sc))), Image.BILINEAR)
+        return _put(fr, lay2, W * 0.97 - lay2.width, H * 0.55)
+
+
+# ---------------------------------------------------------------- 19 source_page
+@edit_system("source_page", 30, "camera",
+             "RARELY, when a spoken sentence names a SOURCE (same words as source_card); ~5.4 s; at least ES_SOURCE_PAGE_GAP s (90) apart; at most ES_SOURCE_PAGE_MAX (2); it takes the whole screen so source_card is skipped for that sentence",
+             "The picture is replaced by an old cream parchment page with a darkened edge: small 'Source' label, bold serif title, the narration as body text in a column, and the current picture as a sepia photo with a torn edge at the right.",
+             "reference video c43090fe, 470-480 s (cream page with 'Source: podscripts' title, text and a sepia picture)")
+class _SourcePage:
+    sample = [(10.0, 15.0, "इस रिपोर्ट के अनुसार गाँव में तीन लोग रात को गायब हुए थे")]
+
+    @staticmethod
+    def plan(ctx):
+        def m(text):
+            for kind, rx in _SRC_KINDS:
+                if _has(rx, text):
+                    return {"kind": kind}
+        evs = _plan_hits("source_page", ctx, "full", m, 5.4, 90, 2, first=10.0)
+        for e in evs:
+            _why(e, e["text"], "source named, full page")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        np = _np()
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a_in, a_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.5)) / 0.5)
+        fr = fr.convert("RGB")
+        if "_c" not in ev:
+            pg = _paper(W, H, seed=int(ev["t0"]) % 30, tone=(233, 220, 192), torn=False).convert("RGB")
+            yy, xx = np.mgrid[0:H, 0:W]
+            v = 1.0 - 0.38 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2
+            pg = Image.fromarray((np.asarray(pg, dtype=np.float32) * v[..., None]).clip(0, 255).astype("uint8")).convert("RGBA")
+            d = ImageDraw.Draw(pg)
+            d.text((0.06 * W, 0.07 * H), "Source: " + _SRC_TITLE.get(ev["kind"], "Report"), font=_esf(0.030 * H), fill=(110, 96, 78, 255))
+            ws = ev["text"].split()
+            d.text((0.06 * W, 0.12 * H), " ".join(ws[:5]), font=_esf(0.062 * H), fill=(30, 24, 16, 255))
+            ys = 0.25 * H
+            for ln in _wrap(ev["text"] + " " + (ev.get("after") or ""), _esf(0.036 * H), 0.50 * W)[:12]:
+                d.text((0.06 * W, ys), ln, font=_esf(0.036 * H), fill=(58, 48, 36, 255))
+                ys += 0.052 * H
+            ev["_c"] = pg
+        lay = ev["_c"].copy()
+        ph = ImageOps.colorize(ImageOps.grayscale(fr).resize((int(0.34 * W), int(0.34 * W * 0.6)), Image.BILINEAR), (30, 20, 10), (240, 225, 190)).convert("RGBA")
+        card = _torn(ph.width + 24, ph.height + 24, (248, 242, 228), seed=4, amp=6)
+        card.paste(ph, (12, 12))
+        lay.alpha_composite(_shadow(card.rotate(2.5, resample=Image.BICUBIC, expand=True), off=(6, 8), blur=8, alpha=120), (int(0.60 * W), int(0.16 * H)))
+        al = a_in * (1 - a_out)
+        return Image.blend(fr, lay.convert("RGB"), al)
+
+
+# ---------------------------------------------------------------- 20 text_page
+@edit_system("text_page", 30, "camera",
+             "RARELY, when a spoken sentence has a LONG QUOTE or written text of more than 14 words (inside quotes, or with लिखा था / है); ~5.6 s; at least ES_TEXT_PAGE_GAP s (60) apart; at most ES_TEXT_PAGE_MAX (2); it takes the whole screen so caption_strip is skipped for that sentence",
+             "The picture is replaced by a dark page: an orange 'SOURCE' label, the quoted text in big white letters on the left with a yellow highlighter sweeping a phrase, and the current picture in a rounded panel on the right.",
+             "reference video c43090fe, 126-134 s and 458-466 s (dark page with orange 'SOURCE' label and big white text)")
+class _TextPage:
+    sample = [(10.0, 16.0, "डायरी में लिखा था “मैं हर रात उस खिड़की के पास किसी की परछाई देखती हूँ जो मुझे बुलाती है और मैं डर जाती हूँ”")]
+    Q = re.compile(r"[“\"]([^”\"]{30,200})[”\"]")
+    L = _rx(r"लिखा (?:है|था|गया)|written")
+
+    @staticmethod
+    def plan(ctx):
+        def m(tx):
+            q = _TextPage.Q.search(str(tx))
+            body = q.group(1) if q else (str(tx) if _has(_TextPage.L, tx) else None)
+            if body and len(body.split()) > 14:
+                return {"body": _clip(body, 190)}
+        evs = _plan_hits("text_page", ctx, "full", m, 5.6, 60, 2, first=10.0)
+        for e in evs:
+            _why(e, e["text"], "long quote")
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _smooth01(u / 0.5) * (1 - _smooth01((u - (D - 0.5)) / 0.5))
+        fr = fr.convert("RGB")
+        if "_c" not in ev:
+            bg = Image.new("RGBA", (W, H), (14, 14, 18, 255))
+            d = ImageDraw.Draw(bg)
+            d.rectangle((0.05 * W, 0.12 * H, 0.05 * W + d.textlength("SOURCE", font=_esf(0.030 * H)) + 24, 0.12 * H + 0.046 * H), fill=(240, 150, 20, 255))
+            d.text((0.05 * W + 12, 0.12 * H + 0.023 * H), "SOURCE", font=_esf(0.030 * H), fill=(20, 14, 6, 255), anchor="lm")
+            f = _esf(0.050 * H)
+            lines = _wrap(ev["body"], f, 0.52 * W)[:6]
+            ys, rects = 0.22 * H, []
+            for ln in lines:
+                d.text((0.05 * W, ys), ln, font=f, fill=(255, 255, 255, 255))
+                rects.append((0.05 * W, ys + 0.004 * H, 0.05 * W + d.textlength(ln, font=f), ys + 0.066 * H))
+                ys += 0.088 * H
+            ev["_c"] = (bg, rects)
+        bg, rects = ev["_c"]
+        lay = bg.copy()
+        hl = Image.new("RGBA", lay.size, (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hl)
+        sel = rects[1:3]
+        hp = _smooth01((u - 1.0) / 2.0) * sum(r[2] - r[0] for r in sel)
+        for r in sel:
+            tk = max(0.0, min(r[2] - r[0], hp))
+            hp -= r[2] - r[0]
+            if tk > 0:
+                hd.rectangle((r[0] - 4, r[1], r[0] + tk, r[3]), fill=(250, 214, 20, 120))
+        lay.alpha_composite(hl)
+        pw, ph = int(0.34 * W), int(0.34 * W * 0.9)
+        pic = fr.resize((pw, ph), Image.BILINEAR).convert("RGBA")
+        mk = Image.new("L", (pw, ph), 0)
+        ImageDraw.Draw(mk).rounded_rectangle((0, 0, pw - 1, ph - 1), 22, fill=255)
+        lay.paste(pic, (int(0.62 * W), int(0.22 * H)), mk)
+        return Image.blend(fr, lay.convert("RGB"), a)
+
+
+# ---------------------------------------------------------------- 22 dust
+_DUST = {}
+
+
+@edit_system("dust", 42, "colour",
+             "the whole video (ES_DUST=0 removes it); about ES_DUST_COUNT (60) specks",
+             "Tiny warm-white specks float slowly upwards over the whole picture and twinkle, like dust in the light.",
+             "reference video c43090fe (floating dust specks in the warm scenes)")
+class _Dust:
+    sample = [(0.0, 3.0, "कहानी")]
+
+    @staticmethod
+    def plan(ctx):
+        return [{"t0": 0.0, "t1": ctx["dur"] + 1.0}]
+
+    @staticmethod
+    def draw(fr, t, ev):
+        if "p" not in _DUST:
+            rr = random.Random(77)
+            n = int(_envf("dust", "COUNT", 60))
+            _DUST["p"] = [(rr.random(), rr.random(), rr.uniform(0.012, 0.035), rr.uniform(-0.01, 0.012), rr.uniform(1.2, 3.4), rr.random() * 6.28, rr.uniform(0.6, 1.8)) for _ in range(n)]
+        lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(lay)
+        for (x0, y0, vy, vx, sz, ph, tw) in _DUST["p"]:
+            x = ((x0 + vx * t) % 1.0) * W
+            y = ((y0 - vy * t) % 1.0) * H
+            a = int(40 + 110 * (0.5 + 0.5 * math.sin(t * tw + ph)))
+            d.ellipse((x - sz, y - sz, x + sz, y + sz), fill=(255, 238, 205, a))
+        return Image.alpha_composite(fr.convert("RGBA"), lay).convert("RGB")
+
+
+# ---------------------------------------------------------------- source_card looks 3 (blue box)
+def _blue_box(fr, u, D, ev):
+    if "_b" not in ev:
+        bw = int(0.44 * W)
+        f1, f2 = _esf(0.030 * H), _esf(0.0255 * H)
+        lines = _wrap(ev["text"], f2, bw * 0.90)[:4]
+        lh = int(0.036 * H)
+        hh = int(0.058 * H)
+        bh = hh + lh * len(lines) + 24
+        base = Image.new("RGBA", (bw, bh), (8, 8, 18, 238))
+        d = ImageDraw.Draw(base)
+        d.rectangle((0, 0, bw, hh), fill=(30, 48, 225, 255))
+        d.text((16, hh / 2), "Source: " + _SRC_TITLE.get(ev["kind"], "Report"), font=f1, fill=(255, 255, 255, 255), anchor="lm")
+        tw_ = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        tk_ = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        wd_, kd_ = ImageDraw.Draw(tw_), ImageDraw.Draw(tk_)
+        ys, rects = hh + 14, []
+        for ln in lines:
+            wd_.text((16, ys), ln, font=f2, fill=(255, 255, 255, 255))
+            kd_.text((16, ys), ln, font=f2, fill=(10, 10, 10, 255))
+            rects.append((16, ys, 16 + wd_.textlength(ln, font=f2), ys + lh * 0.95))
+            ys += lh
+        ev["_b"] = (base, tw_, tk_, rects)
+    base, tw_, tk_, rects = ev["_b"]
+    lay = base.copy()
+    ym = Image.new("L", lay.size, 0)
+    yd = ImageDraw.Draw(ym)
+    sel = rects[1:3] or rects[:1]
+    hp = _smooth01((u - 0.9) / 1.8) * sum(r[2] - r[0] for r in sel)
+    for r in sel:
+        tk = max(0.0, min(r[2] - r[0], hp))
+        hp -= r[2] - r[0]
+        if tk > 0:
+            yd.rectangle((r[0] - 3, r[1], r[0] + tk, r[3]), fill=255)
+    lay.paste(Image.new("RGBA", lay.size, (252, 224, 30, 255)), (0, 0), ym)
+    lay.alpha_composite(tw_)
+    lay.paste(tk_, (0, 0), ImageChops.multiply(ym, tk_.split()[3]))
+    lay2 = _shadow(lay, off=(5, 7), blur=8, alpha=140)
+    e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.45)) / 0.45)
+    x = W + 10 - (lay2.width + 0.02 * W + 10) * e_in + e_out * (lay2.width + 60)
+    return _put(fr, lay2, x, H - lay2.height - 0.04 * H)
+
+
+# ---------------------------------------------------------------- THE DIRECTOR
+_FULL_SYS = {"desk_collage", "newspaper_headline", "map_route", "document_highlight", "source_page", "text_page"}
+_CALL_PRIO = {"map_route": 9, "source_card": 8, "document_highlight": 8, "caption_strip": 7, "person_badge": 7, "compare_split": 6, "time_span": 6, "speech_bubble": 5,
+              "impact_text": 5, "quote_big": 6, "double_exposure": 3, "zoom_circle": 4, "location_title": 10}
+
+
+def es_director(plans, ctx):
+    """The rules that decide WHICH overlay may appear WHEN (so the video never turns into a fireworks show):
+    1. at most ES_DIRECTOR_FULL_GAP s (default 20) between two full-screen overlays (desk, newspaper, map, page ...), none in the first 6 s and none in the last 5 s;
+    2. the opening place title (location_title) has the screen to itself; a callout (card, bubble, badge, big words ...) needs ES_DIRECTOR_CALL_GAP s (default 4) of quiet after the previous one;
+    3. at most ES_DIRECTOR_MAX_PER_MIN (default 5) callouts inside any 60 s window - the ones with the lowest priority go first;
+    4. year_slider, name_tag, colour_mood, horror_fx, and dust are never limited (they are part of the look, not a call-out).
+    Every kept overlay writes the reason into the log / overlay_plan.txt."""
+    full_gap, call_gap = _envf("director", "FULL_GAP", 20), _envf("director", "CALL_GAP", 4)
+    per_min = int(_envf("director", "MAX_PER_MIN", 5))
+    dur = ctx["dur"]
+    fulls, calls = [], []
+    for sd, evs in plans:
+        for e in evs:
+            if sd["name"] in _FULL_SYS:
+                fulls.append((sd["name"], e, evs))
+            elif sd["name"] in _CALL_PRIO:
+                calls.append((sd["name"], e, evs))
+    drop = []
+    last = -1e9
+    for n, e, evs in sorted(fulls, key=lambda x: x[1]["t0"]):
+        if e["t0"] < 6.0 or e["t1"] > dur - 5.0 or e["t0"] - last < full_gap:
+            drop.append((e, evs))
+        else:
+            last = e["t1"]
+    keep = []
+    loc_end = max([e["t1"] for n, e, evs in calls if n == "location_title"] or [0.0])
+    for n, e, evs in sorted(calls, key=lambda x: (-_CALL_PRIO[x[0]], x[1]["t0"])):
+        if n != "location_title" and e["t0"] < loc_end:  # the opening title has the screen to itself
+            drop.append((e, evs))
+            continue
+        if n == "location_title":
+            e["_sys"] = n
+            keep.append(e)
+            continue
+        near = [k for k in keep if abs(k["t0"] - e["t0"]) < 30.0 and k.get("_sys") != "location_title"]
+        spaced = all(e["t0"] >= k["t1"] + call_gap or e["t1"] + call_gap <= k["t0"] for k in keep if k.get("_sys") != "location_title")
+        if len(near) >= per_min or not spaced:
+            drop.append((e, evs))
+        else:
+            e["_sys"] = n
+            keep.append(e)
+    for e, evs in drop:
+        if e in evs:
+            evs.remove(e)
+    lines = ["OVERLAY PLAN (which overlay, when, why)"]
+    rows = []
+    for sd, evs in plans:
+        for e in evs:
+            if sd["name"] in ("colour_mood", "horror_fx", "dust"):
+                continue
+            rows.append((e["t0"], sd["name"], e["t1"], e.get("why") or (e.get("label") and "date «" + str(e["label"]) + "»") or (e.get("lines") and "name «" + " ".join(e["lines"]) + "» spoken") or e.get("text", "")[:60]))
+    for t0, n, t1, why in sorted(rows):
+        lines.append(f"{t0:6.1f}-{t1:6.1f}s  {n:<20} {why}")
+    if drop:
+        lines.append(f"({len(drop)} overlays dropped by the director rules)")
+    try:
+        (WORK / "overlay_plan.txt").write_text("\n".join(lines), encoding="utf-8")
+    except Exception:  # noqa
+        pass
+    log(f"director: {len(rows)} overlays kept, {len(drop)} dropped (see overlay_plan.txt)")
+    for ln in lines[:60]:
+        log("  " + ln)
+    return plans
+
+
 FLAT_ONLY = (os.environ.get("FLAT_ONLY") or "1") not in ("0", "off", "false", "no")  # 1 = only the flat scroll (no 3D glide, no frame zoom)
 
 
@@ -5538,9 +7793,10 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     import bisect
     np = _np()
     tdir.mkdir(parents=True, exist_ok=True)
-    segs, T = [], 0.0
+    segs, T, sents_es = [], 0.0, []
     for sc in scenes:
         for sh, s0, s1 in _shot_slots(sc):
+            sents_es.append((T + s0, T + s1, str(sh.get("text_hi") or ""), {l_.get("name"): l_.get("slot", 0.0) for l_ in (sh.get("char_layers") or []) if l_.get("name")}))
             img = sh.get("image")  # (a stock clip is shown by its first picture in this mode)
             if segs and (not img or str(img) == segs[-1]["img"]):
                 segs[-1]["t1"] = T + s1
@@ -5612,11 +7868,17 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
     if FLAT_ONLY:  # no 3D glide and no zoom through a frame: only the flat scroll over one sheet, in every direction
         btype, kinds_eff, portals_eff = ["fglide"] * (n - 1), {}, {}
         flat_k = [True] * n
+        _sdw = next((x for x in EDIT_SYSTEMS if x["name"] == "picture_wipe"), None)
+        if _sdw is not None and es_enabled(_sdw) and n > 4:
+            _wr, _every, _b = random.Random(11), max(2, int(os.environ.get("ES_PICTURE_WIPE_EVERY") or 4)), 2
+            while _b < n - 2:
+                btype[_b] = "wipe"
+                _b += _every + _wr.randint(0, 2)
     seeds = [rnd.randint(0, 10 ** 6) for _ in range(max(0, n - 1))]
     h = []
     for k, bt in enumerate(tb):  # half length of the change: a little different every time, never more than a third of the shorter neighbouring sentence
         lo, hi = (tb[k - 1] if k else 0.0), (tb[k + 1] if k + 1 < len(tb) else T)
-        base = SCROLL_SEC if btype[k] in ("glide", "fglide") else TRANSITION_SEC
+        base = SCROLL_SEC if btype[k] in ("glide", "fglide") else (0.8 if btype[k] == "wipe" else TRANSITION_SEC)
         h.append(max(0.05, min(base / 2 * rnd.uniform(0.85, 1.15), 0.33 * min(bt - lo, hi - bt))))
     a = [0.0] + [tb[k] + h[k] for k in range(n - 1)]  # when the camera arrives at picture k
     d_ = [tb[k] - h[k] for k in range(n - 1)] + [T]   # when it leaves picture k
@@ -5655,6 +7917,7 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             ov_plan.append((bnd, tb[bnd] + h[bnd], (tb[bnd + 1] + h[bnd + 1]) if bnd + 1 < n - 1 else T))
     N = int(round(T * FPS))
     CH_ = 240  # the video is rendered in pieces of 8 seconds, several at the same time
+    es_plans = es_plan({"sents": sents_es, "dur": T, "rnd": rnd, "names": [{"en": c_.get("name"), "hi": c_.get("name_hi")} for c_ in (CAST.get("chars") or {}).values()]})  # the edit systems (year slider ...): decided once from the script
     layers = {}  # the cut-out characters of every picture: where they stand in the world (3D surface and flat sheet) and where they stand on the screen when the camera rests on their picture
     fxs, fys = W / (0.84 * _PW), H / (0.84 * _PHS)  # flat view: world pixels -> screen pixels
     for j, sg in enumerate(segs):
@@ -5857,6 +8120,10 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
             return [x for x in (k - 1, k, k + 1, k + 2) if 0 <= x < n]
 
         def frames():
+            for i, fr in enumerate(frames0(), c * CH_):
+                yield es_apply(es_plans, fr, (i + 0.5) / FPS)
+
+        def frames0():
             for i in range(c * CH_, min(N, (c + 1) * CH_)):
                 t = (i + 0.5) / FPS
                 bi = bisect.bisect_left(tb, t)
@@ -5865,6 +8132,12 @@ def build_video_scroll(scenes, tdir, mixed=False, pattern=None):
                     cv, cx0, cy0 = fcanvas_for(bisect.bisect_right(tb, t))
                     ux, uy = pos_glide(b, t)
                     yield add_chars(_flat_frame(cv, cx0, cy0, ux * kx_, uy * ky_), around(bisect.bisect_right(tb, t)), (ux, uy), True, t)
+                elif b is not None and btype[b] == "wipe":
+                    p = min(max((t - (tb[b] - h[b])) / (2 * h[b]), 0.0), 1.0)
+                    pa, pb = pos_rest(b, t), pos_rest(b + 1, t)
+                    A = add_chars(fview(b, pa), around(b), pa, True, t)
+                    B = add_chars(fview(b + 1, pb), around(b + 1), pb, True, t)
+                    yield _wipe_frame(A, B, p, 1 if b % 2 == 0 else -1, 3 + b % 3, ("post", "curl", "paper")[(b // 2) % 3])
                 elif b is not None and btype[b] == "glide":
                     cv, cx0, cy0 = canvas_for(bisect.bisect_right(tb, t))
                     ux, uy = pos_glide(b, t)
@@ -5911,6 +8184,8 @@ if __name__ == "__main__":
     try:
         if "--selftest" in sys.argv:
             selftest()
+        elif "--systems" in sys.argv:
+            print(es_catalog())
         elif "--check" in sys.argv:
             sys.exit(0 if check() else 1)
         elif "--voices" in sys.argv:
