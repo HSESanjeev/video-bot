@@ -55,3 +55,13 @@ To add a new overlay later: add it with @edit_system, give it plan/draw/sample, 
 
 | 58 | quote_big | dramatic short quote (death / days count) -> huge white caps on the free side of the picture, numbers in orange; other quotes stay speech_bubble |
 | 56 | double_exposure | past life / soul / possession words -> a ghostly mirrored second face fades in over the picture (teal, screen blend) |
+| 57 | selective_colour | feeling words (रोई, घबरा, सहम, हैरान ...) -> picture goes black-and-white, only the person stays in colour |
+| 58 | red_poster | violent / horror words -> posterised black-and-white subject with a deep red glow behind |
+| 59 | circle_gallery | "पहले ... अब नहीं", "कभी नहीं" -> three round photos with glowing red X on a darkened right side |
+| 56 | newspaper_collage | study / research / book words -> old-newspaper collage: torn page with Source heading + highlighter and a tilted photo |
+| 61 | halftone_vignette | memory / dream words -> halftone dots, melted blurred edges, faded warm colour |
+| 60 | speech_bubble | every 2nd bubble is the big hand-drawn one (broken outline) |
+| 60 | source_card | 7 looks now: + tall tilted note on the right, cream torn strip along the bottom, orange bar on the left |
+
+Picture realism: all AI pictures get the "real smartphone photo" prompt and, after generation, a phone-camera finish (sensor grain, mild oversharpening, tiny vignette, JPEG softness) - PHONE_LOOK=0 turns the finish off.
+Character cut-outs are bigger now: sizes tiny 0.62 / small 0.68 / medium 0.76 / large 0.84 / huge 0.90 of the screen height (CHAR_HEIGHT default 0.76).

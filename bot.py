@@ -171,9 +171,10 @@ TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 
-STYLE_PHOTO = ("cinematic film still, photorealistic, dramatic moody lighting, rich contrast, shallow depth of field, "
-               "35mm lens, highly detailed, high quality documentary look, one clear main subject, "
-               "no text, no letters, no watermark, no logo, no real person's face")
+REAL_LOOK = ("a real unedited photograph taken with a smartphone camera, candid, natural available light, ordinary real-life colours, "
+             "real skin texture with pores and small blemishes, real fabric creases, slightly imperfect framing, mild sensor noise, "
+             "NOT a studio shot, NOT cinematic colour grading, NOT airbrushed or plastic skin, NOT an illustration, NOT 3D render, NOT AI art")
+STYLE_PHOTO = (REAL_LOOK + ", one clear main subject, no text, no letters, no watermark, no logo, no real person's face")
 
 
 STYLE_CARD = ("vibrant detailed digital illustration, one clear centered subject, clean simple soft-colored background, "
@@ -556,7 +557,7 @@ Return ONLY JSON: {{"shots":[{{"id":"S0.1","query_en":"","entity_en":"","prompt_
             sh = scenes[i]["shots"][k]
             q_, pr_ = clean_short(c.get("query_en"), 50), clean_short(c.get("prompt_en"), 300)
             if q_ or pr_:
-                sh["prompt_en"] = pr_ or ("a realistic cinematic photo of " + q_)
+                sh["prompt_en"] = pr_ or ("a real smartphone photo of " + q_)
                 sh["query_en"], sh["entity_en"] = q_, clean_short(c.get("entity_en"), 70)
                 ce = clean_short(c.get("clip_en"), 40)
                 if ce and ce.isascii():
@@ -1207,7 +1208,7 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT
 
 VISUAL PLAN: the picture must match the exact words being spoken at that moment, and nothing else is drawn on the video (no text, labels, maps or effects).
 Every scene has "shots": split the scene narration into 2-5 consecutive shots ("text_hi" = a phrase of the narration, together EXACTLY the scene narration, in order). Each shot is the ONE real picture shown while that phrase is spoken.
-- Every shot has "prompt_en": a realistic cinematic description of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
+- Every shot has "prompt_en": a description, as of a real candid smartphone photo (natural light, ordinary real look, not cinematic), of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
   Keep the picture SIMPLE so the body shapes come out right: one or two subjects, a clear natural pose seen from the side or the front, limbs not tangled or hidden behind each other, no crowds of overlapping bodies, hands not the main subject. A person is always a normal human body (two arms, two legs); an animal always has its own animal body; NEVER put a person and an animal in the same picture as one body, and never write a half-human half-animal creature.
 - "query_en": 1-3 plain English words for a REAL stock photo of that exact thing; "" if it cannot be photographed. "entity_en": the exact English Wikipedia title of a specific named place / animal / thing; "" otherwise.
 - Only when the phrase describes something that MOVES or is being DONE (walking, running, flying, flowing water, fire): "motion": true and "clip_en" = subject + the exact action in English (e.g. "lion running"). At most one shot in four.
@@ -2534,7 +2535,7 @@ def gen_image(prompt, out, kind="photo", fallback_query="", query="", entity="",
         if kind == "photo":
             real.append(("pexels-real", lambda: pexels_photo(rq, out, size)))
         chain = real + chain
-    chain.append(("local-sd", lambda: img_local_sd(prompt.split(", no text")[0] + ", " + {"photo": "cinematic film still, photorealistic, dramatic lighting, highly detailed",
+    chain.append(("local-sd", lambda: img_local_sd(prompt.split(", no text")[0] + ", " + {"photo": "a real smartphone photo, natural light, real skin texture",
                                                   "thumb": "ultra dramatic hero shot, vivid, highly detailed", "card": "polished digital illustration, vibrant",
                                                   "obj": "single isolated object on a plain white background, studio photo"}[kind], out, size, kind)))
     if ALLOW_POLLI:
@@ -2550,6 +2551,8 @@ def gen_image(prompt, out, kind="photo", fallback_query="", query="", entity="",
                 if name in ("wikimedia", "pexels-real") and kind == "photo" and not verify_image(out, subj):
                     Path(out).unlink(missing_ok=True)
                     continue
+                if kind == "photo" and name in ("cloudflare", "local-sd", "pollinations"):
+                    phone_look(out)
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -3899,8 +3902,7 @@ CAST_REF_USE = os.environ.get("CAST_REF_USE", "1") != "0"
 
 ANATOMY = ("anatomically correct, natural body proportions, every person has exactly one head, two arms and two legs, hands with five fingers, joints bending only the natural way, "
            "animals have their own correct anatomy (four legs, no human legs or arms), never a mix of human and animal, no extra or merged limbs, simple clear natural pose")
-CAST_SUFFIX = ("photorealistic cinematic film still, natural real human faces and skin, shallow depth of field, 35mm lens, moody natural light, "
-               "highly detailed, no text, no letters, no watermark, no logo, " + ANATOMY)
+CAST_SUFFIX = (REAL_LOOK + ", natural real human faces, no text, no letters, no watermark, no logo, " + ANATOMY)
 
 
 CAST_FRAMING = ("close-up", "medium", "wide", "over-the-shoulder", "low-angle", "detail")
@@ -4037,7 +4039,7 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
         im.save(buf, "JPEG", quality=88)
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
     parts.append({"text": "The reference photos show the people of this story. Keep each person's face, hair, skin tone and build EXACTLY the same as in their reference photo. "
-                          "Create a NEW 16:9 photorealistic cinematic picture of this moment: " + prompt + " No text or letters in the picture."})
+                          "Create a NEW 16:9 picture of this moment that looks like a real unedited smartphone photo (natural light, real skin texture, not cinematic, not illustrated): " + prompt + " No text or letters in the picture."})
     for model in GEMINI_IMG_MODELS:
         for with_ratio in (True, False):
             gc = {"responseModalities": ["IMAGE"]}
@@ -4075,7 +4077,37 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
     return False
 
 
-def gen_image_cast(prompt, out, refs=(), suffix=None):
+PHONE_LOOK = os.environ.get("PHONE_LOOK", "1") != "0"  # AI pictures get the look of a photo taken with a mobile phone (grain, a little oversharpening, JPEG softness, tiny vignette)
+
+
+def phone_look(path, seed=0):
+    """Make an AI picture look like a real phone snapshot: sensor noise (more in the shadows), slight phone oversharpening, tiny lens vignette, mild highlight clipping, JPEG round trip."""
+    if not PHONE_LOOK:
+        return
+    try:
+        np = _np()
+        im = Image.open(path).convert("RGB")
+        a = np.asarray(im, np.float32)
+        r = np.random.RandomState(seed or (int(a.mean() * 1000) % 99991))
+        lum = a.mean(axis=2, keepdims=True) / 255.0
+        a = a + r.randn(*a.shape[:2], 1).astype(np.float32) * (3.2 + 4.5 * (1 - lum)) + r.randn(*a.shape).astype(np.float32) * 1.4
+        h, w = a.shape[:2]
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        d = ((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2
+        a = a * (1.0 - 0.10 * np.clip(d - 0.35, 0, 1))[..., None]
+        a = np.where(a > 235, 235 + (a - 235) * 0.55, a)
+        im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).filter(ImageFilter.UnsharpMask(radius=1.3, percent=55, threshold=2))
+        im = ImageEnhance.Color(im).enhance(0.94)
+        import io
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=84)
+        buf.seek(0)
+        Image.open(buf).convert("RGB").save(path)
+    except Exception as e:  # noqa
+        log(f"  phone look skipped: {type(e).__name__}")
+
+
+def gen_image_cast(prompt, out, refs=(), suffix=None, phone=None):
     """AI only (never a stock photo of a stranger): Gemini with reference portraits -> Cloudflare Flux -> local SD-Turbo."""
     size = (1920, 1080)
     full = f"{prompt}, {suffix or CAST_SUFFIX}"
@@ -4083,10 +4115,12 @@ def gen_image_cast(prompt, out, refs=(), suffix=None):
     if refs:
         chain.append(("gemini-ref", lambda: img_gemini_ref(prompt, out, list(refs), size)))
     chain.append(("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))))
-    chain.append(("local-sd", lambda: img_local_sd(prompt + ", cinematic film still, photorealistic", out, size, "photo")))
+    chain.append(("local-sd", lambda: img_local_sd(prompt + ", a real smartphone photo, natural light, real skin texture", out, size, "photo")))
     for name, fn in chain:
         try:
             if fn() and Path(out).exists():
+                if (phone if phone is not None else suffix is None):
+                    phone_look(out)
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -4115,7 +4149,7 @@ def cast_refs(scenes, imgdir):
 
 CHAR_LAYER = os.environ.get("CHAR_LAYER", "1") != "0"  # 1 = the people of the story are CUT-OUT characters (from a green-screen character sheet) that glide in over an EMPTY background picture; 0 = people inside the pictures
 CHAR_MAX = int(os.environ.get("CHAR_MAX", "3"))  # how many main characters get a character sheet
-CHAR_H = float(os.environ.get("CHAR_HEIGHT") or "0.66")  # height of a character, as part of the screen height
+CHAR_H = float(os.environ.get("CHAR_HEIGHT") or "0.76")  # height of a character, as part of the screen height
 CHAR_GLOW = float(os.environ.get("CHAR_GLOW") or "1")  # soft warm glow behind the cut-out characters (0 = none)
 CHAR_PARALLAX = float(os.environ.get("CHAR_PARALLAX") or "1.3")  # the character layer moves this much faster than the background while it glides in / out
 CHAR_SHEETS = max(1, min(2, int(os.environ.get("CHAR_SHEETS") or "2")))  # 2 sheets per main character = 10 poses; 1 = 5 poses
@@ -4132,8 +4166,8 @@ POSE_SHEETS = [  # (pose id, how it is drawn) - ONE ROW of five figures, in exac
      ("attack", "attacking or fighting, striking forward, side view, facing RIGHT")],
 ]
 POSE_NAMES = [p for sh_ in POSE_SHEETS for p, _ in sh_]
-SIZES = {"tiny": 0.40, "small": 0.50, "medium": 0.62, "large": 0.76, "huge": 0.90}  # height of the character as a part of the screen height
-DEPTHS = {"near": (1.0, 0.0), "mid": (0.94, -0.03), "far": (0.86, -0.06)}  # (size factor, feet higher on the screen by this part of the height)
+SIZES = {"tiny": 0.62, "small": 0.68, "medium": 0.76, "large": 0.84, "huge": 0.90}  # height of the character as a part of the screen height
+DEPTHS = {"near": (1.0, 0.0), "mid": (0.97, -0.02), "far": (0.93, -0.04)}  # (size factor, feet higher on the screen by this part of the height)
 MOVES = ("stay", "walk_across", "run_across", "jump_across", "approach", "retreat", "fall", "lunge")
 POSE_FALLBACK = {"walk": ["stand"], "run": ["walk", "stand"], "crouch": ["sit", "stand"], "jump": ["run", "stand"], "sit": ["crouch", "stand"], "lie": ["sit", "crouch", "stand"],
                  "afraid": ["crouch", "stand"], "point": ["stand"], "attack": ["run", "stand"], "stand": ["walk", "point", "afraid"]}
@@ -4151,7 +4185,7 @@ def sheet_prompt_suffix(sheet_no):
     order = "; ".join(f"{k + 1}) {d}" for k, (_, d) in enumerate(POSE_SHEETS[sheet_no]))
     return (f"CHARACTER SHEET on a perfectly flat, solid, pure chroma-key green (#00FF00) background filling the whole picture: the SAME character drawn FIVE times in ONE row, left to right, in exactly this order: {order}. "
             "Each figure is complete (the whole body from head to feet), about the same size, with clear empty green space between the figures so that none touches another, "
-            "flat even studio light, leave a clear empty green margin above every head and below every foot (nothing touches the picture edge), no floor, no cast shadow, no props, no other objects, NO green on the character, no text, no letters, photorealistic, sharp, highly detailed, " + ANATOMY)
+            "flat even studio light, leave a clear empty green margin above every head and below every foot (nothing touches the picture edge), no floor, no cast shadow, no props, no other objects, NO green on the character, no text, no letters, a real photograph taken on a smartphone, real skin texture, sharp, " + ANATOMY)
 
 
 def chroma_cutouts(sheet, outdir, prefix, max_n=5):
@@ -4353,7 +4387,7 @@ def make_visuals(scenes, imgdir):
                 except Exception as e:  # noqa
                     log("stock clip failed:", type(e).__name__, str(e)[:100])
             if sh.get("motion") and sh.get("clip_en") and not sh["prompt_en"].strip():
-                sh["prompt_en"] = "a realistic cinematic photo of " + sh["clip_en"]  # no clip found: a picture of the same subject
+                sh["prompt_en"] = "a real smartphone photo of " + sh["clip_en"]  # no clip found: a picture of the same subject
                 sh["query_en"] = sh.get("query_en") or sh["clip_en"].split()[0]
             if not sh["prompt_en"].strip() and prev_img:
                 sh["image"] = prev_img  # nothing new to show: the same picture stays
@@ -6203,7 +6237,7 @@ class _SourceCard:
                     return {"kind": kind, "text": _clip(text, 150)}
         evs = _plan_hits("source_card", ctx, "bottom", m, 5.5, 20, 6)
         for i, e in enumerate(evs):
-            e["var"] = i % 4  # 0 two torn pieces bottom-left, 1 tilted note top-right with yellow highlighter, 2 orange label + white text on a dark fade, 3 blue box
+            e["var"] = i % 7  # 0 two torn pieces bottom-left, 1 tilted note top-right with yellow highlighter, 2 orange label + white text on a dark fade, 3 blue box, 4 tall tilted note on the right, 5 cream torn strip along the bottom, 6 orange bar on the left
         return evs
 
     @staticmethod
@@ -6215,6 +6249,12 @@ class _SourceCard:
             return _SourceCard._orange(fr, u, D, ev)
         if ev.get("var") == 3:
             return _blue_box(fr, u, D, ev)
+        if ev.get("var") == 4:
+            return _SourceCard._tall(fr, u, D, ev)
+        if ev.get("var") == 5:
+            return _SourceCard._cream(fr, u, D, ev)
+        if ev.get("var") == 6:
+            return _SourceCard._bar(fr, u, D, ev)
         if "_c" not in ev:
             cw = int(0.54 * W)
             fb, fs = _esf(0.036 * H), _esf(0.031 * H)
@@ -6287,6 +6327,98 @@ class _SourceCard:
         return _put(fr, lay, x, 0.06 * H)
 
     @staticmethod
+    def _tall(fr, u, D, ev):
+        if "_t" not in ev:
+            nw, nh = int(0.30 * W), int(0.86 * H)
+            pg = _torn(nw, nh, (249, 248, 245), seed=int(ev["t0"]) % 40 + 5, amp=7)
+            d = ImageDraw.Draw(pg)
+            f0, f1, f2 = _esf(0.034 * H), _esf(0.036 * H), _esf(0.0285 * H)
+            d.text((nw * 0.5, nh * 0.06), "Source: " + _SRC_TITLE.get(ev["kind"], "Report"), font=f0, fill=(25, 25, 27, 255), anchor="mt")
+            y, rects = nh * 0.06 + 0.055 * H, []
+            for ln in _wrap(" ".join(ev["text"].split()[:7]), f1, nw * 0.88)[:3]:
+                d.text((nw * 0.06, y), ln, font=f1, fill=(15, 15, 17, 255))
+                y += 0.047 * H
+            for ln in _wrap(" ".join(ev["text"].split()[7:]) + " " + (ev.get("after") or "") or ev["text"], f2, nw * 0.88)[:14]:
+                d.text((nw * 0.06, y), ln, font=f2, fill=(30, 30, 32, 255))
+                rects.append((nw * 0.06, y + 0.034 * H, nw * 0.06 + d.textlength(ln, font=f2), y + 0.034 * H))
+                y += 0.038 * H
+            ev["_t"] = (pg, rects)
+        pg, rects = ev["_t"]
+        lay = pg.copy()
+        d = ImageDraw.Draw(lay)
+        hp = _smooth01((u - 0.9) / 1.8) * sum(r[2] - r[0] for r in rects[:3])
+        for r in rects[:3]:
+            tk = max(0.0, min(r[2] - r[0], hp))
+            hp -= r[2] - r[0]
+            if tk > 0:
+                d.line((r[0], r[1], r[0] + tk, r[1]), fill=(205, 30, 36, 255), width=3)
+        lay = _shadow(lay.rotate(-3.0, resample=Image.BICUBIC, expand=True), off=(6, 9), blur=9, alpha=140)
+        e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.45)) / 0.45)
+        x = W + 10 - (lay.width - 0.02 * W + 10) * e_in + e_out * (lay.width + 60)
+        return _put(fr, lay, x, 0.10 * H)
+
+    @staticmethod
+    def _cream(fr, u, D, ev):
+        if "_k" not in ev:
+            cw, ch = int(0.88 * W), int(0.27 * H)
+            pg = _torn(cw, ch, (250, 244, 238), seed=int(ev["t0"]) % 40 + 9, amp=7)
+            d = ImageDraw.Draw(pg)
+            fb, fs = _sf(0.030 * H, ev["text"]), _sf(0.0265 * H, ev["text"], False)
+            d.text((cw * 0.03, ch * 0.13), "SOURCE: " + _SRC_TITLE.get(ev["kind"], "Report").upper(), font=fb, fill=(25, 25, 27, 255), anchor="lm")
+            d.text((cw * 0.03, ch * 0.30), " ".join(ev["text"].split()[:7]).upper(), font=_sf(0.028 * H, ev["text"]), fill=(30, 30, 32, 255), anchor="lm")
+            y, rects = ch * 0.43, []
+            for ln in _wrap(" ".join(ev["text"].split()[7:]) or ev["text"], fs, cw * 0.93)[:3]:
+                d.text((cw * 0.03, y), ln, font=fs, fill=(40, 40, 42, 255))
+                rects.append((cw * 0.03, y, cw * 0.03 + d.textlength(ln, font=fs), y + 0.034 * H))
+                y += 0.037 * H
+            ev["_k"] = (pg, rects)
+        pg, rects = ev["_k"]
+        lay = pg.copy()
+        hl = Image.new("RGBA", lay.size, (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hl)
+        hp = _smooth01((u - 0.9) / 1.8) * sum(r[2] - r[0] for r in rects[:2])
+        for r in rects[:2]:
+            tk = max(0.0, min(r[2] - r[0], hp))
+            hp -= r[2] - r[0]
+            if tk > 0:
+                hd.rectangle((r[0] - 4, r[1], r[0] + tk, r[3]), fill=(232, 150, 130, 120))
+        lay.alpha_composite(hl)
+        lay = _shadow(lay, off=(4, 7), blur=8, alpha=130)
+        e_in, e_out = _smooth01(u / 0.5), _smooth01((u - (D - 0.45)) / 0.45)
+        y = H + 10 - (lay.height + 10 - 0.02 * H) * e_in + e_out * (lay.height + 40)
+        return _put(fr, lay, 0.04 * W, y)
+
+    @staticmethod
+    def _bar(fr, u, D, ev):
+        np = _np()
+        a = _smooth01(u / 0.45) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
+        if a <= 0.01:
+            return fr
+        fr = fr.convert("RGB")
+        ph = int(0.38 * H)
+        g = (np.linspace(0, 1, ph, dtype=np.float32) ** 1.3 * 0.7 * a)[:, None, None]
+        arr = np.asarray(fr, dtype=np.float32).copy()
+        arr[H - ph:] *= (1 - g)
+        fr = Image.fromarray(arr.astype("uint8"))
+        if "_b" not in ev:
+            lw_, lh_ = int(0.56 * W), int(0.30 * H)
+            lay = Image.new("RGBA", (lw_, lh_), (0, 0, 0, 0))
+            d = ImageDraw.Draw(lay)
+            d.rectangle((0, 0, 5, lh_), fill=(240, 160, 20, 255))
+            lab = "Source: " + _SRC_TITLE.get(ev["kind"], "Report")
+            f0 = _esf(0.026 * H)
+            d.rectangle((16, 0, 16 + d.textlength(lab, font=f0) + 18, 0.040 * H), fill=(240, 160, 20, 255))
+            d.text((25, 0.020 * H), lab, font=f0, fill=(25, 16, 4, 255), anchor="lm")
+            d.text((16, 0.062 * H), " ".join(ev["text"].split()[:7]).upper(), font=_esf(0.031 * H), fill=(245, 170, 25, 255))
+            f, ys = _esf(0.0265 * H), 0.108 * H
+            for ln in _wrap(" ".join(ev["text"].split()[7:]) or ev["text"], f, 0.53 * W)[:4]:
+                d.text((16, ys), ln, font=f, fill=(245, 245, 245, 255))
+                ys += 0.037 * H
+            ev["_b"] = lay
+        e_in = _smooth01(u / 0.5)
+        return _put(fr, ev["_b"], 0.035 * W - (1 - e_in) * 0.1 * W, H - 0.33 * H, a)
+
+    @staticmethod
     def _orange(fr, u, D, ev):
         np = _np()
         a = _smooth01(u / 0.45) * (1 - _smooth01((u - (D - 0.4)) / 0.4))
@@ -6328,6 +6460,11 @@ def _serif(size, bold=True):
     return _ESF[k]
 
 
+def _sf(size, text, bold=True):
+    """Serif font for Latin text; the normal font (it has Devanagari) for Hindi text, because the serif font has no Devanagari letters."""
+    return _serif(size, bold) if str(text).isascii() else _esf(size)
+
+
 def _blur_dark(fr, k=0.45, r=14):
     return Image.blend(fr.convert("RGB").filter(ImageFilter.GaussianBlur(r)), Image.new("RGB", (W, H), (0, 0, 0)), k)
 
@@ -6354,8 +6491,8 @@ class _DocHighlight:
             d = ImageDraw.Draw(tl)
             fh, fb = _serif(0.080 * H), _esf(0.054 * H)
             words = ev["text"].split()
-            d.text((pw * 0.08, ph * 0.04), " ".join(words[:4]).upper(), font=fh, fill=(20, 20, 20, 255))
-            d.text((pw * 0.08, ph * 0.04 + 0.105 * H), "REPORT - " + " ".join(words[4:7]), font=_serif(0.048 * H), fill=(40, 40, 40, 255))
+            d.text((pw * 0.08, ph * 0.04), " ".join(words[:4]).upper(), font=_sf(0.080 * H, " ".join(words[:4])), fill=(20, 20, 20, 255))
+            d.text((pw * 0.08, ph * 0.04 + 0.105 * H), "REPORT - " + " ".join(words[4:7]), font=_sf(0.048 * H, " ".join(words[4:7])), fill=(40, 40, 40, 255))
             body = ev["text"] + " " + (ev.get("after") or "")
             ys, lines, hl = ph * 0.04 + 0.23 * H, _wrap(body, fb, pw * 0.80), []
             lh = int(0.080 * H)
@@ -6796,7 +6933,7 @@ class _PersonBadge:
                 r_ = role.get(e["title"].lower().strip("."), "") or "respected local person"
                 pr = (f"realistic head-and-shoulders portrait photograph of an Indian {r_} named {e['who']}, middle-aged, looking at the camera, natural skin, "
                       "plain dark blurred background, centred face, no text, no letters")
-                if gen_image_cast(pr, out, (), suffix="portrait photo, sharp face, natural light, 85mm lens"):
+                if gen_image_cast(pr, out, (), suffix="portrait photo taken on a smartphone, natural light, real skin texture", phone=True):
                     e["img"] = str(out)
                     log(f"person_badge: portrait of {e['who']} made by AI")
             except Exception as ex:  # noqa
@@ -6991,23 +7128,30 @@ class _SpeechBubble:
                 s = a.group(1) if a else None
             if s and 1 <= len(s.split()) <= 7 and not _has(_QB_RX, s):  # dramatic lines go to quote_big
                 return {"quote": _ud.normalize("NFC", s).strip(" ,.।!?")}
-        return _plan_hits("speech_bubble", ctx, "top", m, 3.2, 10, 8)
+        evs = _plan_hits("speech_bubble", ctx, "top", m, 3.2, 10, 8)
+        for i, e in enumerate(evs):
+            e["big"] = (i % 2 == 1)  # every second bubble: the bigger hand-drawn one of the reference
+        return evs
 
     @staticmethod
     def draw(fr, t, ev):
         u, D = t - ev["t0"], ev["t1"] - ev["t0"]
         right = (ev.get("slot") or 0) > 0
         if "_c" not in ev:
-            f = _esf(0.034 * H)
-            lines = _wrap(ev["quote"], f, 0.17 * W)
+            big = bool(ev.get("big"))
+            f = _esf((0.064 if big else 0.034) * H)
+            lines = _wrap(ev["quote"], f, (0.26 if big else 0.17) * W)
             tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
             tw = int(max(tmp.textlength(x, font=f) for x in lines))
-            lh = int(0.042 * H)
+            lh = int((0.078 if big else 0.042) * H)
             bw, bh = tw + 34, lh * len(lines) + 22
             lay = Image.new("RGBA", (bw + 20, bh + 40), (0, 0, 0, 0))
             d = ImageDraw.Draw(lay)
             fill, ol = (255, 252, 240, 255), (20, 20, 20, 255)
-            d.rounded_rectangle((8, 6, 8 + bw, 6 + bh), 22, fill=fill, outline=ol, width=3)
+            d.rounded_rectangle((8, 6, 8 + bw, 6 + bh), 30 if big else 22, fill=fill, outline=ol, width=5 if big else 3)
+            if big:  # the outline is hand-drawn: it is broken in two places
+                d.rectangle((8 + bw * 0.10, 2, 8 + bw * 0.30, 8), fill=(0, 0, 0, 0))
+                d.rectangle((8 + bw * 0.74, 6 + bh - 3, 8 + bw * 0.92, 6 + bh + 4), fill=(0, 0, 0, 0))
             tx = 8 + bw * (0.30 if right else 0.70)
             d.polygon([(tx - 11, 6 + bh - 2), (tx + 11, 6 + bh - 2), (tx + (-10 if right else 10), 6 + bh + 26)], fill=fill, outline=ol)
             d.rectangle((tx - 9, 6 + bh - 4, tx + 9, 6 + bh), fill=fill)
@@ -7712,9 +7856,302 @@ def _blue_box(fr, u, D, ev):
 
 
 # ---------------------------------------------------------------- THE DIRECTOR
-_FULL_SYS = {"desk_collage", "newspaper_headline", "map_route", "document_highlight", "source_page", "text_page"}
+# ================================================================ round 4 (from the second set of reference screenshots)
+_MASKS = {}
+
+
+def _subject_mask(cx, rx=0.26, ry=0.62, cy=0.52):
+    k = (round(cx, 2), rx, ry, cy)
+    if k not in _MASKS:
+        np = _np()
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        e = np.clip(1.0 - (((xx - cx * W) / (rx * W)) ** 2 + ((yy - cy * H) / (ry * H)) ** 2), 0, 1)
+        _MASKS[k] = np.clip(e * 2.2, 0, 1) ** 0.8
+    return _MASKS[k]
+
+
+def _gray3(arr, contrast=1.0):
+    np = _np()
+    g = (arr[..., 0] * 0.30 + arr[..., 1] * 0.59 + arr[..., 2] * 0.11)
+    g = (g - 118.0) * contrast + 118.0
+    return np.stack([g, g, g], axis=-1)
+
+
+def _slot_cx(ev):
+    s = ev.get("slot") or 0
+    return 0.5 + (0.12 if s > 0 else (-0.12 if s < 0 else 0.0))
+
+
+@edit_system("selective_colour", 57, "callout",
+             "when a spoken sentence shows a person's feeling (रोई, घबरा, सहम, हैरान, चौंक, काँप, अकेली, बेचैन ...); ~3.8 s; at least ES_SELECTIVE_COLOUR_GAP s (20) apart; at most ES_SELECTIVE_COLOUR_MAX (4)",
+             "The whole picture turns black-and-white except the person in the middle, who stays in full colour (soft oval around the person); the grey part is a little darker; fades in and out.",
+             "reference screenshots set 2 (woman in blue saree in colour, room and door grey)")
+class _SelectiveColour:
+    sample = [(4.0, 8.0, "वह घबरा गई और सहम कर चुप हो गई")]
+    RX = _rx(r"रो\s*पड़|रोई|रोने|रोती|घबरा|सहम|हैरान|चौंक|काँप|कांप|अकेल|बेचैन|तड़प|सन्न|परेशान|बेबस")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("selective_colour", ctx, "mid", lambda tx: {} if _has(_SelectiveColour.RX, tx) else None, 3.8, 20, 4, first=3.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _inout(u, D, 0.6, 0.6)
+        if a <= 0.004:
+            return fr
+        np = _np()
+        arr = np.asarray(fr.convert("RGB"), np.float32)
+        gr = _gray3(arr, 1.12) * 0.88
+        m = _subject_mask(_slot_cx(ev))[..., None]
+        k = 1.0 - (1.0 - m) * a
+        return Image.fromarray(np.clip(arr * k + gr * (1 - k), 0, 255).astype(np.uint8))
+
+
+@edit_system("red_poster", 58, "callout",
+             "when a spoken sentence is violent / horror (चीख, खून, लाश, मौत, हत्या, भूत, आत्मा, साया, डरावना, चिल्ला ...); ~3.4 s; at least ES_RED_POSTER_GAP s (28) apart; at most ES_RED_POSTER_MAX (3)",
+             "Poster look: the picture becomes high-contrast black-and-white (posterised) and a deep red glow lights the background behind the person, dark red towards the edges; fades in and out.",
+             "reference screenshots set 2 ('Do you remember what you said?', red glow behind a grey portrait)")
+class _RedPoster:
+    sample = [(4.0, 8.0, "तभी उसने एक डरावनी चीख मारी और लाश की तरफ देखा")]
+    RX = _rx(r"चीख|खून|ख़ून|लाश|मौत|हत्या|भूत|आत्मा|साया|डरावन|चिल्ला|कत्ल|क़त्ल|मर\s*जा|मर\s*गय|मरी\b")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("red_poster", ctx, "full", lambda tx: {} if _has(_RedPoster.RX, tx) else None, 3.4, 28, 3, first=4.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _inout(u, D, 0.5, 0.5)
+        if a <= 0.004:
+            return fr
+        np = _np()
+        arr = np.asarray(fr.convert("RGB"), np.float32)
+        gr = np.floor(_gray3(arr, 1.35) / 24.0) * 24.0 + 10.0
+        cx = _slot_cx(ev)
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        dist = np.sqrt(((xx - cx * W) / (0.55 * W)) ** 2 + ((yy - 0.45 * H) / (0.75 * H)) ** 2)
+        glow = np.clip(1.15 - dist, 0, 1) ** 1.2
+        red = np.stack([40 + 215 * glow, 6 + 22 * glow, 10 + 28 * glow], axis=-1)
+        m = _subject_mask(cx, 0.24, 0.66)[..., None]
+        bg = gr * 0.30 + red * 0.95
+        out = np.minimum(255.0, gr * m + bg * (1 - m))
+        return Image.fromarray(np.clip(arr * (1 - a) + out * a, 0, 255).astype(np.uint8))
+
+
+@edit_system("circle_gallery", 59, "callout",
+             "when a spoken sentence says something she / he did NOT do any more or never did (पहले ... नहीं, कभी नहीं, नहीं पहनती, नहीं खाती ...); ~4 s; at least ES_CIRCLE_GALLERY_GAP s (25) apart; at most ES_CIRCLE_GALLERY_MAX (3)",
+             "The right part of the picture goes dark and three round photos (ringed in white, warm red tint) pop in one after the other, each struck through by a glowing red X - 'this is no longer so'.",
+             "reference screenshots set 2 (three circles with red X beside the woman)")
+class _CircleGallery:
+    sample = [(4.0, 8.0, "पहले वह साड़ी पहनती थी लेकिन अब कभी नहीं पहनती")]
+    RX = _rx(r"कभी\s*नहीं|नहीं\s*(?:पहन|खा|कर|बोल|जात|रहत|हँस|हंस|पी)|न\s*ही|अब\s*नहीं|\bnever\b|no longer")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("circle_gallery", ctx, "right", lambda tx: {} if _has(_CircleGallery.RX, tx) else None, 4.0, 25, 3, first=3.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _inout(u, D, 0.4, 0.4)
+        if a <= 0.004:
+            return fr
+        np = _np()
+        fr = fr.convert("RGB")
+        arr = np.asarray(fr, np.float32)
+        xs = np.linspace(0, 1, W, dtype=np.float32)[None, :, None]
+        dark = 1.0 - 0.62 * a * np.clip((xs - 0.36) / 0.14, 0, 1)
+        out = Image.fromarray(np.clip(arr * dark, 0, 255).astype(np.uint8)).convert("RGBA")
+        d0 = int(0.36 * H)
+        spots = [(0.60, 0.26, d0, (0.06, 0.18, 0.40, 0.55)), (0.86, 0.30, d0, (0.42, 0.10, 0.40, 0.55)), (0.73, 0.72, int(0.36 * H), (0.18, 0.40, 0.45, 0.58))]
+        if "_c" not in ev:
+            lay = []
+            for (fx, fy, dd, (x0, y0, cw, ch)) in spots:
+                crop = fr.crop((int(x0 * W), int(y0 * H), int((x0 + cw) * W), int((y0 + ch) * H))).resize((dd, dd), Image.LANCZOS)
+                crop = ImageEnhance.Color(crop).enhance(0.75)
+                crop = Image.blend(crop, Image.new("RGB", crop.size, (170, 30, 30)), 0.22)
+                mk = Image.new("L", (dd * 2, dd * 2), 0)
+                pts = [(dd + (dd - 4) * math.cos(k * math.pi / 8 + 0.1), dd + (dd - 4) * math.sin(k * math.pi / 8 + 0.1)) for k in range(16)]
+                ImageDraw.Draw(mk).polygon(pts, fill=255)
+                mk = mk.resize((dd, dd), Image.LANCZOS)
+                c = crop.convert("RGBA")
+                c.putalpha(mk)
+                ring = Image.new("RGBA", (dd, dd), (0, 0, 0, 0))
+                ImageDraw.Draw(ring).polygon([(p[0] / 2, p[1] / 2) for p in pts], outline=(255, 255, 255, 235), width=3)
+                c.alpha_composite(ring)
+                xl = Image.new("RGBA", (int(dd * 1.12), int(dd * 1.12)), (0, 0, 0, 0))
+                xd = ImageDraw.Draw(xl)
+                o = int(dd * 0.04)
+                xd.line((o, o, xl.width - o, xl.height - o), fill=(235, 25, 35, 255), width=5)
+                xd.line((xl.width - o, o, o, xl.height - o), fill=(235, 25, 35, 255), width=5)
+                glow = xl.filter(ImageFilter.GaussianBlur(7))
+                xl2 = Image.alpha_composite(glow, xl)
+                lay.append((c, xl2))
+            ev["_c"] = lay
+        for i, ((fx, fy, dd, _r), (c, xl)) in enumerate(zip(spots, ev["_c"])):
+            q = _back((u - 0.25 * i) / 0.35)
+            if q <= 0.01:
+                continue
+            sc = max(0.05, q)
+            cs = c.resize((max(2, int(c.width * sc)), max(2, int(c.height * sc))), Image.LANCZOS)
+            out.alpha_composite(cs, (int(fx * W - cs.width / 2), int(fy * H - cs.height / 2)))
+            qx = _smooth01((u - 0.25 * i - 0.45) / 0.3)
+            if qx > 0.01:
+                xs_ = xl.resize((max(2, int(xl.width * sc)), max(2, int(xl.height * sc))), Image.LANCZOS)
+                al = xs_.split()[3].point(lambda v: int(v * qx))
+                xs_.putalpha(al)
+                out.alpha_composite(xs_, (int(fx * W - xs_.width / 2), int(fy * H - xs_.height / 2)))
+        return out.convert("RGB")
+
+
+def _news_bg(seed=3):
+    key = ("newsbg", seed)
+    if key in _MASKS:
+        return _MASKS[key]
+    np = _np()
+    r = random.Random(seed)
+    im = Image.new("RGB", (W, H), (214, 198, 160))
+    d = ImageDraw.Draw(im)
+    for c in range(0, 9):
+        x0 = int(c * W / 8.5) + 8
+        y = 14
+        while y < H - 20:
+            if r.random() < 0.07:
+                hh = r.randint(26, 54)
+                d.rectangle((x0, y, x0 + int(W / 8.5) - 22, y + hh * 0.55), fill=(88, 78, 62))
+                y += hh
+                continue
+            for _ in range(r.randint(3, 9)):
+                if y >= H - 20:
+                    break
+                d.rectangle((x0, y, x0 + int(W / 8.5) - 22 - r.randint(0, 40), y + 3), fill=(128, 116, 94))
+                y += 8
+            y += r.randint(6, 18)
+    im = im.filter(ImageFilter.GaussianBlur(0.9))
+    a = np.asarray(im, np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    v = 1.0 - 0.42 * np.clip((((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) - 0.2, 0, 1)
+    a = a * v[..., None] + np.random.RandomState(seed).randn(H, W, 1) * 4.0
+    _MASKS[key] = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    return _MASKS[key]
+
+
+@edit_system("newspaper_collage", 56, "camera",
+             "when a spoken sentence names a STUDY / research / journal / book / publication (शोध, अध्ययन, रिसर्च, जर्नल, पुस्तक, किताब, प्रकाशित, study, journal, research); ~5.5 s; at least ES_NEWSPAPER_COLLAGE_GAP s (40) apart; at most ES_NEWSPAPER_COLLAGE_MAX (3)",
+             "Full-screen collage on an old newspaper background: a torn white page with 'Source: ...' as a serif heading, a red rule, the narration as body text with a yellow highlighter sweeping over two lines, and a tilted photo with a white border (a crop of the current picture) lying beside it; slides in and out.",
+             "reference screenshots set 2 ('Claims of Reincarnation ... by Satwant Pasricha, Ph.D.' on newspaper with a photo)")
+class _NewsCollage:
+    sample = [(10.0, 15.0, "एक शोध के अनुसार यह मामला बहुत पुराना और अजीब था")]
+    RX = _rx(r"शोध|अध्ययन|रिसर्च|जर्नल|पुस्तक|किताब|प्रकाशित|\bstudy\b|journal|research|\bbook\b")
+
+    @staticmethod
+    def plan(ctx):
+        evs = _plan_hits("newspaper_collage", ctx, "full", lambda tx: {} if _has(_NewsCollage.RX, tx) else None, 5.5, 40, 3, first=8.0)
+        for e in evs:
+            e["why"] = "study / research «" + _clip(e["text"], 36) + "»"
+        return evs
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _inout(u, D, 0.5, 0.5)
+        if a <= 0.004:
+            return fr
+        fr = fr.convert("RGB")
+        if "_c" not in ev:
+            pw, ph = int(0.44 * W), int(0.66 * H)
+            pg = _torn(pw, ph, (240, 240, 236), seed=int(ev["t0"]) % 40, amp=8, grad=((232, 232, 228), (250, 250, 247)))
+            d = ImageDraw.Draw(pg)
+            words = ev["text"].split()
+            hi = not ev["text"].isascii()
+            ft, fs, fb = (_esf(0.040 * H), _esf(0.030 * H), _esf(0.0285 * H)) if hi else (_serif(0.040 * H), _serif(0.030 * H), _serif(0.0285 * H, False))
+            y = 0.06 * H
+            for ln in _wrap("Source: " + _SRC_TITLE.get(_kind_of(ev["text"]), "Study") + " - " + " ".join(words[:4]), ft, pw * 0.82)[:3]:
+                d.text((pw / 2, y), ln, font=ft, fill=(25, 25, 27, 255), anchor="mt")
+                y += 0.055 * H
+            d.line((pw * 0.08, y + 0.01 * H, pw * 0.92, y + 0.01 * H), fill=(176, 36, 40, 255), width=3)
+            y += 0.04 * H
+            d.text((pw / 2, y), " ".join(words[4:9]), font=fs, fill=(30, 30, 32, 255), anchor="mt")
+            y += 0.055 * H
+            rects = []
+            for ln in _wrap(" ".join(words[9:]) + " " + (ev.get("after") or ""), fb, pw * 0.82)[:8]:
+                d.text((pw * 0.09, y), ln, font=fb, fill=(40, 40, 42, 255))
+                rects.append((pw * 0.09, y, pw * 0.09 + d.textlength(ln, font=fb), y + 0.036 * H))
+                y += 0.043 * H
+            ph_w, ph_h = int(0.27 * W), int(0.44 * H)
+            crop = fr.crop((int(0.30 * W), int(0.05 * H), int(0.70 * W), int(0.85 * H))).resize((ph_w, ph_h), Image.LANCZOS)
+            crop = ImageEnhance.Color(crop).enhance(0.9)
+            card = Image.new("RGBA", (ph_w + 24, ph_h + 34), (245, 243, 236, 255))
+            card.paste(crop, (12, 12))
+            ev["_c"] = (pg, rects, card)
+        pg, rects, card = ev["_c"]
+        lay = pg.copy()
+        hl = Image.new("RGBA", lay.size, (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hl)
+        hp = _smooth01((u - 1.0) / 1.8) * sum(r[2] - r[0] for r in rects[1:3])
+        for r in rects[1:3]:
+            tk = max(0.0, min(r[2] - r[0], hp))
+            hp -= r[2] - r[0]
+            if tk > 0:
+                hd.rectangle((r[0] - 4, r[1], r[0] + tk, r[3]), fill=(255, 220, 40, 150))
+        lay.alpha_composite(hl)
+        bg = _news_bg().copy().convert("RGBA")
+        sl = (1 - _smooth01(u / 0.7)) * 0.25 * W + _smooth01((u - (D - 0.6)) / 0.6) * 0.4 * W
+        bg = _put(bg, _shadow(lay.rotate(1.2, resample=Image.BICUBIC, expand=True), off=(6, 9), blur=10, alpha=150), 0.07 * W - sl, 0.15 * H)
+        bg = _put(bg, _shadow(card.rotate(-7, resample=Image.BICUBIC, expand=True), off=(6, 9), blur=9, alpha=150), 0.60 * W + sl, 0.22 * H)
+        return Image.blend(fr, bg.convert("RGB"), a)
+
+
+def _kind_of(text):
+    for kind, rx in _SRC_KINDS:
+        if _has(rx, text):
+            return kind
+    return "report"
+
+
+@edit_system("halftone_vignette", 61, "callout",
+             "when a spoken sentence is a MEMORY / dream / childhood (याद, यादें, बीते, बचपन, सपना, स्मृति); ~4 s; at least ES_HALFTONE_VIGNETTE_GAP s (30) apart; at most ES_HALFTONE_VIGNETTE_MAX (3)",
+             "Old-memory look: a fine halftone dot texture over the picture, the picture edges melt into a soft blur / darkness (vignette), colours a little faded and warm; fades in and out.",
+             "reference screenshots set 2 ('I don't remember anything' scene with dotted texture and blurred edges)")
+class _HalftoneVignette:
+    sample = [(4.0, 8.0, "उसे बचपन की यादें और पुराना सपना बार बार आता था")]
+    RX = _rx(r"याद|स्मृति|बीते|बचपन|सपना|सपने|ख्वाब|पुरानी\s*बात")
+
+    @staticmethod
+    def plan(ctx):
+        return _plan_hits("halftone_vignette", ctx, "mid", lambda tx: {} if _has(_HalftoneVignette.RX, tx) else None, 4.0, 30, 3, first=3.0)
+
+    @staticmethod
+    def draw(fr, t, ev):
+        u, D = t - ev["t0"], ev["t1"] - ev["t0"]
+        a = _inout(u, D, 0.6, 0.6)
+        if a <= 0.004:
+            return fr
+        np = _np()
+        fr = fr.convert("RGB")
+        if "dots" not in _MASKS:
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            p = (np.sin((xx + yy) * 2 * np.pi / 7.0) * np.sin((xx - yy) * 2 * np.pi / 7.0))
+            _MASKS["dots"] = (1.0 - 0.16 * np.clip(p * 2.0 + 0.2, 0, 1))[..., None]
+            e = ((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2
+            _MASKS["edge"] = np.clip((e - 0.35) / 0.9, 0, 1)[..., None]
+        arr = np.asarray(fr, np.float32)
+        bl = np.asarray(fr.filter(ImageFilter.GaussianBlur(16)), np.float32)
+        e = _MASKS["edge"]
+        out = arr * (1 - 0.85 * e) + bl * 0.85 * e
+        out = out * (1 - 0.5 * e)
+        out = out * _MASKS["dots"]
+        gr = _gray3(out)
+        out = out * 0.78 + gr * 0.22
+        out = out * np.array([1.05, 1.0, 0.90], np.float32)
+        return Image.fromarray(np.clip(arr * (1 - a) + out * a, 0, 255).astype(np.uint8))
+
+
+_FULL_SYS = {"newspaper_collage", "desk_collage", "newspaper_headline", "map_route", "document_highlight", "source_page", "text_page"}
 _CALL_PRIO = {"map_route": 9, "source_card": 8, "document_highlight": 8, "caption_strip": 7, "person_badge": 7, "compare_split": 6, "time_span": 6, "speech_bubble": 5,
-              "impact_text": 5, "quote_big": 6, "double_exposure": 3, "zoom_circle": 4, "location_title": 10}
+              "impact_text": 5, "quote_big": 6, "double_exposure": 3, "selective_colour": 3, "red_poster": 4, "circle_gallery": 5, "newspaper_collage": 8, "halftone_vignette": 3, "zoom_circle": 4, "location_title": 10}
 
 
 def es_director(plans, ctx):
