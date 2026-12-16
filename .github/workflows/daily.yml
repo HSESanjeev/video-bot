@@ -43,14 +43,22 @@ jobs:
       - name: Fonts and libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-core libraqm0 libfribidi0
-          pip install -r requirements.txt numpy scipy
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-liberation libraqm0 libfribidi0
+          pip install -r requirements.txt numpy scipy opencv-python-headless
+          # person cut-out for the editing overlays (outline glow, name behind the head). If it cannot be installed the bot uses GrabCut (opencv) instead.
+          pip install rembg onnxruntime || echo "rembg not installed (GrabCut is used)"
           ffmpeg -version | head -1
-          # nicer Hindi fonts (free, Google Fonts). If a download fails the bot uses the Noto font instead.
+          # thumbnail fonts (free, Google Fonts). If a download fails the bot uses the Noto font instead.
           mkdir -p fonts
           B=https://raw.githubusercontent.com/google/fonts/main/ofl
-          for f in mukta/Mukta-ExtraBold.ttf mukta/Mukta-Bold.ttf yatraone/YatraOne-Regular.ttf khand/Khand-Bold.ttf rozhaone/RozhaOne-Regular.ttf modak/Modak-Regular.ttf ptserif/PT_Serif-Web-Bold.ttf specialelite/SpecialElite-Regular.ttf bebasneue/BebasNeue-Regular.ttf anton/Anton-Regular.ttf poppins/Poppins-Bold.ttf poppins/Poppins-SemiBold.ttf poppins/Poppins-Medium.ttf poppins/Poppins-Regular.ttf; do
+          for f in mukta/Mukta-ExtraBold.ttf mukta/Mukta-Bold.ttf khand/Khand-Bold.ttf bebasneue/BebasNeue-Regular.ttf anton/Anton-Regular.ttf \
+                   poppins/Poppins-Regular.ttf poppins/Poppins-Medium.ttf poppins/Poppins-SemiBold.ttf poppins/Poppins-Bold.ttf rajdhani/Rajdhani-Bold.ttf \
+                   specialelite/SpecialElite-Regular.ttf; do
             curl -fsSL --retry 2 -o "fonts/$(basename $f)" "$B/$f" || echo "font $f not downloaded"
+          done
+          # Times-like serif for the paper source cards (Tinos has the Times New Roman metrics); Liberation Serif from apt is the fallback
+          for f in Tinos-Regular Tinos-Bold; do
+            curl -fsSL --retry 2 -o "fonts/$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/apache/tinos/$f.ttf" || echo "font $f not downloaded"
           done
           ls -la fonts
 
@@ -66,6 +74,12 @@ jobs:
           path: ~/.cache/huggingface
           key: hf-sd-turbo-v1
 
+      - name: Remember the person cut-out model
+        uses: actions/cache@v4
+        with:
+          path: ~/.u2net
+          key: u2net-human-seg-v1
+
       - name: Run bot
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -76,7 +90,6 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           # backup Cloudflare accounts (optional, each free account = 10,000 neurons/day): when the first is at its daily limit the bot continues with the next
@@ -94,58 +107,11 @@ jobs:
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
           VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
           VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
-          VIDEO_MODE: ${{ vars.VIDEO_MODE || 'mixed' }}   # mixed = the pictures lie on one tilted, curved 3D surface and the camera glides over them (in from every side / corner); where a picture shows a window or a door a 16:9 frame is put there and the camera zooms into it (and at the next change zooms out of a frame again) | scroll = only the 3D glide | transitions = flat pictures with only the zoom transitions
-          OPENING_AI: ${{ vars.OPENING_AI || 'on' }}   # on = Gemini confirms that a picture really shows a window or a door (a few small calls); off = only the picture analysis decides
-          SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # scroll mode: seconds the scroll from one picture to the next takes
-          SCROLL_TILT: ${{ vars.SCROLL_TILT || '58' }}   # scroll mode: the pictures lie on a surface tilted back by this angle (degrees); smaller = stronger 3D, 80 = almost flat
-          SCROLL_CURVE: ${{ vars.SCROLL_CURVE || '6000' }}   # scroll mode: radius (pixels) of the gentle curve of that surface into the distance; smaller = more curved, 0 = flat
-          TRANSITION_SEC: ${{ vars.TRANSITION_SEC || '2.0' }}   # length (seconds) of the zoom through the 16:9 frame between two pictures; 0 = plain cut
-          FRAME_SIZE: ${{ vars.FRAME_SIZE || '0.3' }}   # size of the 16:9 frame the camera zooms in / out through: 1.0 = old big size, 0.3 = small, 0.2 = very small
-          CHAR_LAYER: ${{ vars.CHAR_LAYER || '1' }}   # 1 = the people of the story are CUT-OUT characters (made from a green-screen character sheet, background removed) that glide in over an EMPTY background picture; 0 = people are painted inside every picture
-          ES_YEAR_SLIDER: ${{ vars.ES_YEAR_SLIDER || '1' }}   # edit system "year_slider": timeline with the year / date when the sentence says one (0 = off)
-          ES_YEAR_GAP: ${{ vars.ES_YEAR_GAP || '12' }}        # at least this many seconds between two year sliders
-          ES_YEAR_MAX: ${{ vars.ES_YEAR_MAX || '8' }}         # at most this many year sliders in one video
-          ES_NAME_TAG: ${{ vars.ES_NAME_TAG || '1' }}         # edit system "name_tag": the character's name appears as big text when the name is spoken (0 = off)
-          ES_NAME_AGAIN: ${{ vars.ES_NAME_AGAIN || '45' }}    # the same name again only after this many seconds
-          ES_NAME_MAX: ${{ vars.ES_NAME_MAX || '12' }}        # at most this many name tags in one video
-          ES_SOURCE_CARD: ${{ vars.ES_SOURCE_CARD || '1' }}
-          ES_DOCUMENT_HIGHLIGHT: ${{ vars.ES_DOCUMENT_HIGHLIGHT || '1' }}
-          ES_DESK_COLLAGE: ${{ vars.ES_DESK_COLLAGE || '1' }}
-          ES_NEWSPAPER_HEADLINE: ${{ vars.ES_NEWSPAPER_HEADLINE || '1' }}
-          ES_MAP_ROUTE: ${{ vars.ES_MAP_ROUTE || '1' }}
-          ES_PERSON_BADGE: ${{ vars.ES_PERSON_BADGE || '1' }}
-          ES_QUOTE_BIG: ${{ vars.ES_QUOTE_BIG || '1' }}
-          ES_DOUBLE_EXPOSURE: ${{ vars.ES_DOUBLE_EXPOSURE || '1' }}
-          ES_SELECTIVE_COLOUR: ${{ vars.ES_SELECTIVE_COLOUR || '1' }}
-          ES_RED_POSTER: ${{ vars.ES_RED_POSTER || '1' }}
-          ES_CIRCLE_GALLERY: ${{ vars.ES_CIRCLE_GALLERY || '1' }}
-          ES_NEWSPAPER_COLLAGE: ${{ vars.ES_NEWSPAPER_COLLAGE || '1' }}
-          ES_HALFTONE_VIGNETTE: ${{ vars.ES_HALFTONE_VIGNETTE || '1' }}
-          PHONE_LOOK: ${{ vars.PHONE_LOOK || '1' }}
-          ES_SPEECH_BUBBLE: ${{ vars.ES_SPEECH_BUBBLE || '1' }}
-          ES_IMPACT_TEXT: ${{ vars.ES_IMPACT_TEXT || '1' }}
-          ES_CAPTION_STRIP: ${{ vars.ES_CAPTION_STRIP || '1' }}
-          ES_COLOUR_MOOD: ${{ vars.ES_COLOUR_MOOD || '1' }}
-          ES_HORROR_FX: ${{ vars.ES_HORROR_FX || '1' }}
-          ES_LOCATION_TITLE: ${{ vars.ES_LOCATION_TITLE || '1' }}
-          ES_COMPARE_SPLIT: ${{ vars.ES_COMPARE_SPLIT || '1' }}
-          ES_ZOOM_CIRCLE: ${{ vars.ES_ZOOM_CIRCLE || '1' }}
-          ES_TIME_SPAN: ${{ vars.ES_TIME_SPAN || '1' }}
-          ES_SOURCE_PAGE: ${{ vars.ES_SOURCE_PAGE || '1' }}
-          ES_TEXT_PAGE: ${{ vars.ES_TEXT_PAGE || '1' }}
-          ES_DUST: ${{ vars.ES_DUST || '1' }}
-          ES_PICTURE_WIPE: ${{ vars.ES_PICTURE_WIPE || '1' }}
-          ES_PICTURE_WIPE_EVERY: ${{ vars.ES_PICTURE_WIPE_EVERY || '4' }}
-          ES_MAP_AI: ${{ vars.ES_MAP_AI || '1' }}
-          ES_PERSON_PORTRAIT: ${{ vars.ES_PERSON_PORTRAIT || '1' }}
-          ES_DIRECTOR_MAX_PER_MIN: ${{ vars.ES_DIRECTOR_MAX_PER_MIN || '5' }}
-          ES_DIRECTOR_FULL_GAP: ${{ vars.ES_DIRECTOR_FULL_GAP || '20' }}
-          ES_DIRECTOR_CALL_GAP: ${{ vars.ES_DIRECTOR_CALL_GAP || '4' }}
-          CHAR_SHEETS: ${{ vars.CHAR_SHEETS || '2' }}   # character sheets per main character: 2 = ten poses (stand, walk, run, crouch, jump, sit, lie, afraid, point, attack) so the character can ACT what the story says; 1 = five poses
-          CHAR_HEIGHT: ${{ vars.CHAR_HEIGHT || '0.76' }}   # height of a cut-out character as a part of the screen height
-          CHAR_GLOW: ${{ vars.CHAR_GLOW || '1' }}   # soft warm glow behind the cut-out characters (0 = none)
-          CHAR_PARALLAX: ${{ vars.CHAR_PARALLAX || '1.3' }}   # the character layer glides in / out this much faster than the background
-          SLOW_PUSH: ${{ vars.SLOW_PUSH || '0.035' }}   # very slow camera push-in on every picture, never stops during transitions; 0 = pictures stay still
+          SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
+          # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
+          EDIT_FX: ${{ vars.EDIT_FX || '1' }}
+          FX_IMAGES_MAX: ${{ vars.FX_IMAGES_MAX || '40' }}   # most extra AI pictures (split screens, circles, collages) for the overlays of one video
+          FX_NET: ${{ vars.FX_NET || '1' }}                  # 1 = maps use real places (OpenStreetMap) and satellite tiles; 0 = drawn map
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
           UPLOAD_MODE: ${{ vars.UPLOAD_MODE || 'telegram' }}
