@@ -4801,6 +4801,23 @@ class TB:
                 return (i, i + len(q)) if i >= 0 else (0, len(body))
         return (0, 0)
 
+    def phrase_box(self, phrase):
+        """Box (x0, y0, x1, y1) of the words of `phrase` in the marked paragraph (first line of it), or None."""
+        for pi, p in enumerate(self.paras):
+            if p.get("mark"):
+                body = " ".join(str(p["t"]).split())
+                i = body.lower().find(" ".join(str(phrase or "").split()).lower())
+                if i < 0 or not phrase:
+                    return None
+                j = i + len(" ".join(str(phrase).split()))
+                ws = [w_ for w_ in self.words if w_["c1"] > i and w_["c0"] < j]
+                if not ws:
+                    return None
+                ln = ws[0]["line"]
+                ws = [w_ for w_ in ws if w_["line"] == ln]
+                return (min(w_["x0"] for w_ in ws), min(w_["y0"] for w_ in ws), max(w_["x1"] for w_ in ws), max(w_["y1"] for w_ in ws))
+        return None
+
     def marks(self, rng, p, style="underline", color=(220, 30, 40), thick=2, pad=2):
         """(under sprite, over sprite) with the highlight of the part of rng that has been spoken so far (p 0..1)."""
         under, over = fx_blank(self.w, self.h), fx_blank(self.w, self.h)
@@ -4875,9 +4892,9 @@ def _grabcut(im):
     return Image.fromarray(keep, "L")
 
 
-def _subject_mask(path):
+def _subject_mask(path, main=False):
     """Soft mask (L, size OWxOH, the picture panel) of the people in a picture, or None when it cannot be cut out well."""
-    key = str(path)
+    key = (str(path), bool(main))
     if key in _SEG["cache"]:
         return _SEG["cache"][key]
     res = None
@@ -4900,6 +4917,20 @@ def _subject_mask(path):
                 log("cutout grabcut failed:", type(e).__name__, str(e)[:80])
         if m is not None:
             np = _np()
+            if main:   # only the main person: the biggest piece of the cut-out and the pieces that are nearly as big
+                try:
+                    import cv2
+                    mm = (np.asarray(m, np.uint8) > 127).astype(np.uint8)
+                    n_, lab, st, _c = cv2.connectedComponentsWithStats(mm)
+                    if n_ > 2:
+                        big = max(st[i, cv2.CC_STAT_AREA] for i in range(1, n_))
+                        keep = np.zeros_like(mm)
+                        for i in range(1, n_):
+                            if st[i, cv2.CC_STAT_AREA] >= 0.45 * big:
+                                keep[lab == i] = 255
+                        m = Image.fromarray(keep, "L")
+                except Exception:  # noqa
+                    pass
             frac = float((np.asarray(m, np.float32) > 127).mean())
             if 0.03 < frac < 0.85:
                 res = m.resize((OW, OH), Image.BICUBIC).filter(ImageFilter.GaussianBlur(1.6))
@@ -4911,9 +4942,9 @@ def _subject_mask(path):
     return res
 
 
-def subject_mask(path):
+def subject_mask(path, main=False):
     with _SEG_LOCK:   # the cut-out model is used by one render thread at a time
-        return _subject_mask(path)
+        return _subject_mask(path, main)
 
 
 def mask_bbox(m, thr=120):
@@ -5094,71 +5125,6 @@ def prep_name_patti(ov):
         s = wipe_x(pat, ease_out(prog(tl, 0.30, 0.85)))
         if s is not None:
             out.append(It(s, px - 24 * (1 - ease_out(prog(tl, 0.30, 0.85))), py, 1.0))
-        return out
-    return fn
-
-
-# ---------------------------------------------------------------- big_name (name behind the head)
-def _fire_text(text, width, role="heavy"):
-    f = FX_F(role, 100)
-    tmp = ImageDraw.Draw(Image.new("L", (4, 4)))
-    bb = tmp.textbbox((0, 0), text, font=f)
-    k = width / max(1, bb[2] - bb[0])
-    size = int(100 * k)
-    f = FX_F(role, size)
-    bb = tmp.textbbox((0, 0), text, font=f)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    pad = 60
-    m = Image.new("L", (tw + 2 * pad, th + 2 * pad), 0)
-    ImageDraw.Draw(m).text((pad - bb[0], pad - bb[1]), text, font=f, fill=255)
-    np = _np()
-    ys = np.linspace(0, 1, m.height, dtype=np.float32)[:, None]
-    top, mid, bot = np.array([255, 238, 170], np.float32), np.array([255, 150, 40], np.float32), np.array([190, 30, 20], np.float32)
-    col = np.where(ys < 0.5, top + (mid - top) * (ys / 0.5), mid + (bot - mid) * ((ys - 0.5) / 0.5))
-    col = np.repeat(col[:, None, :], m.width, axis=1)
-    fill = Image.fromarray(col.astype(np.uint8), "RGB").convert("RGBA")
-    fill.putalpha(m)
-    g1 = m.filter(ImageFilter.GaussianBlur(18)).point(lambda v: min(255, int(v * 1.7)))
-    g2 = m.filter(ImageFilter.GaussianBlur(6)).point(lambda v: min(255, int(v * 1.2)))
-    out = fx_blank(*m.size)
-    for g, c in ((g1, (255, 70, 20)), (g2, (255, 140, 30))):
-        ga = Image.new("RGBA", m.size, c + (255,))
-        ga.putalpha(g)
-        out = Image.alpha_composite(out, ga)
-    out.alpha_composite(fill)
-    return out
-
-
-def prep_big_name(ov):
-    p = ov["p"]
-    name = str(p.get("name") or "").upper()
-    pan = fx_panel(ov)
-    mask = subject_mask(ov["img"])
-    np = _np()
-    ys, xs = np.mgrid[0:OH, 0:OW].astype(np.float32)
-    d = np.hypot((xs / OW - 0.5) / 0.7, (ys / OH - 0.55) / 0.7)
-    tint = np.asarray(pan, np.float32) * 0.28
-    tint = tint + np.array([120, 20, 10], np.float32)[None, None, :] * (0.55 + 0.4 * np.clip(1 - d, 0, 1))[..., None] * 0.55
-    tint = tint * (1 - 0.5 * np.clip(d - 0.4, 0, 1))[..., None]
-    bg = Image.fromarray(np.clip(tint, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    ft = _fire_text(name, int(W * 0.80))
-    fx_, fy_ = OX + (W - ft.width) / 2, OY + 0.08 * H
-    cut = cutout_rgba(ov["img"], mask) if mask is not None else None
-    if cut is not None:
-        bb = mask_bbox(mask)
-        cut = cut.crop(bb) if bb else cut
-        cx0, cy0 = (bb[0], bb[1]) if bb else (0, 0)
-
-    def fn(tl, dur):
-        a = ease_out(prog(tl, 0.0, 0.5))
-        out = [It(bg, 0, 0, a)]
-        k = 1.12 - 0.12 * ease_out(prog(tl, 0.1, 0.75))
-        t = scale_spr(ft, k)
-        s = fx_alpha(t, ease_out(prog(tl, 0.1, 0.6)))
-        if s is not None:
-            out.append(It(s, fx_ + ft.width / 2 - t.width / 2, fy_ + ft.height / 2 - t.height / 2, 1.0))
-        if cut is not None:
-            out.append(It(cut, cx0, cy0, a))
         return out
     return fn
 
@@ -5550,13 +5516,14 @@ def splash_field(seed, w=OW, h=OH, cx=0.86, cy=0.5):
         return np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255.0 * amp
     dx, dy = (xs / w - cx) / 0.50, (ys / h - cy) / 0.80
     dist = np.sqrt(dx * dx + dy * dy)
-    return dist + noise(90, 0.28) + noise(28, 0.14) + noise(9, 0.06) - 0.24
+    return dist + noise(90, 0.28) + noise(28, 0.14) + noise(9, 0.06) - 0.24 + np.clip((0.50 - xs / w) * 7, 0, 6)   # never further left than the middle of the picture
 
 
 def prep_past_green(ov):
     past = fx_load(ov["assets"].get("past") or ov["img"], OW, OH)
     np = _np()
     fld = splash_field(ov["seed"])
+    HALF = np.clip((np.mgrid[0:OH, 0:OW][1].astype(np.float32) / OW - 0.47) / 0.04, 0, 1)   # nothing left of the middle
     gray = np.asarray(ImageOps.grayscale(past), np.float32) / 255.0
     dark, light = np.array([3, 26, 22], np.float32), np.array([40, 185, 150], np.float32)
     duo = dark[None, None, :] + (light - dark)[None, None, :] * np.clip(gray * 1.25, 0, 1)[..., None]
@@ -5567,7 +5534,7 @@ def prep_past_green(ov):
     def fn(tl, dur):
         p = ease_out(prog(tl, 0.0, 1.1)) * 1.05
         a = np.clip((p - fld) / 0.07, 0, 1)
-        a = a * (fld < 0.95)
+        a = a * (fld < 0.95) * HALF
         m = Image.fromarray((a * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(1.2))
         s = tinted.copy()
         s.putalpha(m)
@@ -6339,8 +6306,8 @@ def prep_map(ov, multi=False):
         else:
             a0 = pins[0]
             a1 = pins[1] if len(pins) > 1 else pins[0]
-            vw = lerp(span * 2.2, span * 1.2, k)
-            cx, cy = lerp(a0[0], a1[0] * 0.5 + a0[0] * 0.5, k), lerp(a0[1], a1[1] * 0.5 + a0[1] * 0.5, k)
+            vw = lerp(span * 2.8, span * 2.0, k)   # both places and the whole arrow always stay in the picture
+            cx, cy = (a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2
         quad = [(min(max(x_, 0), pw - 1), min(max(y_, 0), ph - 1)) for x_, y_ in map_camera_quad(pw, ph, cx, cy, vw)]
         bx0, by0 = int(max(0, min(q[0] for q in quad) - 3)), int(max(0, min(q[1] for q in quad) - 3))
         bx1, by1 = int(min(pw, max(q[0] for q in quad) + 3)), int(min(ph, max(q[1] for q in quad) + 3))
@@ -6622,7 +6589,7 @@ def prep_attributes(ov):
     d = np.hypot((xs / OW - 0.5) / 0.6, (ys / OH - 0.5) / 0.6)
     arr = np.asarray(pan, np.float32) * 0.30 + np.array([95, 8, 12], np.float32)[None, None, :] * np.clip(1.1 - d, 0, 1)[..., None] * 0.7
     bg = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    mask = subject_mask(ov["img"])
+    mask = subject_mask(ov["img"], main=True)
     glow = None
     gx = gy = 0
     cut = None
@@ -6638,11 +6605,11 @@ def prep_attributes(ov):
         cb = None
     cxm = ((cb[0] + cb[2]) / 2 - OX) if cb else W / 2
     top = (cb[1] - OY) if cb else 0.1 * H
-    spots = [(0.2, 0.30, "l"), (0.2, 0.62, "l"), (0.80, 0.34, "r"), (0.80, 0.50, "r"), (0.80, 0.66, "r"), (0.2, 0.46, "l")]
+    spots = [(0.27, 0.30, "l"), (0.27, 0.62, "l"), (0.73, 0.34, "r"), (0.73, 0.50, "r"), (0.73, 0.66, "r"), (0.27, 0.46, "l")]
     labels = []
     for i, it in enumerate(items):
-        lab = txt(str(it.get("label") or "").upper(), "pop_m", 17, (255, 255, 255))
-        sub = txt(str(it.get("sub") or "").upper(), "pop_m", 11, (110, 255, 140)) if it.get("sub") else None
+        lab = txt(str(it.get("label") or "").upper(), "pop_m", 25, (255, 255, 255), shadow=(1, 2, 3, 0.9))
+        sub = txt(str(it.get("sub") or "").upper(), "pop_m", 15, (110, 255, 140)) if it.get("sub") else None
         labels.append((lab, sub, spots[i % len(spots)], bool(it.get("ok", True))))
     per = max(0.5, min(0.9, (ov["dur"] - 1.2) / max(1, len(items))))
 
@@ -7026,30 +6993,197 @@ def prep_char_reports(ov):
     return fn
 
 
+def prep_person_fact(ov):
+    """A precise fact about one person from a source (how long, how old, what condition): newsprint, a torn card with the text, the key words
+    circled in red and the person's photo tilted beside it."""
+    p = ov["p"]
+    bg = parchment(OW, OH, ov["seed"] + 21).convert("RGBA")
+    d = ImageDraw.Draw(bg)
+    ff = FX_F("serif_r", 12)
+    words = (p.get("filler") or p.get("body") or "news").split() or ["news"]
+    for i in range(44):
+        line, pos = [], i * 5
+        while d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < OW:
+            line.append(words[pos % len(words)])
+            pos += 1
+        d.text((0, 4 + i * 20), " ".join(line), font=ff, fill=(110, 98, 80, 110))
+    paras = [{"t": str(p.get("title") or p.get("label") or ""), "role": "serif_b", "size": 25, "fill": (30, 24, 22), "align": "center"},
+             {"t": str(p.get("sub") or ""), "role": "serif_b", "size": 21, "fill": (30, 24, 22), "gap": 12, "align": "left"} if p.get("sub") else None,
+             {"t": p.get("body") or "", "role": "serif_r", "size": 22, "fill": (25, 20, 18), "mark": True, "gap": 8, "align": "left"}]
+    tb = TB([x for x in paras if x], int(0.36 * W), "left")
+    card, pad = paper_sprite(tb.w + 56, tb.h + 56, ov["seed"], amp=8)
+    card = rot_spr(card, -1.5)
+    rule = fx_blank(tb.w, 4)
+    ImageDraw.Draw(rule).line([(0, 2), (tb.w, 2)], fill=(150, 40, 40, 255), width=2)
+    port = ov["assets"].get("portrait") or ov["img"]
+    pol = polaroid(port, int(0.23 * W), 0.04, rot=8, ratio=1.15)
+    rng = tb.find(p.get("quote") or "")
+    box = tb.phrase_box(p.get("circle") or "")
+    cache = {}
+
+    def fn(tl, dur):
+        a = ease_out(prog(tl, 0, 0.3))
+        out = [It(bg, 0, 0, a)]
+        k = ease_out(prog(tl, 0.1, 0.65))
+        pp = round(prog(tl, 0.7, max(1.8, dur - 0.5)) * 40) / 40.0
+        if pp not in cache:
+            cache.clear()
+            cache[pp] = tb.marks(rng, pp, "marker", (255, 232, 0), 0)
+        un, ov_ = cache[pp]
+        comp = card.copy()
+        ox_, oy_ = pad + 28, pad + 28
+        comp.alpha_composite(un, (ox_, oy_))
+        comp.alpha_composite(tb.sprite, (ox_, oy_))
+        comp.alpha_composite(ov_, (ox_, oy_))
+        if box is not None:   # the key words are circled in red once they have been said
+            pc = prog(tl, 1.0 + 0.5 * (dur / 6.0), 1.5 + 0.5 * (dur / 6.0))
+            if pc > 0:
+                x0, y0, x1, y1 = box
+                el = fx_blank(comp.width, comp.height)
+                ed = ImageDraw.Draw(el)
+                ed.arc([ox_ + x0 - 12, oy_ + y0 - 8, ox_ + x1 + 12, oy_ + y1 + 8], -90, -90 + 360 * pc, fill=(205, 28, 40, 255), width=3)
+                comp.alpha_composite(el)
+        out.append(It(comp, *C(lerp(-0.5 * W, 0.07 * W, k), 0.12 * H), 1.0))
+        out.append(It(pol, *C(lerp(W, 0.64 * W, k), 0.14 * H), 1.0))
+        return out
+    return fn
+
+
 # =====================================================================================================================
 # THE PLANNER: which technique where.  Rule: when a situation of the list is in a sentence, its technique IS used there (strict).
 # =====================================================================================================================
 FX_PREP = {
-    "name_patti": prep_name_patti, "big_name": prep_big_name, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
+    "name_patti": prep_name_patti, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
     "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "tick_cross": prep_tick_cross,
     "new_old": prep_new_old, "split_ba": prep_split_ba, "split_compare": prep_split_compare, "past_green": prep_past_green,
     "month_slider": prep_month_slider, "source": prep_source, "diary_book": prep_diary_book, "famous_person": prep_famous_person,
     "media_report": prep_media_report, "table_reports": prep_table_reports, "char_reports": prep_char_reports,
     "map_travel": prep_map_travel, "multi_map": prep_multi_map, "enumerate": prep_enumerate, "many_images": prep_many_images,
     "crowd_images": prep_crowd_images, "connection": prep_connection, "attributes": prep_attributes, "right_wrong": prep_right_wrong,
-    "gather": prep_gather, "research_center": prep_research_center,
+    "gather": prep_gather, "research_center": prep_research_center, "person_fact": prep_person_fact,
 }
 FX_ZONES = {
-    "name_patti": {"br"}, "big_name": {"full"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
+    "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
     "talk_bubbles": {"top"}, "question": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
     "past_green": {"right"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
     "table_reports": {"full"}, "char_reports": {"full"}, "map_travel": {"full"}, "multi_map": {"full"}, "enumerate": {"full"}, "many_images": {"full"},
-    "crowd_images": {"full"}, "connection": {"full"}, "attributes": {"full"}, "right_wrong": {"full"}, "gather": {"full"}, "research_center": {"full"},
+    "crowd_images": {"full"}, "person_fact": {"full"}, "connection": {"full"}, "attributes": {"full"}, "right_wrong": {"full"}, "gather": {"full"}, "research_center": {"full"},
 }
-FX_PRIO = ["split_compare", "map_travel", "multi_map", "table_reports", "char_reports", "media_report", "crowd_images", "many_images", "enumerate", "connection",
-           "attributes", "research_center", "right_wrong", "gather", "diary_book", "new_old", "split_ba", "big_name", "past_green", "source", "relation_names",
+FX_PRIO = ["split_compare", "map_travel", "multi_map", "table_reports", "char_reports", "person_fact", "media_report", "crowd_images", "many_images", "enumerate", "connection",
+           "attributes", "research_center", "right_wrong", "gather", "diary_book", "new_old", "split_ba", "past_green", "source", "relation_names",
            "name_patti", "famous_person", "talk_bubbles", "tick_cross", "place_corner", "month_slider", "year_slider", "question"]
 FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "place_corner": 1.6, "talk_bubbles": 1.6, "tick_cross": 2.0}
+
+# =====================================================================================================================
+# OUT ANIMATIONS: like in the reference every overlay has its own way out and is completely gone 1 second before the glide starts
+# =====================================================================================================================
+FX_OUT = {   # kind: (style, seconds, length of the in-animation that is played backwards for style "reverse")
+    "name_patti": ("fade_slide", 0.45, 0), "place_corner": ("fade_slide", 0.45, 0), "relation_names": ("fade_slide", 0.45, 0),
+    "year_slider": ("slide_down", 0.5, 0), "month_slider": ("slide_down", 0.45, 0),
+    "talk_bubbles": ("scale", 0.35, 0), "question": ("scale", 0.35, 0), "tick_cross": ("scale", 0.4, 0),
+    "past_green": ("reverse", 0.8, 1.15), "split_ba": ("reverse", 0.55, 0.6), "split_compare": ("reverse", 0.8, 1.3),
+    "new_old": ("scale_fade", 0.5, 0), "enumerate": ("scale_fade", 0.5, 0), "connection": ("scale_fade", 0.5, 0), "attributes": ("scale_fade", 0.5, 0),
+    "right_wrong": ("scale_fade", 0.5, 0), "gather": ("scale_fade", 0.5, 0), "table_reports": ("scale_fade", 0.5, 0),
+    "map_travel": ("glitch", 0.5, 0), "multi_map": ("glitch", 0.5, 0), "research_center": ("glitch", 0.5, 0), "media_report": ("glitch", 0.5, 0),
+    "many_images": ("glitch", 0.5, 0), "crowd_images": ("glitch", 0.5, 0),
+    "diary_book": ("curl", 0.65, 0), "char_reports": ("curl", 0.65, 0), "person_fact": ("curl", 0.65, 0),
+    "famous_person": ("fly", 0.5, 0),
+}
+FX_SRC_OUT = {"br": ("slide_blur_r", 0.45), "tag_blue": ("slide_blur_r", 0.45), "bl_flush": ("slide_blur_l", 0.45), "bl_tag": ("slide_blur_l", 0.45),
+              "bottom_center": ("slide_blur_l", 0.45), "big_left": ("slide_blur_l", 0.45), "center_big": ("scale_fade", 0.5),
+              "paper_card_bl": ("fly", 0.5), "banner_red": ("fly", 0.5), "card_tr": ("fly", 0.5), "paper_full": ("curl", 0.65), "page_flip": ("curl", 0.65)}
+FX_OUT_LEN = {k: v[1] for k, v in FX_OUT.items()}
+FX_OUT_LEN["source"] = 0.5
+
+
+def fx_out_for(o):
+    if o["kind"] == "source":
+        st, d = FX_SRC_OUT.get((o.get("p") or {}).get("style"), ("fade_slide", 0.45))
+        return st, d, 0
+    return FX_OUT.get(o["kind"], ("fade_slide", 0.45, 0))
+
+
+def fx_canvas(items):
+    """All items of an overlay drawn into one panel-sized picture."""
+    cv = fx_blank(OW, OH)
+    for it in items:
+        s = it.s if it.a >= 0.999 else fx_alpha(it.s, it.a)
+        if s is None:
+            continue
+        x, y = int(round(it.x)), int(round(it.y))
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(OW, x + s.width), min(OH, y + s.height)
+        if x1 > x0 and y1 > y0:
+            cv.alpha_composite(s.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
+    return cv
+
+
+def fx_out_items(items, style, q, seed):
+    """The items of an overlay on their way out (q 0..1)."""
+    if style == "fade_slide":
+        return [It(i.s, i.x, i.y + 18 * q, i.a * (1 - q)) for i in items]
+    if style == "slide_down":
+        return [It(i.s, i.x, i.y + q * 0.28 * H, i.a * (1 - q ** 1.6)) for i in items]
+    if style == "scale":
+        out = []
+        for i in items:
+            k = max(0.05, 1 - 0.7 * q)
+            s = scale_spr(i.s, k)
+            out.append(It(s, i.x + (i.s.width - s.width) / 2, i.y + (i.s.height - s.height) / 2, i.a * (1 - q ** 1.5)))
+        return out
+    if style == "scale_fade":
+        k = 1 - 0.10 * q
+        out = []
+        for i in items:
+            s = scale_spr(i.s, k)
+            cx0, cy0 = i.x + i.s.width / 2, i.y + i.s.height / 2
+            nx, ny = OW / 2 + (cx0 - OW / 2) * k, OH / 2 + (cy0 - OH / 2) * k
+            out.append(It(s, nx - s.width / 2, ny - s.height / 2, i.a * (1 - q)))
+        return out
+    if style in ("slide_blur_l", "slide_blur_r"):
+        dr = 1 if style.endswith("r") else -1
+        out = []
+        for i in items:
+            s = i.s
+            if q > 0.05 and s.width * s.height < 700000:
+                s = s.filter(ImageFilter.GaussianBlur(min(14, q * 16)))
+            out.append(It(s, i.x + dr * q * 0.5 * W, i.y, i.a * (1 - q ** 1.3)))
+        return out
+    if style == "fly":
+        out = []
+        for i in items:
+            s = rot_spr(i.s, -14 * q)
+            out.append(It(s, i.x + (i.s.width - s.width) / 2 - 0.18 * W * q, i.y + (i.s.height - s.height) / 2 - 0.10 * H * q, i.a * (1 - q ** 1.4)))
+        return out
+    np = _np()
+    cv = fx_canvas(items)
+    if style == "glitch":
+        rs = np.random.RandomState(seed + int(q * 14))
+        arr = np.array(cv, np.uint8)
+        y = 0
+        while y < OH:
+            hh = int(rs.randint(8, 70))
+            sh = int(rs.normal(0, 1) * q * 0.22 * OW)
+            if hh > 0 and abs(sh) > 1:
+                arr[y:y + hh] = np.roll(arr[y:y + hh], sh, axis=1)
+            if rs.rand() < q * 0.35:
+                arr[y:y + hh, :, 3] = 0
+            y += hh
+        sp = int(q * 18)
+        if sp:
+            arr[..., 0] = np.roll(arr[..., 0], sp, axis=1)
+            arr[..., 2] = np.roll(arr[..., 2], -sp, axis=1)
+        return [It(Image.fromarray(arr, "RGBA"), 0, 0, 1 - q ** 1.4)]
+    if style == "curl":
+        wv = max(2, int(OW * (1 - q)))
+        sq = cv.resize((wv, OH), Image.BILINEAR)
+        shade = fade_sprite(max(2, min(int(0.16 * OW), wv)), OH, "r", 170, 1.0)
+        sq.alpha_composite(shade, (wv - shade.width, 0))
+        out = fx_blank(OW, OH)
+        out.paste(sq, (0, 0))
+        return [It(out, 0, 0, 1.0 if q < 0.85 else (1 - q) / 0.15)]
+    return [It(i.s, i.x, i.y, i.a * (1 - q)) for i in items]
+
 
 HI_UNITS = {}
 for _i, _w in enumerate("एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस".split(), 1):
@@ -7147,7 +7281,7 @@ def fx_rows(scenes):
 
 
 FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly contains that situation; otherwise leave it out / null. Never invent. English only in values, names in English letters):
-- "intro_person": {"name": "...", "closeup": false}   a NAMED person of the story is mentioned for the FIRST time in the video (names already introduced are listed below: do not repeat them).
+- "intro_person": {"name": "..."}   a NAMED person of the story is mentioned for the FIRST time in the video (names already introduced are listed below: do not repeat them).
 - "compare": {"items": [{"label": "short caption <=5 words", "prompt": "what the picture shows"}]}   2 or 3 things (institutions, people, places, groups, reports) are put side by side.
 - "past": {"prompt": "the past moment as a picture"}   the sentence tells about the person's EARLIER life / childhood / an earlier moment (a flashback).
 - "source": {"src": "passage id", "quote": "words copied EXACTLY, letter for letter, from that passage"}   the sentence states a fact that is written in one of the REAL PASSAGES (use the id of that passage; quote at most 30 words, the part that says that fact).
@@ -7174,6 +7308,7 @@ FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly conta
 - "research": {"caption": "ORIGINAL IMAGE OF NAME", "evidence": [{"label": "YELLOW SAREE", "prompt": "picture"}]}   an investigation / research / inquiry starts or goes on about a person.
 - "right_wrong": {"left": {"label": "...", "ok": false, "prompt": "picture"}, "right": {"label": "...", "ok": true, "prompt": "picture"}}   one side is told as right / true / confirmed and the other as wrong / false / disproved.
 - "gather": {"items": [{"label": "INTERVIEWS", "prompt": "picture"}], "final": "REPORT", "people_label": "RESEARCHER & SCIENTIST"}   different evidence / sources / people are brought together into ONE final record, file or report.
+- "person_fact": {"src": "passage id", "quote": "exact words from the passage that state the fact", "circle": "the key words inside the quote (a number, a duration, an age, a condition) copied exactly"}   the sentence tells ONE precise fact about a specific person (how long it lasted, how old, what happened to the body, what condition) and it is written in a passage.
 - "written": {"kind": "diary|book|letter|file", "title": "...", "author": "...", "page": null, "quote": "exact words if one of the passages has them"}   the words of a diary / book / letter / important file are quoted.
 For every filled situation also give "w": the index (0-based, inside THIS sentence) of the word where the sentence starts to talk about it."""
 
@@ -7238,7 +7373,7 @@ def fx_specs(row, a, last):
         d = a["intro_person"] if isinstance(a["intro_person"], dict) else {"name": str(a["intro_person"])}
         nm = str(d.get("name") or "").strip()
         if nm:
-            out.append(("big_name" if d.get("closeup") else "name_patti", {"name": nm}, {}, aw(a)))
+            out.append(("name_patti", {"name": nm}, {}, aw(a)))
     if a.get("compare"):
         its = [x for x in _lst((a["compare"] or {}).get("items")) if isinstance(x, dict)][:3]
         if len(its) >= 2:
@@ -7344,6 +7479,21 @@ def fx_specs(row, a, last):
     return out
 
 
+def fx_person_fact_spec(row, a):
+    d = a.get("person_fact")
+    if not isinstance(d, dict):
+        return None
+    sid = str(d.get("src") or row["src"] or "").strip()
+    if sid not in SRC_PARAS:
+        sid = row["src"] if row["src"] in SRC_PARAS else ""
+    if not sid:
+        return None
+    p = src_params(SRC_PARAS[sid], str(d.get("quote") or ""))
+    p["circle"] = str(d.get("circle") or "")
+    p["filler"] = SRC_PARAS[sid]["text"]
+    return ("person_fact", p, {}, int(_fnum(d.get("w"), 0) or 0))
+
+
 def fx_source_spec(row, a, style_hist, taken_zones, rng):
     """The text source card of a sentence (words copied from the real passage)."""
     d = a.get("source")
@@ -7391,7 +7541,11 @@ def fx_plan(rows, ann, seed=0):
         specs.sort(key=lambda s: FX_PRIO.index(s[0]) if s[0] in FX_PRIO else 99)
         for s in specs:
             taken |= FX_ZONES.get(s[0], {"full"})
-        src = fx_source_spec(row, a, style_hist, taken, rng)
+        pf = fx_person_fact_spec(row, a)
+        if pf:   # its own card carries the source text, so the plain source card is not added again
+            specs.append(pf)
+            taken |= {"full"}
+        src = None if pf else fx_source_spec(row, a, style_hist, taken, rng)
         if src:
             specs.append(src)
         if not specs:
@@ -7403,7 +7557,9 @@ def fx_plan(rows, ann, seed=0):
             zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else FX_ZONES.get(kind, {"full"})
             if kind == "source" and p.get("style") == "card_tr":
                 zones = {"tr"}
-            items.append({"kind": kind, "p": p, "assets_req": assets, "t0": max(row["t0"], t0), "t1": row["t1"], "zones": zones, "row": row["id"], "w": w})
+            t_start = max(row["t0"], t0)
+            t_end = max(min(row["t1"], row["t1"] - (SCROLL_SEC * 0.575 + 1.0) - FX_OUT_LEN.get(kind, 0.5)), t_start + 1.6)   # gone 1 s before the glide starts
+            items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "zones": zones, "row": row["id"], "w": w})
         # share the time of the sentence between overlays that need the same place
         items.sort(key=lambda o: (o["t0"], FX_PRIO.index(o["kind"]) if o["kind"] in FX_PRIO else 99))
         placed = []
@@ -7471,7 +7627,7 @@ Return ONLY JSON: {{"s": [{{"id": "S0.1", "keys": ["time", "place"]}}]}}"""
 # EXTRA PICTURES, PREPARATION AND THE RENDER ENGINE
 # =====================================================================================================================
 FX_STATE = {"plan": []}
-FX_KEY_KIND = {"intro_person": {"name_patti", "big_name"}, "compare": {"split_compare"}, "past": {"past_green"}, "source": {"source"}, "travel": {"map_travel"},
+FX_KEY_KIND = {"intro_person": {"name_patti"}, "compare": {"split_compare"}, "past": {"past_green"}, "source": {"source", "person_fact"}, "person_fact": {"person_fact"}, "travel": {"map_travel"},
                "relation": {"relation_names"}, "time": {"year_slider"}, "place": {"place_corner"}, "report": {"table_reports"}, "dialogue": {"talk_bubbles"},
                "before_after": {"split_ba"}, "yes_no": {"tick_cross"}, "report_person": {"char_reports"}, "new_old": {"new_old"}, "span": {"month_slider"},
                "question": {"question"}, "list": {"enumerate"}, "many": {"many_images"}, "media": {"media_report"}, "notable": {"famous_person"},
@@ -7552,18 +7708,106 @@ def fx_prepare(scenes, topic, imgdir):
     return plan
 
 
+# ---- how every overlay goes out BEFORE its picture starts to glide.
+# From the reference video: the text cards slide out to the left with motion blur, full pages curl away, maps break into glitch slices, speech bubbles
+# shrink. Everything else has no separate exit in the reference (it stays until the cut), so it goes out the way it came in: its own in-animation played backwards.
+FX_OUT = {   # kind: (style, length of the in-animation that is played backwards, seconds of the exit)
+    "name_patti": ("rev", 0.95, 0.40), "relation_names": ("rev", 1.2, 0.40), "year_slider": ("slide_down", 0, 0.40), "place_corner": ("rev", 1.0, 0.40),
+    "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
+    "split_compare": ("rev", 1.4, 0.50), "split_ba": ("rev", 0.7, 0.45), "new_old": ("rev", 1.1, 0.45), "past_green": ("rev", 1.2, 0.50),
+    "map_travel": ("glitch", 0, 0.35), "multi_map": ("glitch", 0, 0.35), "famous_person": ("rev", 0.6, 0.40),
+}
+FX_SRC_OUT = {"br": "slide_blur", "bl_flush": "slide_blur", "bl_tag": "slide_blur", "big_left": "slide_blur", "bottom_center": "slide_blur", "tag_blue": "slide_blur",
+              "center_big": "fade", "paper_card_bl": "fly_out", "banner_red": "fly_out", "card_tr": "fly_out", "paper_full": "curl", "page_flip": "curl"}
+
+
+def fx_out_for(ov):
+    if ov["kind"] == "source":
+        return FX_SRC_OUT.get(ov["p"].get("style"), "fade"), 0, 0.40
+    return FX_OUT.get(ov["kind"], ("fade", 0, 0.40))
+
+
+def _bg_item(it):
+    return it.s.width >= OW * 0.9
+
+
+def fx_exit_items(items, style, xo, seed):
+    """The items of an overlay at exit progress xo (0..1), for the styles that are made from the finished picture of the overlay."""
+    e = ease_io(xo)
+    out = []
+    for it in items:
+        s, x, y, a = it.s, it.x, it.y, it.a
+        if style == "fade":
+            out.append(It(s, x, y, a * (1 - e)))
+        elif style == "slide_down":
+            out.append(It(s, x, y + e * 0.22 * H, a * (1 - e)))
+        elif style == "fade_up":
+            out.append(It(s, x, y - e * 40, a * (1 - e)))
+        elif style == "slide_blur":      # the card flies to the left with motion blur (reference 9:03)
+            if _bg_item(it):
+                out.append(It(s, x, y, a * (1 - e)))
+            else:
+                bs = s.filter(ImageFilter.GaussianBlur(1 + 9 * e)) if e > 0.04 else s
+                out.append(It(bs, x - (xo ** 2.0) * 0.62 * W, y, a * (1 - 0.5 * e)))
+        elif style == "fly_out":         # the torn card flies back out the way it came in
+            if _bg_item(it):
+                out.append(It(s, x, y, a * (1 - e)))
+            else:
+                r = rot_spr(s, -12 * e) if e > 0.03 else s
+                out.append(It(r, x - 0.16 * W * e - (r.width - s.width) / 2, y - 0.05 * H * e - (r.height - s.height) / 2, a * (1 - e)))
+        elif style == "shrink":
+            if _bg_item(it):
+                out.append(It(s, x, y, a * (1 - e)))
+            else:
+                k = max(0.03, 1 - e)
+                ss = scale_spr(s, k)
+                out.append(It(ss, x + (s.width - ss.width) / 2, y + (s.height - ss.height) / 2, a * (1 - 0.6 * e)))
+        elif style == "curl":            # a page is turned away to the left
+            if it.s.height >= OH * 0.9 and it.s.width >= OW * 0.9:
+                wv = max(2, int(s.width * (1 - e)))
+                sq = s.resize((wv, s.height), Image.BILINEAR)
+                edge = fade_sprite(min(wv, int(0.22 * OW)), s.height, "r", int(170 * e), 1.0)
+                sq.alpha_composite(edge, (wv - edge.width, 0))
+                out.append(It(sq, x, y, a))
+            else:
+                out.append(It(s, x, y, a * (1 - e)))
+        elif style == "glitch":          # map: horizontal slices jump apart and the picture breaks up (reference 3:21)
+            if _bg_item(it) and it.s.height >= OH * 0.5:
+                rr = random.Random(seed * 31 + int(xo * 9))
+                gl = fx_blank(s.width, s.height)
+                nb = 16
+                bh = s.height // nb + 1
+                for b_ in range(nb):
+                    dx = int(rr.uniform(-1, 1) * (0.05 + 0.3 * e) * s.width) if rr.random() < 0.4 + 0.5 * e else 0
+                    band = s.crop((0, b_ * bh, s.width, min(s.height, (b_ + 1) * bh)))
+                    gl.paste(band, (dx, b_ * bh))
+                out.append(It(gl, x, y, a * (1 - 0.8 * e * e)))
+            else:
+                out.append(It(s, x, y, a * (1 - e)))
+        else:
+            out.append(It(s, x, y, a * (1 - e)))
+    return out
+
+
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
-    """Glue every overlay to the picture of its sentence."""
+    """Glue every overlay to the picture of its sentence. It goes out (own exit animation) BEFORE the picture starts to glide to the next one."""
     n = len(segs)
     pool = list(dict.fromkeys(imgs))
     out = []
     for idx, o in enumerate(plan):
         k = min(bisect.bisect_right(tb, o["t0"] + 0.02), n - 1)
         glide = k < n - 1 and o["t1"] >= segs[k]["t1"] - 0.06
-        vis_end = (tb[k] + h[k]) if glide else (o["t1"] + 0.35)
+        end_abs = (tb[k] - h[k] - 0.04) if glide else o["t1"]      # the picture starts to glide at tb - h: the overlay is gone by then
         ov = dict(o)
-        ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "dur": max(1.5, o["t1"] - o["t0"]), "glide": glide,
-                   "vis_end": vis_end, "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
+        ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": glide,
+                   "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
+        style, el, ol = fx_out_for(ov)
+        if end_abs - o["t0"] < 0.9:                                 # too little time for an overlay to come and go
+            ov["dead"] = True
+            log(f"edit fx: {o['kind']} at {o['t0']:.1f}s has only {end_abs - o['t0']:.1f}s before its picture glides away, skipped")
+        ol = max(0.2, min(ol, 0.35 * (end_abs - o["t0"])))
+        ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end_abs - ol, "vis_end": end_abs,
+                   "dur": max(1.5, end_abs - o["t0"] - ol + 0.3)})
         out.append(ov)
     out.sort(key=lambda x: x["t0"])
     return out
@@ -7584,17 +7828,22 @@ def fx_fn(ov):
 
 
 def fx_apply(fr, ovs, t, ux, uy, pos):
-    """Draw every overlay that is on screen now on the frame. Each one is glued to its picture, so it glides away with it."""
+    """Draw every overlay that is on screen now on the frame (glued to its picture; it has gone out before the picture glides away)."""
     S = W / (0.84 * _PW)
     for ov in ovs:
         if t < ov["t0"] or t > ov["vis_end"] or ov["dead"]:
             continue
         fn = fx_fn(ov)
-        fade = 1.0 if (ov["glide"] or t <= ov["t1"]) else max(0.0, 1 - (t - ov["t1"]) / 0.35)
-        if fade <= 0:
-            continue
         try:
-            items = fn(t - ov["t0"], ov["dur"])
+            if t < ov["out_t"]:
+                items = fn(t - ov["t0"], ov["dur"])
+            else:
+                xo = _c01((t - ov["out_t"]) / max(1e-3, ov["out_len"]))
+                if ov["out_style"] == "rev":      # the in-animation backwards
+                    tt = max(0.0, ov["out_el"] * (1 - ease_io(xo)))
+                    items = [It(i_.s, i_.x, i_.y, i_.a * (1 - 0.85 * ease_io(max(0.0, xo - 0.65) / 0.35))) for i_ in fn(tt, ov["dur"])]
+                else:
+                    items = fx_exit_items(fn(max(0.0, ov["out_t"] - ov["t0"]), ov["dur"]), ov["out_style"], xo, ov["seed"])
         except Exception as e:  # noqa
             log(f"edit fx {ov['kind']} failed at {t:.1f}s: {type(e).__name__}: {str(e)[:120]}")
             ov["dead"] = True
@@ -7603,7 +7852,7 @@ def fx_apply(fr, ovs, t, ux, uy, pos):
         sx = W / 2 + (pos[k][0] - ux) * S - OW / 2
         sy = H / 2 + (pos[k][1] - uy) * S - OH / 2
         for it in items:
-            a = it.a * fade
+            a = it.a
             s = it.s if a >= 0.999 else fx_alpha(it.s, a)
             if s is None:
                 continue
