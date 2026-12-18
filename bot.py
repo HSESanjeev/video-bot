@@ -4772,13 +4772,16 @@ class TB:
             wmax = max(wmax, lw)
             placed.append((pi, ln, f, fill, lh, marked, y, lw, al, strk, shd))
             y += lh
+        self.total_chars = sum(sum(len(w_[0]) + 1 for w_ in pl[1]) for pl in placed)
         self.w, self.h = int(max(wmax, 1)) + 8, int(y) + 10
         self.sprite = fx_blank(self.w, self.h)
         d = ImageDraw.Draw(self.sprite)
         cc = {}
         wi = {}
+        self.lines = []   # (y0, y1, x0, x1, chars) of every line, in reading order (for the typewriter reveal)
         for (pi, ln, f, fill, lh, marked, yy, lw, al, strk, shd) in placed:
             x_off = 0 if al == "left" else ((self.w - 8 - lw) if al == "right" else (self.w - 8 - lw) / 2)
+            self.lines.append((yy, yy + lh, x_off, x_off + lw + 6, sum(len(w_[0]) + 1 for w_ in ln)))
             for (w_, xr, ww) in ln:
                 x = x_off + xr + 2
                 if shd:
@@ -4800,6 +4803,26 @@ class TB:
                 i = body.lower().find(q.lower()) if q else -1
                 return (i, i + len(q)) if i >= 0 else (0, len(body))
         return (0, 0)
+
+    def partial(self, p):
+        """The text as if it was being typed: p 0..1 of all characters, line after line, the last line cut at the typing position."""
+        if p >= 0.999:
+            return self.sprite
+        budget = self.total_chars * _c01(p)
+        m = Image.new("L", self.sprite.size, 0)
+        md = ImageDraw.Draw(m)
+        for (y0, y1, x0, x1, n) in self.lines:
+            if budget <= 0:
+                break
+            if budget >= n:
+                md.rectangle([0, int(y0), self.sprite.width, int(y1)], fill=255)
+                budget -= n
+            else:
+                md.rectangle([0, int(y0), int(x0 + (x1 - x0) * budget / max(1, n)), int(y1)], fill=255)
+                budget = 0
+        out = self.sprite.copy()
+        out.putalpha(ImageChops.multiply(out.getchannel("A"), m))
+        return out
 
     def phrase_box(self, phrase):
         """Box (x0, y0, x1, y1) of the words of `phrase` in the marked paragraph (first line of it), or None."""
@@ -4840,6 +4863,9 @@ class TB:
                 do.line([(s[0] - pad, s[4]), (s[1] + pad, s[4] + 0.6)], fill=tuple(color) + (255,), width=thick)
             elif style == "marker":
                 du.rounded_rectangle([s[0] - 3, s[2], s[1] + 3, s[3]], radius=3, fill=tuple(color) + (235,))
+            elif style == "mu":   # marker with a thin red line under it (reference 6:30)
+                du.rounded_rectangle([s[0] - 3, s[2], s[1] + 3, s[3]], radius=3, fill=tuple(color) + (235,))
+                do.line([(s[0] - 3, s[4] + 2), (s[1] + 3, s[4] + 2.6)], fill=(222, 30, 40, 255), width=2)
             elif style == "box":
                 du.rounded_rectangle([s[0] - 3, s[2] - 1, s[1] + 3, s[3] + 1], radius=4, fill=tuple(color) + (110,))
         return under, over
@@ -5121,10 +5147,10 @@ def prep_name_patti(ov):
     def fn(tl, dur):
         out = []
         if glow is not None:
-            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.05, 0.55))))
-        s = wipe_x(pat, ease_out(prog(tl, 0.30, 0.85)))
+            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.0, 0.45))))
+        s = wipe_x(pat, prog(tl, 0.45, 1.25))    # ribbon and letters come together (S, SU, SUM ... as in the reference)
         if s is not None:
-            out.append(It(s, px - 24 * (1 - ease_out(prog(tl, 0.30, 0.85))), py, 1.0))
+            out.append(It(s, px, py, 1.0))
         return out
     return fn
 
@@ -5229,16 +5255,19 @@ def prep_year_slider(ov):
 
     def fn(tl, dur):
         a_in = ease_out(prog(tl, 0.0, 0.45))
-        k = ease_io(prog(tl, 0.15, 1.25))
+        t_end = max(1.2, min(dur - 0.9, 2.4))      # reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
+        k = ease_io(prog(tl, 0.35, t_end))
         off = (1 - k) * 11 * ppy * direction   # the strip slides: later years come from the right when going forward
         sx = int(W / 2 - (W / 2) + off)
         win = strip.crop((int(sw / 2 - W / 2 - off), 0, int(sw / 2 + W / 2 - off), 90))
         out = [It(fade_b, 0, OH - fade_b.height, a_in), It(fade_l, 0, OH - fade_l.height, a_in), It(fade_r, OW - fade_r.width, OH - fade_r.height, a_in)]
-        out.append(It(win, OX, ybar - 48, a_in))
+        wsl = wipe_x(win, ease_out(prog(tl, 0.1, 0.6)))
+        if wsl is not None:
+            out.append(It(fx_alpha(wsl, ease_out(prog(tl, 0.1, 0.5))) or wsl, OX, ybar - 48, 1.0))
         dot = fx_blank(26, 26)
         ImageDraw.Draw(dot).ellipse([2, 2, 23, 23], fill=(255, 255, 255, 255))
-        out.append(It(dot, OX + W / 2 - 13, ybar - 13, a_in))
-        pb = ease_back(prog(tl, 1.05, 1.45))
+        out.append(It(dot, OX + W / 2 - 13, ybar - 13, ease_out(prog(tl, 0.5, 0.8))))
+        pb = ease_back(prog(tl, t_end, t_end + 0.4))
         if pb > 0.02:
             bsp = scale_spr(box, pb)
             out.append(It(bsp, OX + W / 2 - bsp.width / 2, ybar - 40 - bsp.height / 2 - box.height / 2 + (box.height - bsp.height) / 2, _c01(pb * 1.6)))
@@ -5360,7 +5389,7 @@ def prep_question(ov):
 
 
 # ---------------------------------------------------------------- tick / cross circles
-CIRC_POS = [(0.44, 0.27), (0.72, 0.27), (0.58, 0.62), (0.86, 0.62)]
+CIRC_POS = [(0.50, 0.28), (0.80, 0.28), (0.63, 0.70), (0.88, 0.70)]
 
 
 def prep_tick_cross(ov):
@@ -5419,16 +5448,18 @@ def prep_new_old(ov):
     lo = txt(str(p.get("label_old") or "OLD STYLE").upper().replace(" ", "\n"), "heavy", 64, (250, 250, 250), stroke=1, stroke_fill=(0, 0, 0), spacing=-6, align="center", shadow=(2, 3, 5, 0.8))
 
     def fn(tl, dur):
-        k = ease_out(prog(tl, 0.0, 0.7))
+        k = ease_out(prog(tl, 0.0, 0.4))
         out = [It(dark, 0, 0, k * 0.8)]
-        pn = fx_blank(OW, OH)
-        pn.paste(panel, (int((1 - k) * (OW - xs0)), 0))
+        pn = panel.copy()
+        wm = Image.new("L", (OW, OH), 0)
+        ImageDraw.Draw(wm).rectangle([xs0, 0, int(xs0 + (OW - xs0) * k), OH], fill=255)
+        pn.putalpha(ImageChops.multiply(pn.getchannel("A"), wm.filter(ImageFilter.GaussianBlur(6))))
         out.append(It(pn, 0, 0, 1.0))
-        a = ease_back(prog(tl, 0.7, 1.1))
-        if a > 0.05:
-            s1, s2 = scale_spr(ln, a), scale_spr(lo, a)
-            out.append(It(s1, *C(0.075 * W + ln.width / 2 - s1.width / 2, 0.83 * H - s1.height / 2), 1.0))
-            out.append(It(s2, *C(0.90 * W - lo.width / 2 - s2.width / 2 + lo.width / 2, 0.83 * H - s2.height / 2), 1.0))
+        s1, s2 = wipe_x(ln, prog(tl, 0.45, 0.95)), wipe_x(lo, prog(tl, 0.7, 1.2))
+        if s1 is not None:
+            out.append(It(s1, *C(0.075 * W, 0.83 * H - ln.height / 2), 1.0))
+        if s2 is not None:
+            out.append(It(s2, *C(0.90 * W - lo.width, 0.83 * H - lo.height / 2), 1.0))
         return out
     return fn
 
@@ -5544,38 +5575,55 @@ def prep_past_green(ov):
 
 # ---------------------------------------------------------------- month / day / year counter ("3 MONTH")
 def prep_month_slider(ov):
+    """"1 MONTH" -> "2 MONTH" -> "3 MONTH": only the number rolls (new number comes up from below, or down from above for 'before'); in the end the whole thing moves to the middle and grows."""
     p = ov["p"]
     n = max(1, min(60, int(p.get("n") or 1)))
     unit = str(p.get("unit") or "month").upper()
     back = str(p.get("direction") or "after") == "before"
     seq = list(range(1, n + 1)) if n <= 6 else sorted({1, max(1, n // 3), max(1, 2 * n // 3), n})
-    sprs = {v: glow_text(f"{v} {unit}", "heavy", 78, (255, 52, 52), glow=(255, 30, 30), blur=9, ga=0.8) for v in seq}
-    big = glow_text(f"{n} {unit}", "heavy", 120, (255, 70, 60), glow=(255, 30, 20), blur=14, ga=0.9)
+    dig = {v: glow_text(str(v), "heavy", 80, (255, 52, 52), glow=(255, 30, 30), blur=9, ga=0.8) for v in seq}
+    unit_s = glow_text(unit, "heavy", 80, (255, 52, 52), glow=(255, 30, 30), blur=9, ga=0.8)
+    big_d = glow_text(str(n), "heavy", 124, (255, 70, 60), glow=(255, 30, 20), blur=14, ga=0.9)
+    big_u = glow_text(unit, "heavy", 124, (255, 70, 60), glow=(255, 30, 20), blur=14, ga=0.9)
     step = max(0.34, min(0.5, (ov["dur"] - 1.2) / max(1, len(seq))))
     xr, yc = 0.84 * W, 0.58 * H
-    fade = fade_sprite(OW, int(0.36 * OH), "b", 150, 1.0)
+    gap = 12
+
+    def place(d_, u_, cx, cy, k=1.0):
+        tw = d_.width + gap + u_.width
+        x0 = cx - tw / 2
+        return x0, x0 + d_.width + gap, cy
 
     def fn(tl, dur):
-        out = [It(fade, 0, OH - fade.height, ease_out(prog(tl, 0, 0.4)))]
+        out = []
         idx = min(len(seq) - 1, int(tl / step))
         lt = (tl - idx * step) / step
-        cur = sprs[seq[idx]]
+        cur = dig[seq[idx]]
         end_t = len(seq) * step
         if tl >= end_t + 0.15 and dur > end_t + 0.9:
             k = ease_io(prog(tl, end_t + 0.15, end_t + 0.75))
-            s = scale_spr(big, lerp(0.65, 1.0, k))
-            out.append(It(s, *C(lerp(xr - big.width * 0.5 * 0.65, W / 2 - s.width / 2, k), lerp(yc - 40, 0.47 * H - s.height / 2, k)), 1.0))
+            sc = lerp(0.65, 1.0, k)
+            d2, u2 = scale_spr(big_d, sc), scale_spr(big_u, sc)
+            cx_ = lerp(xr, W / 2, k)
+            cy_ = lerp(yc, 0.47 * H, k)
+            x0, x1, _ = place(d2, u2, cx_, cy_)
+            out.append(It(d2, *C(x0, cy_ - d2.height / 2), 1.0))
+            out.append(It(u2, *C(x1, cy_ - u2.height / 2), 1.0))
             return out
+        x0, x1, _ = place(dig[seq[0]], unit_s, xr, yc)
         move = ease_io(prog(lt, 0.0, 0.6))
         sgn = -1 if back else 1
+        out.append(It(unit_s, *C(x1, yc - unit_s.height / 2), ease_out(prog(tl, 0.05, 0.4))))
         if idx > 0 and move < 1:
-            prev = sprs[seq[idx - 1]]
-            out.append(It(prev, *C(xr - prev.width / 2, yc - prev.height / 2 - sgn * 46 * move), 1 - move))
-            out.append(It(cur, *C(xr - cur.width / 2, yc - cur.height / 2 + sgn * 46 * (1 - move)), move))
+            prev = dig[seq[idx - 1]]
+            out.append(It(prev, *C(x0, yc - prev.height / 2 - sgn * 46 * move), 1 - move))
+            out.append(It(cur, *C(x0, yc - cur.height / 2 + sgn * 46 * (1 - move)), move))
         else:
-            out.append(It(cur, *C(xr - cur.width / 2, yc - cur.height / 2), ease_out(prog(tl, 0.05, 0.4))))
+            out.append(It(cur, *C(x0, yc - cur.height / 2), ease_out(prog(tl, 0.05, 0.4))))
         return out
     return fn
+
+
 
 
 # =====================================================================================================================
@@ -5626,132 +5674,227 @@ def src_params(src, quote_text, extra=None):
     return p
 
 
-SRC_STYLES = ["br", "bl_flush", "bl_tag", "paper_card_bl", "big_left", "center_big", "bottom_center", "banner_red", "tag_blue", "paper_full", "page_flip"]
-SRC_ZONES = {"br": {"br", "bottom"}, "bl_flush": {"bl", "bottom"}, "bl_tag": {"bl", "bottom"}, "paper_card_bl": {"bl", "bottom"}, "big_left": {"left"},
-             "center_big": {"full"}, "bottom_center": {"bottom"}, "banner_red": {"br", "bottom"}, "tag_blue": {"br", "bottom"}, "paper_full": {"full"}, "page_flip": {"full"}}
+# One preset for every source-card timeline of the reference (s04 = the card at 02:48 ... s23 = the card at 26:02), plus the page cards and the small corner card.
+SRC_STYLES = ["s04", "s05", "s06", "s07", "s08", "s09", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "paper_full", "page_flip"]
+SRC_ZONES = {"s04": {"br", "bottom"}, "s05": {"left"}, "s06": {"left"}, "s07": {"bl", "bottom"}, "s08": {"br", "bottom"}, "s09": {"bl", "bottom"}, "s10": {"bl", "bottom"},
+             "s11": {"br", "bottom"}, "s12": {"bl", "bottom"}, "s13": {"bottom"}, "s14": {"left"}, "s15": {"bl", "bottom"}, "s16": {"br", "bottom"}, "s17": {"bottom"},
+             "s18": {"full"}, "s19": {"full"}, "s20": {"bottom"}, "s21": {"bl", "bottom"}, "s22": {"br", "bottom"}, "s23": {"bottom"}, "card_tr": {"tr"},
+             "paper_full": {"full"}, "page_flip": {"full"}}
 
 
-def _fit_tb(paras, max_w, align="left", lo=0.6):
-    return TB(paras, max_w, align)
+def _sub(p):
+    return p.get("sub") or p.get("label") or ""
 
 
 def build_source(style, p, seed):
-    """Everything a text source card needs: static sprites (with place), the text block, how the evidence is marked."""
+    """Everything a text source card needs: static sprites (with place), the text block, how the evidence is marked, fades. Sizes are 1280x720 units."""
     lab, title, body, quote = p.get("label") or "", p.get("title") or "", p.get("body") or "", p.get("quote") or ""
     st, fades = [], []
-    anim = "up"
-    if style == "br":
-        paras = [{"t": f"Source: {title}" if title else f"Source: {lab}", "role": "pop_sb", "size": 19, "fill": (255, 255, 255), "align": "right"},
-                 {"t": lab, "role": "pop_sb", "size": 16, "fill": (235, 235, 235), "align": "right", "gap": 2},
-                 {"t": body, "role": "pop_r", "size": 15, "fill": (240, 240, 240), "align": "right", "mark": True, "gap": 4}]
-        tb = TB(paras, 540, "right")
-        x, y = W - 52 - tb.w, H - 38 - tb.h
-        fades.append((fade_sprite(int(0.7 * OW), int(0.55 * OH), "br", 200, 1.0), OW - int(0.7 * OW), OH - int(0.55 * OH)))
+    anim = "type"
+    WH = (255, 255, 255)
+
+    def fb(side, w, h, strength, anchor):   # a black fade placed in a corner / side of the panel
+        spr = fade_sprite(int(w * OW), int(h * OH), side, strength, 1.0)
+        x = OW - spr.width if "r" in anchor else 0
+        y = OH - spr.height if "b" in anchor else 0
+        fades.append((spr, x, y))
+    if style == "s04":      # 02:48 right aligned, bottom right, plain white
+        tb = TB([{"t": f"Source: {title or lab}", "role": "pop_sb", "size": 20, "fill": WH, "align": "right"},
+                 {"t": _sub(p), "role": "pop_sb", "size": 17, "fill": WH, "align": "right", "gap": 8},
+                 {"t": body, "role": "pop_r", "size": 14.5, "fill": (235, 235, 235), "align": "right", "mark": True, "gap": 4}], int(0.5 * W), "right")
+        x, y = 0.955 * W - tb.w, 0.955 * H - tb.h
+        fb("br", 0.7, 0.5, 170, "br")
         mk = ("underline", (222, 30, 40), 2)
-    elif style == "bl_flush":
-        paras = [{"t": f"SOURCE: {lab.upper()}", "role": "pop_sb", "size": 15, "fill": (255, 255, 255)},
-                 {"t": title.upper() or lab.upper(), "role": "pop_b", "size": 15, "fill": (255, 255, 255), "gap": 9},
-                 {"t": body, "role": "pop_m", "size": 16, "fill": (255, 255, 255), "mark": True, "gap": 3}]
-        tb = TB(paras, 760)
-        x, y = 44, H - 40 - tb.h
+    elif style == "s05":    # 02:56 big, left, centred body, black fade from the left
+        tb = TB([{"t": f"Source: {title or lab}", "role": "pop_sb", "size": 26, "fill": WH},
+                 {"t": _sub(p), "role": "pop_sb", "size": 25, "fill": WH, "gap": 14},
+                 {"t": body, "role": "pop_m", "size": 22, "fill": WH, "align": "center", "mark": True, "gap": 14}], int(0.37 * W), "left")
+        x, y = 0.065 * W, (H - tb.h) / 2
+        fb("l", 0.6, 1.0, 215, "tl")
+        mk = ("underline", (222, 30, 40), 3)
+    elif style == "s06":    # 03:43 yellow title, white sub, small body
+        tb = TB([{"t": f"Source: {title or lab}", "role": "pop_sb", "size": 22, "fill": (255, 205, 40)},
+                 {"t": _sub(p), "role": "pop_sb", "size": 19, "fill": WH, "gap": 12},
+                 {"t": body, "role": "pop_r", "size": 17, "fill": WH, "mark": True, "gap": 8}], int(0.36 * W), "left")
+        x, y = 0.055 * W, 0.9 * H - tb.h
+        fb("l", 0.55, 1.0, 190, "tl")
+        mk = ("underline", (222, 30, 40), 2)
+    elif style == "s07":    # 04:43 SOURCE: DOMAIN, white bar, caps title, cyan marker
+        tb = TB([{"t": f"SOURCE: {lab.upper()}", "role": "pop_sb", "size": 15, "fill": WH},
+                 {"t": (title or lab).upper(), "role": "pop_b", "size": 15, "fill": WH, "gap": 9},
+                 {"t": body, "role": "pop_m", "size": 16, "fill": WH, "mark": True, "gap": 3}], 780)
+        x, y = 0.052 * W, 0.955 * H - tb.h
         bar = fx_blank(int(tb.w * 0.5), 6)
         ImageDraw.Draw(bar).rectangle([0, 2, bar.width, 3], fill=(255, 255, 255, 230))
         st.append((bar, x, y + 22))
-        fades.append((fade_sprite(OW, int(0.40 * OH), "b", 215, 1.0), 0, OH - int(0.40 * OH)))
+        fb("b", 1.0, 0.4, 215, "b")
         mk = ("marker", (30, 120, 225), 0)
-    elif style == "bl_tag":
-        tag = txt(f"Source: {lab}", "pop_sb", 14, (20, 20, 20))
+    elif style == "s08":    # 04:49 white tag SOURCE : DOMAIN, dark red line, bold title, red underline
+        tag = txt(f"SOURCE : {lab.upper()}", "pop_b", 15, (15, 15, 15))
         tg = fx_blank(tag.width + 16, tag.height + 6)
-        ImageDraw.Draw(tg).rectangle([0, 0, tg.width, tg.height], fill=(255, 170, 0, 255))
+        ImageDraw.Draw(tg).rectangle([0, 0, tg.width, tg.height], fill=(250, 250, 250, 255))
         tg.alpha_composite(tag, (8, 3))
-        paras = [{"t": (title or lab).upper(), "role": "pop_b", "size": 15, "fill": (255, 255, 255), "gap": 0},
-                 {"t": body, "role": "pop_m", "size": 15, "fill": (255, 255, 255), "mark": True, "gap": 3}]
-        tb = TB(paras, 700)
-        x, y = 44, H - 40 - tb.h
-        st.append((tg, x, y - tg.height - 4))
-        fades.append((fade_sprite(OW, int(0.36 * OH), "b", 215, 1.0), 0, OH - int(0.36 * OH)))
-        mk = ("marker", (250, 186, 0), 0)
-    elif style == "paper_card_bl":
-        paras = [{"t": f"Source: {title or lab}", "role": "serif_b", "size": 19, "fill": (20, 20, 20)},
-                 {"t": lab, "role": "pop_b", "size": 12, "fill": (60, 60, 60), "gap": 1},
-                 {"t": body, "role": "serif_r", "size": 17, "fill": (30, 30, 30), "mark": True, "gap": 4}]
-        tb = TB(paras, 520)
-        card, pad = paper_sprite(tb.w + 40, tb.h + 34, seed, amp=6)
-        cx, cy = 26, H - 26 - card.height + pad
+        tb = TB([{"t": title or lab, "role": "pop_b", "size": 16, "fill": WH, "align": "right", "gap": 0},
+                 {"t": body, "role": "pop_r", "size": 14, "fill": WH, "align": "right", "mark": True, "gap": 4}], int(0.62 * W), "right")
+        x, y = 0.965 * W - tb.w, 0.955 * H - tb.h
+        st.append((tg, 0.965 * W - tg.width, y - tg.height - 12))
+        ln = fx_blank(tb.w, 6)
+        ImageDraw.Draw(ln).rectangle([0, 1, tb.w, 4], fill=(120, 14, 26, 255))
+        st.append((ln, x, y - 8))
+        fb("b", 1.0, 0.36, 205, "b")
+        mk = ("underline", (222, 30, 40), 2)
+    elif style == "s09":    # 05:19 serif, red underline and a red ring around the key words
+        tb = TB([{"t": f"Source: {lab}", "role": "serif_b", "size": 25, "fill": WH},
+                 {"t": title, "role": "serif_b", "size": 19, "fill": WH, "gap": 2},
+                 {"t": body, "role": "serif_r", "size": 18, "fill": WH, "mark": True, "gap": 4}], int(0.55 * W))
+        x, y = 0.03 * W, 0.95 * H - tb.h
+        fb("bl", 0.75, 0.42, 195, "bl")
+        mk = ("underline", (222, 30, 40), 2)
+    elif style == "s10":    # 05:47 wide torn paper card on the bottom edge, tan marker
+        tb = TB([{"t": f"SOURCE: {lab.upper()}", "role": "serif_b", "size": 16, "fill": (20, 20, 20)},
+                 {"t": (title or lab).upper(), "role": "serif_b", "size": 15, "fill": (20, 20, 20), "gap": 2},
+                 {"t": body, "role": "serif_r", "size": 15, "fill": (30, 30, 30), "mark": True, "gap": 3}], int(0.64 * W))
+        card, pad = paper_sprite(tb.w + 56, tb.h + 40, seed, amp=6)
+        cx, cy = -14, H - card.height + 2 * pad + 6 - 0.0 * H
         st.append((card, cx - pad, cy - pad))
-        x, y = cx + 20, cy + 16
-        mk = ("underline", (200, 28, 44), 2)
-        anim = "fly"
-    elif style == "big_left":
-        paras = [{"t": f"SOURCE: {lab.upper()}", "role": "pop_r", "size": 14, "fill": (255, 255, 255)},
-                 {"t": title or lab, "role": "cond", "size": 40, "fill": (255, 200, 30), "gap": 3, "shadow": (1, 2, 200)},
-                 {"t": body, "role": "pop_m", "size": 23, "fill": (255, 255, 255), "mark": True, "gap": 12}]
-        tb = TB(paras, 560)
-        x, y = 56, max(40, (H - tb.h) / 2 - 10)
-        rule = fx_blank(int(tb.w * 0.55), 4)
-        ImageDraw.Draw(rule).rectangle([0, 1, rule.width, 2], fill=(255, 255, 255, 220))
-        st.append((rule, x, y + 20))
-        fades.append((fade_sprite(int(0.66 * OW), OH, "l", 225, 1.0), 0, 0))
-        mk = ("marker", (255, 150, 0), 0)
-    elif style == "center_big":
-        paras = [{"t": f"Source: {title or lab}", "role": "serif_b", "size": 38, "fill": (255, 255, 255), "align": "left"},
-                 {"t": lab, "role": "serif_b", "size": 27, "fill": (240, 240, 240), "gap": 8},
-                 {"t": body, "role": "serif_r", "size": 25, "fill": (255, 255, 255), "mark": True, "gap": 12}]
-        tb = TB(paras, int(0.78 * W), "left")
-        x, y = (W - tb.w) / 2, (H - tb.h) / 2
-        fades.append((Image.new("RGBA", (OW, OH), (0, 0, 0, 165)), 0, 0))
-        mk = ("marker", (196, 28, 50), 0)
-    elif style == "bottom_center":
-        paras = [{"t": title or lab, "role": "pop_sb", "size": 17, "fill": (255, 255, 255), "align": "center"},
-                 {"t": body, "role": "pop_r", "size": 15, "fill": (255, 255, 255), "align": "center", "mark": True, "gap": 3},
-                 {"t": f"Source: {lab}", "role": "pop_sb", "size": 15, "fill": (240, 240, 240), "align": "center", "gap": 4}]
-        tb = TB(paras, 760, "center")
-        x, y = (W - tb.w) / 2, H - 38 - tb.h
-        fades.append((fade_sprite(OW, int(0.36 * OH), "b", 215, 1.0), 0, OH - int(0.36 * OH)))
-        mk = ("marker", (232, 60, 104), 0)
-    elif style == "banner_red":
-        paras = [{"t": title or lab, "role": "pop_sb", "size": 17, "fill": (20, 20, 20)},
-                 {"t": body, "role": "serif_r", "size": 16, "fill": (30, 30, 30), "mark": True, "gap": 3}]
-        tb = TB(paras, 470)
-        card, pad = paper_sprite(tb.w + 36, tb.h + 28, seed, amp=5)
-        cx, cy = W - 30 - card.width + 2 * pad, H - 26 - card.height + 2 * pad
-        st.append((card, cx - pad, cy - pad))
-        ban = patti(f"Source: {lab}", size=26, role="pop_b", pad_x=20, pad_y=6, seed=seed, grunge=False)
-        st.append((ban, cx + card.width - 2 * pad - ban.width - 24, cy - ban.height * 0.55))
-        x, y = cx + 18, cy + 14
-        mk = ("underline", (200, 28, 44), 2)
-        anim = "fly"
-    elif style == "tag_blue":
-        tag = txt(f"Source: {lab}", "pop_b", 18, (255, 255, 255))
+        x, y = cx + 42, cy + 20
+        mk = ("marker", (226, 186, 166), 0)
+        anim = "pop"
+    elif style == "s11":    # 06:30 blue tag, right aligned text, yellow marker + red line, blue bar at the edge
+        tag = txt(f"Source: {lab}", "pop_b", 20, WH)
         tg = fx_blank(tag.width + 22, tag.height + 8)
         ImageDraw.Draw(tg).rectangle([0, 0, tg.width, tg.height], fill=(20, 70, 235, 255))
         tg.alpha_composite(tag, (11, 4))
-        paras = [{"t": title or lab, "role": "pop_sb", "size": 17, "fill": (255, 255, 255), "align": "right"},
-                 {"t": body, "role": "pop_r", "size": 16, "fill": (255, 255, 255), "align": "right", "mark": True, "gap": 3}]
-        tb = TB(paras, 470, "right")
-        x, y = W - 40 - tb.w, H - 40 - tb.h
-        st.append((tg, W - 40 - tg.width, y - tg.height - 6))
-        fades.append((fade_sprite(int(0.62 * OW), int(0.45 * OH), "br", 190, 1.0), OW - int(0.62 * OW), OH - int(0.45 * OH)))
-        mk = ("marker", (255, 186, 0), 0)
-    else:  # card_tr: the small paper card in the top right corner
-        paras = [{"t": f"Source: {title or lab}", "role": "serif_b", "size": 13, "fill": (20, 20, 20), "align": "right"},
-                 {"t": body, "role": "serif_r", "size": 12, "fill": (30, 30, 30), "mark": True, "gap": 2, "align": "right"}]
-        tb = TB(paras, 400, "right")
+        tb = TB([{"t": title or lab, "role": "pop_sb", "size": 17, "fill": WH, "align": "right"},
+                 {"t": body, "role": "pop_r", "size": 16, "fill": WH, "align": "right", "mark": True, "gap": 3}], int(0.40 * W), "right")
+        x, y = 0.965 * W - tb.w, 0.95 * H - tb.h
+        st.append((tg, 0.965 * W - tg.width, y - tg.height - 6))
+        bar = fx_blank(8, int(tb.h + tg.height + 14))
+        ImageDraw.Draw(bar).rectangle([0, 0, 8, bar.height], fill=(20, 70, 235, 255))
+        st.append((bar, W - 18, y - tg.height - 8))
+        fb("br", 0.6, 0.42, 190, "br")
+        mk = ("mu", (255, 190, 0), 0)
+    elif style == "s12":    # 06:58 orange bar, orange Source, yellow caps title, white small body
+        tb = TB([{"t": f"Source: {lab}", "role": "pop_sb", "size": 14, "fill": (255, 170, 0)},
+                 {"t": (title or lab).upper(), "role": "pop_b", "size": 14, "fill": (255, 205, 45), "gap": 2},
+                 {"t": body, "role": "pop_m", "size": 14, "fill": WH, "mark": True, "gap": 3}], int(0.46 * W))
+        x, y = 0.04 * W, 0.93 * H - tb.h
+        bar = fx_blank(5, int(tb.h + 6))
+        ImageDraw.Draw(bar).rectangle([0, 0, 5, bar.height], fill=(255, 170, 0, 255))
+        st.append((bar, 0.025 * W, y - 2))
+        fb("bl", 0.7, 0.4, 200, "bl")
+        mk = ("underline", (255, 170, 0), 2)
+    elif style == "s13":    # 08:37 centred, red marker, Source at the end
+        tb = TB([{"t": title or lab, "role": "pop_b", "size": 21, "fill": WH, "align": "center", "shadow": (1, 2, 200)},
+                 {"t": body, "role": "pop_sb", "size": 17, "fill": WH, "align": "center", "mark": True, "gap": 4, "shadow": (1, 2, 200)},
+                 {"t": f"Source: {lab}", "role": "pop_b", "size": 17, "fill": WH, "align": "center", "gap": 3, "shadow": (1, 2, 200)}], int(0.62 * W), "center")
+        x, y = (W - tb.w) / 2, 0.93 * H - tb.h
+        fb("b", 1.0, 0.4, 215, "b")
+        mk = ("marker", (225, 15, 45), 0)
+    elif style == "s14":    # 09:00 big left, yellow condensed title, white rule, big body, orange marker
+        tb = TB([{"t": f"SOURCE: {lab.upper()}", "role": "pop_r", "size": 14, "fill": WH},
+                 {"t": title or lab, "role": "cond", "size": 44, "fill": (255, 185, 20), "gap": 3, "shadow": (1, 2, 200)},
+                 {"t": body, "role": "pop_m", "size": 25, "fill": WH, "mark": True, "gap": 14}], int(0.43 * W))
+        x, y = 0.05 * W, max(34, (H - tb.h) / 2 - 6)
+        rule = fx_blank(int(tb.w * 0.5), 4)
+        ImageDraw.Draw(rule).rectangle([0, 1, rule.width, 2], fill=(255, 255, 255, 220))
+        st.append((rule, x, y + 22))
+        fb("l", 0.66, 1.0, 225, "tl")
+        mk = ("marker", (255, 150, 0), 0)
+    elif style == "s15":    # 09:43 serif bottom left, red underline
+        tb = TB([{"t": f"Source: {lab}", "role": "serif_b", "size": 24, "fill": WH},
+                 {"t": title, "role": "serif_b", "size": 16, "fill": WH, "gap": 2},
+                 {"t": body, "role": "serif_r", "size": 16, "fill": WH, "mark": True, "gap": 3}], int(0.43 * W))
+        x, y = 0.03 * W, 0.97 * H - tb.h
+        fb("bl", 0.65, 0.42, 185, "bl")
+        mk = ("underline", (222, 30, 40), 2)
+    elif style == "s16":    # 10:01 red torn banner over a white torn card, bottom right
+        tb = TB([{"t": title or lab, "role": "serif_b", "size": 17, "fill": (15, 15, 15)},
+                 {"t": body, "role": "serif_r", "size": 15, "fill": (25, 25, 25), "mark": True, "gap": 3}], int(0.42 * W))
+        card, pad = paper_sprite(tb.w + 40, tb.h + 40, seed, amp=6)
+        cx, cy = W - card.width + 2 * pad + 6, 0.955 * H - card.height + 2 * pad
+        st.append((card, cx - pad, cy - pad))
+        ban = patti(f"Source: {lab}", size=27, role="serif_b", pad_x=24, pad_y=7, seed=seed, grunge=False)
+        st.append((ban, W - ban.width - 4, cy - ban.height * 0.62))
+        x, y = cx + 22, cy + 22
+        mk = ("underline", (30, 30, 30), 2)
+        anim = "pop"
+    elif style == "s17":    # 11:02 yellow Source, bold white title, thick red underline
+        tb = TB([{"t": f"Source: {lab}", "role": "pop_b", "size": 19, "fill": (255, 235, 60)},
+                 {"t": title or lab, "role": "pop_b", "size": 15, "fill": WH, "gap": 3},
+                 {"t": body, "role": "pop_r", "size": 14, "fill": WH, "mark": True, "gap": 3}], int(0.88 * W))
+        x, y = 0.04 * W, 0.93 * H - tb.h
+        fb("b", 1.0, 0.36, 220, "b")
+        mk = ("underline", (222, 24, 40), 3)
+    elif style == "s18":    # 11:29 big serif on the darkened picture, red marker
+        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 38, "fill": WH},
+                 {"t": _sub(p), "role": "serif_b", "size": 27, "fill": WH, "gap": 10},
+                 {"t": body, "role": "serif_r", "size": 24, "fill": WH, "mark": True, "gap": 12}], int(0.63 * W))
+        x, y = 0.28 * W, min(0.34 * H, H - tb.h - 20)
+        fades.append((Image.new("RGBA", (OW, OH), (0, 8, 4, 170)), 0, 0))
+        mk = ("marker", (192, 20, 52), 0)
+    elif style == "s20":    # 15:31 centred, yellow brush marker
+        tb = TB([{"t": f"Source: {lab}", "role": "pop_r", "size": 18, "fill": WH, "align": "center", "shadow": (1, 2, 200)},
+                 {"t": title or lab, "role": "pop_b", "size": 20, "fill": WH, "align": "center", "gap": 2, "shadow": (1, 2, 200)},
+                 {"t": body, "role": "pop_m", "size": 17, "fill": WH, "align": "center", "mark": True, "gap": 4, "shadow": (1, 2, 200)}], int(0.62 * W), "center")
+        x, y = (W - tb.w) / 2, 0.92 * H - tb.h
+        fb("b", 1.0, 0.36, 200, "b")
+        mk = ("marker", (255, 214, 0), 0)
+    elif style == "s21":    # 15:57 torn cream card, tan marker
+        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 17, "fill": (15, 15, 15)},
+                 {"t": (lab or "").upper(), "role": "serif_b", "size": 15, "fill": (15, 15, 15), "gap": 1},
+                 {"t": body, "role": "serif_r", "size": 15, "fill": (25, 25, 25), "mark": True, "gap": 3}], int(0.62 * W))
+        card, pad = paper_sprite(tb.w + 48, tb.h + 34, seed, amp=7)
+        cx, cy = -10, 0.97 * H - card.height + 2 * pad
+        st.append((card, cx - pad, cy - pad))
+        x, y = cx + 36, cy + 18
+        mk = ("marker", (218, 172, 152), 0)
+        anim = "pop"
+    elif style == "s22":    # 16:20 small serif, bottom right, red underline
+        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_r", "size": 14, "fill": WH, "align": "right"},
+                 {"t": _sub(p), "role": "serif_b", "size": 15, "fill": WH, "align": "right", "gap": 1},
+                 {"t": body, "role": "serif_r", "size": 14, "fill": WH, "align": "right", "mark": True, "gap": 2}], int(0.40 * W), "right")
+        x, y = 0.975 * W - tb.w, 0.965 * H - tb.h
+        fb("br", 0.5, 0.35, 190, "br")
+        mk = ("underline", (222, 30, 40), 2)
+    elif style == "s23":    # 26:02 source line with a white bar under it, caps title, small body
+        head = txt(f"source : {lab}", "pop_sb", 25, WH)
+        tb = TB([{"t": " ", "role": "pop_sb", "size": 33, "fill": WH},
+                 {"t": (title or lab).upper(), "role": "pop_b", "size": 14, "fill": WH, "gap": 4},
+                 {"t": body, "role": "pop_r", "size": 13, "fill": WH, "mark": True, "gap": 3}], int(0.94 * W))
+        x, y = 0.03 * W, 0.965 * H - tb.h
+        st.append((head, x, y - 1))
+        bar = fx_blank(head.width, 6)
+        ImageDraw.Draw(bar).rectangle([0, 0, head.width, 4], fill=(255, 255, 255, 240))
+        st.append((bar, x, y + 40))
+        fb("b", 1.0, 0.32, 235, "b")
+        mk = ("underline", (222, 30, 40), 2)
+    else:  # card_tr: the small paper card in the top right corner (comes with a place name)
+        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 13, "fill": (20, 20, 20), "align": "right"},
+                 {"t": body, "role": "serif_r", "size": 12, "fill": (30, 30, 30), "mark": True, "gap": 2, "align": "right"}], 400, "right")
         card, pad = paper_sprite(tb.w + 28, tb.h + 22, seed, amp=4)
         cx, cy = W - 18 - card.width + 2 * pad, 22
         st.append((card, cx - pad, cy - pad))
         x, y = cx + 14, cy + 10
         mk = ("underline", (200, 28, 44), 1)
-        anim = "fly"
+        anim = "pop"
     return {"static": st, "tb": tb, "x": x, "y": y, "mark": mk, "fades": fades, "anim": anim}
 
 
 def prep_source(ov):
     p = ov["p"]
-    style = p.get("style") or "br"
+    style = p.get("style") or "s04"
     seed = ov["seed"]
-    if style in ("paper_full", "page_flip"):
-        return prep_paper_full(ov) if style == "paper_full" else prep_page_flip(ov)
+    if style == "paper_full":
+        return prep_paper_full(ov)
+    if style == "page_flip":
+        return prep_page_flip(ov)
+    if style == "s19":   # 12:15 the newspaper close up in perspective with BREAKING NEWS
+        q = dict(p)
+        q.update({"variant": "table", "tag": "BREAKING NEWS", "headline": p.get("title") or ""})
+        ov2 = dict(ov)
+        ov2["p"] = q
+        return prep_media_report(ov2)
     b = build_source(style, p, seed)
     lift = float(p.get("lift") or 0)   # a year slider is under it: everything stands a little higher
     if lift:
@@ -5760,41 +5903,48 @@ def prep_source(ov):
     tb = b["tb"]
     rng = tb.find(p.get("quote"))
     mk_style, mk_col, mk_th = b["mark"]
+    box = tb.phrase_box(p.get("circle") or "") if style == "s09" else None
     cache = {}
-    a_t, b_t = 0.6, max(1.4, ov["dur"] - 0.35)
+    a_t, b_t = 0.9, max(1.6, ov["dur"] - 0.35)
+    t_type = min(1.1, max(0.35, 0.011 * tb.total_chars))
 
     def fn(tl, dur):
-        a_in = ease_out(prog(tl, 0.0, 0.4))
         out = []
+        a_in = ease_out(prog(tl, 0.0, 0.3))
         for spr, fx0, fy0 in b["fades"]:
             out.append(It(spr, fx0, fy0, a_in))
-        if b["anim"] == "fly":
-            k = ease_out(prog(tl, 0.0, 0.42))
-            dx, dy, ang = -0.16 * W * (1 - k), -0.05 * H * (1 - k), -12 * (1 - k)
-        else:
-            k = ease_out(prog(tl, 0.0, 0.45))
-            dx, dy, ang = 0, 16 * (1 - k), 0
-        grp = []
+        if b["anim"] == "pop":     # paper cards: they are there with the picture (small flying-in)
+            k = ease_out(prog(tl, 0.0, 0.3))
+            dx, dy, ang = -0.06 * W * (1 - k), 0.0, -4 * (1 - k)
+            ta = 1.0
+            type_p = 1.0
+        else:                       # text cards: the tag first, then the text is typed
+            dx = dy = ang = 0
+            ta = 1.0
+            type_p = prog(tl, 0.12, 0.12 + t_type)
         for spr, sx, sy in b["static"]:
-            grp.append((spr, sx, sy))
-        pp = round(prog(tl, a_t, b_t) * 60) / 60.0
-        key = pp
-        if key not in cache:
-            cache.clear()
-            cache[key] = tb.marks(rng, pp, mk_style, mk_col, mk_th)
-        under, over = cache[key]
-        for spr, sx, sy in grp:
             s = rot_spr(spr, ang) if abs(ang) > 0.2 else spr
-            out.append(It(s, *C(sx + dx - (s.width - spr.width) / 2, sy + dy - (s.height - spr.height) / 2), a_in))
-        # the text block (with its highlight) moves as one with the card
+            s2 = wipe_x(s, ease_out(prog(tl, 0.0, 0.25))) if b["anim"] != "pop" else s
+            if s2 is not None:
+                out.append(It(s2, *C(sx + dx - (s.width - spr.width) / 2, sy + dy - (s.height - spr.height) / 2), a_in if b["anim"] == "pop" else 1.0))
+        pp = round(prog(tl, a_t, b_t) * 60) / 60.0
+        if pp not in cache:
+            cache.clear()
+            cache[pp] = tb.marks(rng, pp, mk_style, mk_col, mk_th)
+        under, over = cache[pp]
         comp = fx_blank(tb.w, tb.h)
         comp.alpha_composite(under)
-        comp.alpha_composite(tb.sprite)
+        comp.alpha_composite(tb.partial(type_p) if type_p < 0.999 else tb.sprite)
         comp.alpha_composite(over)
+        if box is not None:   # the key words are ringed in red once they are said
+            pc = prog(tl, b_t - 0.5, b_t + 0.2)
+            if pc > 0:
+                ed = ImageDraw.Draw(comp)
+                x0, y0, x1, y1 = box
+                ed.arc([x0 - 12, y0 - 7, x1 + 12, y1 + 7], -90, -90 + 360 * pc, fill=(222, 30, 40, 255), width=2)
         if abs(ang) > 0.2:
             comp = rot_spr(comp, ang)
-        w0 = tb.w
-        out.append(It(comp, *C(b["x"] + dx - (comp.width - w0) / 2, b["y"] + dy - (comp.height - tb.h) / 2), a_in))
+        out.append(It(comp, *C(b["x"] + dx - (comp.width - tb.w) / 2, b["y"] + dy - (comp.height - tb.h) / 2), a_in if b["anim"] == "pop" else 1.0))
         return out
     return fn
 
@@ -6380,7 +6530,7 @@ def prep_enumerate(ov):
     n = len(items)
     ims = fx_pool_images(ov, n)
     bg = wood_table(OW, OH, ov["seed"], 0.6, bluish=True).convert("RGBA")
-    pols = [polaroid(ims[i], 470, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
+    pols = [polaroid(ims[i], 660, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
     cards = []
     for i, it in enumerate(items):
         paras = [{"t": f"SOURCE:", "role": "pop_b", "size": 17, "fill": (20, 20, 20), "align": "center"},
@@ -6401,12 +6551,12 @@ def prep_enumerate(ov):
                 continue
             pol = pols[j]
             k = ease_out(prog(lt, 0, 0.45))
-            x0 = lerp(-0.5 * pol.width, 0.04 * W, k) if lt < 0.9 else 0.04 * W
+            x0 = lerp(-0.5 * pol.width, 0.03 * W, k) if lt < 0.9 else 0.03 * W
             out.append(It(pol, *C(x0, 0.2 * H), 1.0))
             tb, c, pad, lab = cards[j]
             k2 = ease_out(prog(lt, 0.5, 0.95))
             rr = rot_spr(c, -3)
-            cx_ = lerp(W * 1.0, 0.60 * W, k2)
+            cx_ = lerp(W * 1.0, 0.64 * W, k2)
             out.append(It(rr, *C(cx_, 0.18 * H), 1.0))
             pp = round(prog(lt, 0.9, per - 0.1) * 30) / 30.0
             un, ov_ = tb.marks(tb.find(ov["p"].get("quote") or ""), pp, "marker", (255, 190, 0), 0)
@@ -7515,7 +7665,7 @@ def fx_source_spec(row, a, style_hist, taken_zones, rng):
     long_ok = (row["t1"] - row["t0"]) >= 3.6
     cands = [s for s in SRC_STYLES + ["card_tr"] if not (SRC_ZONES.get(s, {"tr"}) & taken_zones) and not ("full" in SRC_ZONES.get(s, set()) and taken_zones)]
     if not long_ok:
-        cands = [s for s in cands if s not in ("paper_full", "page_flip", "center_big")]
+        cands = [s for s in cands if s not in ("paper_full", "page_flip", "s18", "s19")]
     cands = [s for s in cands if s not in style_hist[-2:]] or cands
     if not cands:
         return None
@@ -7716,14 +7866,15 @@ FX_OUT = {   # kind: (style, length of the in-animation that is played backwards
     "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
     "split_compare": ("rev", 1.4, 0.50), "split_ba": ("rev", 0.7, 0.45), "new_old": ("rev", 1.1, 0.45), "past_green": ("rev", 1.2, 0.50),
     "map_travel": ("glitch", 0, 0.35), "multi_map": ("glitch", 0, 0.35), "famous_person": ("rev", 0.6, 0.40),
+    "char_reports": ("slide_page", 0, 0.45), "person_fact": ("slide_page", 0, 0.45),
 }
-FX_SRC_OUT = {"br": "slide_blur", "bl_flush": "slide_blur", "bl_tag": "slide_blur", "big_left": "slide_blur", "bottom_center": "slide_blur", "tag_blue": "slide_blur",
-              "center_big": "fade", "paper_card_bl": "fly_out", "banner_red": "fly_out", "card_tr": "fly_out", "paper_full": "curl", "page_flip": "curl"}
+FX_SRC_OUT = {"s10": "fly_out", "s16": "fly_out", "s21": "fly_out", "card_tr": "fly_out", "s18": "fade", "s19": "fade", "paper_full": "curl", "page_flip": "curl"}
+# every other source card (s04 s05 s06 s07 s08 s09 s11 s12 s13 s14 s15 s17 s20 s22 s23) goes out sliding to the left with motion blur
 
 
 def fx_out_for(ov):
     if ov["kind"] == "source":
-        return FX_SRC_OUT.get(ov["p"].get("style"), "fade"), 0, 0.40
+        return FX_SRC_OUT.get(ov["p"].get("style"), "slide_blur"), 0, 0.40
     return FX_OUT.get(ov["kind"], ("fade", 0, 0.40))
 
 
@@ -7755,6 +7906,9 @@ def fx_exit_items(items, style, xo, seed):
             else:
                 r = rot_spr(s, -12 * e) if e > 0.03 else s
                 out.append(It(r, x - 0.16 * W * e - (r.width - s.width) / 2, y - 0.05 * H * e - (r.height - s.height) / 2, a * (1 - e)))
+        elif style == "slide_page":      # a whole page / document slides away to the left, blurred (reference 11:22)
+            bs = s.filter(ImageFilter.GaussianBlur(1 + 7 * e)) if e > 0.04 else s
+            out.append(It(bs, x - (xo ** 1.6) * 1.0 * s.width * 0.9, y, a * (1 - 0.3 * e)))
         elif style == "shrink":
             if _bg_item(it):
                 out.append(It(s, x, y, a * (1 - e)))
