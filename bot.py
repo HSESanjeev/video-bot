@@ -165,7 +165,7 @@ TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 REAL_LOOK = ("an ordinary amateur photograph taken with an old smartphone, candid and unposed, flat uneven natural light (a little overexposed bright spots and "
              "dull shadows), muted slightly desaturated real-life colours, visible film grain and mild JPEG noise, slightly soft focus, off-centre casual framing, "
              "real skin with pores, wrinkles, sweat, dust and blemishes, worn creased everyday clothes, cluttered ordinary background, "
-             "NOT a studio shot, NOT cinematic lighting, NOT colour graded, NOT HDR, NOT glossy, NOT airbrushed or plastic skin, NOT symmetrical or perfect, "
+             "if a person is shown the whole head and hair are fully inside the frame with empty space above the head, NOT a studio shot, NOT cinematic lighting, NOT colour graded, NOT HDR, NOT glossy, NOT airbrushed or plastic skin, NOT symmetrical or perfect, "
              "NOT an illustration, NOT 3D render, NOT AI art")
 STYLE_PHOTO = (REAL_LOOK + ", the subject the words talk about is clear (a loose group of separate people when many people are meant, one person when one is meant), no text, no letters, no watermark, no logo, no real person's face")
 
@@ -1111,43 +1111,40 @@ def passages_block(limit=70):
 
 
 STORY_VOICE = """
-=== THE STORYTELLING VOICE OF THIS CHANNEL (learned from the owner's favourite video: study the STYLE, then write in your own words) ===
-It sounds like a smart friend telling a shocking TRUE story in a Hindi-English mix, face to face: fast, direct, a little informal, full of real dates, names and numbers. Never like a news reader or a textbook.
-SENTENCES: short and spoken. Mostly 6-14 words, sometimes a longer flowing line with "और", "लेकिन", "क्योंकि". One idea per line. Normal spoken rhythm, no bookish sentences.
-WORDS: everyday Hindi with the English words people really say, written in Devanagari (हाईजैक, प्लान, इन्वेस्टिगेशन, बैकग्राउंड, रिपोर्ट, सिस्टम, कंट्रोल, एक्चुअली). Never a hard Sanskrit word when a simple one exists.
-  Explain every new term, place, organisation or rule in one easy line the first time it appears ("देखिए, ये सिस्टम ऐसे काम करता है...").
-OPENING (cold open): the first 3-5 lines drop the viewer INSIDE the most intense real moment of the story (what someone did, saw or heard, with sharp physical detail),
-  then ONE line that makes clear this is real and not a film, then a short promise of the bigger twist. After that go BACK to the beginning of the story and tell it in order.
-  The cold open is built from the strongest moment of THIS story, in fresh words. No greeting, no channel name, no "आज हम बात करेंगे".
-TIMELINE: after the cold open, tell the story step by step with exact years, months, dates and clock times, names and places. Give the background first (who the person was, where from, what the setting was), then the turning points, then the climax.
-  Add short context lines that connect cause and effect ("इसकी वजह ये थी कि...", "और यहीं से दिक्कत शुरू होती है").
-TALKING TO THE VIEWER: now and then speak directly to the viewer in the middle of the story (a short remark that points at something important to remember, a short "think about it" line, a short remark on how strange the coincidence is).
-  Use this only a few times in the whole video, each time in different words.
-CLIMAX: slow down. Minute by minute (real times if the sources give them). Short lines. Keep the most important moment in the present tense. Show who did what, what each person decided, what went right or wrong.
-WHAT DOES IT MEAN: after the climax, one or two lines on the system, rule or mistake behind it, in simple words, so the viewer understands WHY it happened.
-NUMBERS: exact name, place, date, number, then, if it helps, one line that makes it feel real.
-SOURCES AND TRUTH: now and then say who reported or confirmed a fact (the police, a court, a named newspaper, an official report, a named witness). A claim, a doubt or a legend is clearly said to be a claim, and what the officials or science say is added.
-  Never invent dialogue, thoughts, names or facts. If a detail is not in the sources, leave it out.
-ENDING: tell where things stand NOW (the latest real status: what happened to the people, what is still being investigated), and finish on ONE strong line that fits THIS story (a fact, a lesson, an open question). Never a summary of the whole video.
-Never read out any sponsor, link or advertisement.
+=== THE STORYTELLING CRAFT OF THIS CHANNEL (a close study of the owner's favourite video: learn HOW it keeps people watching, then do the same with THIS story, in your own words; never copy its sentences) ===
 
-=== STORY BLUEPRINT (the order that keeps viewers watching; copied from the owner's favourite video: follow this ORDER, with your own story and words) ===
-1. COLD OPEN (3-5 lines): the most intense real moment, physical detail, no explanation yet.
-2. STAKES + PROOF (1-3 lines): why this matters, that it is real and checkable, and one hint of the twist that is still coming.
-3. GO BACK TO THE START: who the main person is, where from, family / background, the year. Simple facts, each with a date or place.
-4. THE SLOW CHANGE: step by step, year by year, what pushed the person (or the situation) towards the event. Every 3-4 lines one new fact, one small surprise or one "this is where it goes wrong" line.
-5. OPEN LOOPS: while telling the background, plant 2-3 teasers about people, objects or facts that will matter later ("this person will matter soon", "remember this detail"), each in different words, and PAY EACH ONE OFF later in the story.
-6. THE SYSTEM / THE MISTAKE: explain, in simple words, the rule, the gap or the wrong decision that made the event possible. Name who missed it.
-7. THE PLAN AND THE NEAR MISS: show the preparation in concrete detail, then one earlier moment when it almost happened or was stopped by a small human thing. This lets the tension rise a second time.
-8. THE DAY: a clock-time timeline of the day (times, places, who was where), each line one step closer. Slow down.
-9. THE CLIMAX: minute by minute, the key decisions of each person, small acts that changed the result (who did what, the exact tool, word or move). Present tense for the 4-6 most important lines.
-10. THE AFTERMATH: how it ended for each main person, official actions, what the investigators found, what is still unknown.
-11. THE LAST LINE: where things stand today and one strong closing line (see VARIETY).
-If the story is not a crime or an accident (a mystery, a disaster, a scam, a discovery, a person's life), keep the same order and adapt the labels: cold open -> background -> slow change -> open loops -> the key mistake / secret -> the day -> the climax -> aftermath.
-RETENTION RULES: never more than 6-7 lines without a new fact, a new person, a new date or a small twist; never start two lines in a row with the same word; keep the biggest reveal for its own short line; every few scenes make the viewer wait for something promised earlier.
+VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Fast, direct, a little informal. Mostly short spoken lines (6-14 words), and after a heavy moment a very short line (3-6 words) that lands. Background and explanation run in longer flowing lines with "और", "लेकिन", "क्योंकि", "यानी कि". Every new term is explained in the same breath ("रीइनकार्नेशन यानी पुनर्जन्म"). Never news-reader, never textbook.
+
+THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from the real facts of THIS story):
+ A. THE HOOK (first 30-40 seconds, no greeting): ONE big stark claim line about the case ("the case that shook not only India but the world" type), then 2-3 FLASH TEASERS: sharp, physical, unexplained single moments taken from LATER in the story (what a body did, a sound, how a witness's hands and feet went cold, who had to travel to a small village), then ONE unanswered question that sounds impossible. Nothing is explained. These teasers are promises: each of them MUST come back later, at its own place, told in full.
+ B. THE BACKGROUND THAT MAKES YOU CARE (about 10-15% of the video): exact place, district, year, family; then the hard facts of the person's early life one after the other, each with a date or place (a parent lost at a young age, being left with relatives, married young, a husband working far away, long loneliness). Tell it plainly, no melodrama. Let one small happiness appear (a child, a friend) so the viewer relaxes... and then turn with one line: "at the very same time something happened that changed the life for ever" and, in the same breath, say what it will cost or who will have to come because of it (a FORESHADOWING line: nobody dreamed that later ...).
+ C. THE FIRST STRANGE EVENT, told through the senses: exactly where she/he was, what the body did, what was heard (sounds), what the eyes did, how long it lasted, who watched and how they reacted (nobody dared to go near, hands and feet went cold, children taken inside). Then the person comes back normal and remembers nothing. Everyone says it was a one-off... and the next line is a short blow: "everybody was wrong, this was only the beginning".
+ D. REPEAT AND ESCALATE: the same thing happens again, "exactly the same as last time", but now a new witness sees it, then it happens more often; show normal life between the attacks (laughing, cooking, feeding the child) and the sudden break in the middle of an ordinary act; show the family trying everything (healers, rituals) and slowly getting used to a life that is not normal. Each repetition adds ONE new detail or ONE new witness.
+ E. THE COUNTDOWN: a prediction, a deadline or a ticking date with an exact calendar date. Then: two quiet days (false calm) -> the day comes -> the precautions people take (avoid stairs, water, fire) -> by evening they relax ("half the day is gone, maybe it will not come true") -> and then it happens. The false relief just before the hit is the most important beat of the video.
+ F. THE EVENT AND THE PROOF: the crowd, who checked what (breath, pulse), the expert who declared it, the rituals already started (bathing, dressing, wood being collected) and then a SMALL HUMAN DETAIL during the ritual that breaks everything (someone combing the hair, a hand that moves). Slow down here, short lines, present tense for the 4-6 key lines. When the sources give two versions of a number (5 minutes or 45 minutes) say BOTH and say which one the paper documents.
+ G. THE TWIST OF IDENTITY: after that, the person is not the same: new clothes, new habits, does not recognise the husband / parents / child, says a different name and place and asks for people nobody knows. The family first gives the sensible explanation (shock, mental balance) -> weeks and months pass (say how many) -> evidence quietly piles up (letters from a person who cannot write, a story spreading to nearby villages).
+ H. THE ARRIVAL AND THE TEST: an outsider comes on an exact date. The first meeting is the emotional peak (she runs and hugs him, he does not know her). Then the TEST: question after question, EACH answered correctly (names, objects, places, details), in ESCALATING difficulty ("six out of six", "seventeen faces in all"), and the hardest one comes LAST (the final photograph) where the person breaks down and reveals the buried secret (who did what, when). Then the line of the one person who can confirm it. Then the village's one big question on every face, "who is this person?" - and only NOW you go back and tell the other side of the story (the flashback), with its own dates (and do the date arithmetic out loud: "exactly two months later").
+ I. THE INSTITUTIONS ARRIVE: how the news reached the experts (a newspaper report on an exact date), who they are (name, university, post, how many cases they had studied in how many years), what they did (towns visited, old papers collected, photographs re-tested, number of people interviewed, letters studied), the exact years of the investigation, where it was published and what they concluded, then more researchers with their own angle, and the last follow-up with the final fate of the person. Numbers everywhere.
+ J. THE OTHER SIDE (when the sources have one: science, police, doubters): turn the viewer's attention with ONE line ("now listen carefully to what comes next"), name the trick that made the story so convincing, explain the doubters' two or three tests in plain words, APPLY them to this case as a checklist ("five out of five match") and then say the question the viewer is surely asking ("fine, but how did she know ...?") and answer it with a NEW fact that is itself a small twist. The critical part must never turn into a lecture: every point is a new question or a new reveal.
+Adapt the letters to the kind of story (crime, accident, disaster, scam, discovery, a person's life): keep the order cold-hook -> care -> first event -> escalation -> countdown -> event -> twist -> proof -> institutions -> other side. Do not invent a supernatural element, a countdown or a test that the sources do not have; use only what is really there and make the most of it.
+
+LINE-LEVEL HABITS TO COPY:
+ - FORESHADOW WITH A COST: "nobody ever thought that later ... would have to come to this village" - say what will happen later, not how.
+ - REACTION LINES: after every strange or shocking act, one line on how the witnesses reacted (what they did with their bodies).
+ - THE ANSWER IS KEPT BACK: the viewer is made to ask the question first; the cause or name comes a few lines later or in the next scene.
+ - TIME STITCHES: always say how much time passed ("a week later", "exactly two months after", "three months went by like this") and give exact dates for the key days.
+ - NUMBERS AS PROOF: "X out of Y", the count of people, photos, years, cases, pages. Say them plainly.
+ - QUOTE THE PAPER: now and then say where a fact is written (a named university, report, journal, newspaper) and that the viewer can check it; say it as one short natural line, not a source list.
+ - ANTICIPATE THE VIEWER: 2-3 times in the video say what the viewer is surely thinking right now ("here your question will be ...") and then answer it later with something new.
+ - SMALL ODD HUMAN DETAILS: a changed way of wearing clothes, asking for people by name, a handwriting that changed. They give goosebumps; use only the ones the sources report.
+ - RE-HOOK AT EVERY ACT: the last line before each big part hangs on something unfinished ("but this was only the start", "the real problem began on ..."), each time in different words.
+ - Never invent dialogue, thoughts, names or facts; quote a spoken line only when the sources give it. If a detail is not in the sources, leave it out.
+ - Never read out any sponsor, link or advertisement. Say where things stand NOW at the end and close on ONE strong line that fits this story (a fact, an honest open question, a small human detail), never a summary of the whole video.
+
+PACE: a new fact, person, date or small twist at least every 5-6 lines; a bigger turn about every 45-60 seconds; the first strange event within the first quarter of the video; the climax is told slowest, the explanations quickest.
 
 === VARIETY (very important) ===
-Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video.
+Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video; copy only the CRAFT above.
 BANNED PHRASES (never write these or close variants): "यह कोई मूवी की कहानी नहीं है", "आप किस्मत देखिए", "ये इंपॉर्टेंट पार्ट है इसको याद रखिएगा", "आगे जानेंगे", "लेकिन असली राज़ अभी बाक़ी है",
 "आपको क्या लगता है? कमेंट में बताइए", "थैंक यू", "तो टॉपिक पे वापस आते हैं", "अब देखिए", "सबके लिंक डिस्क्रिप्शन में हैं", "कुछ भी मैं अपने मन से नहीं बोल रहा".
 Use your own new words each time for the hook, for the middle remarks and for the ending.
@@ -1157,10 +1154,10 @@ Use your own new words each time for the hook, for the middle remarks and for th
 SCRIPT_RULES = """RULES FOR THE SCRIPT
 - Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends; follow the OPENING (cold open) rule below, in fresh words.
-- Scene 2 goes back to the beginning of the story (who, where, when) and starts the timeline.
-- Around the middle of the video add ONE short re-hook line that is true to what follows, written in new words for THIS story (never a stock phrase).
-- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the ENDING rule below.
+- Scene 1 is THE HOOK (A in the skeleton below): 35-50 words = ONE stark claim line about the case + 2-3 flash teasers (sharp physical moments from LATER in the story, unexplained) + ONE unanswered impossible-sounding question. It does NOT reveal how it ends; every teaser is told in full later in the video. Fresh words, no stock phrase.
+- Scene 2 goes back to the beginning of the story (who, where, when) and starts the background (B), then follow the skeleton below.
+- At the end of every big act add ONE short re-hook line (something unfinished, true to what follows), each in new words for THIS story, never a stock phrase.
+- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the ending habit in the craft section below.
 - Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
 - Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
 - Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
@@ -1170,6 +1167,7 @@ VISUAL PLAN: the picture must match the exact words being spoken at that moment,
 Every scene has "shots": split the scene narration into 2-5 consecutive shots ("text_hi" = a phrase of the narration, together EXACTLY the scene narration, in order). Each shot is the ONE real picture shown while that phrase is spoken.
 - Every shot has "prompt_en": a description, as of a real candid smartphone photo (natural light, ordinary real look, not cinematic), of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
   PEOPLE COUNT MUST MATCH THE WORDS: one person said -> exactly one person; two people -> exactly two; a family, villagers, a crowd, witnesses, "many/सब/गाँव वाले/लोग" -> a real GROUP of 6 to 12 clearly separate people standing or sitting loosely side by side (not one person, not a tangled pile), most faces visible. Write the number of people in the prompt ("a group of nine villagers ...").
+  FRAMING: whenever a person is shown, the WHOLE head including the hair is fully inside the picture with clear empty space above the head (at least 15% of the picture height); never crop the top of a head or the forehead; put the people in the lower and middle part of the frame.
   THE FEELING MUST BE SEEN: when the words tell an emotion, the prompt must describe the face AND the body: anger/gussa = deep frown, clenched teeth, wide shouting mouth, tight fists or a pointing hand, leaning forward; fear = wide eyes, pale face, backing away; grief = crying, tears, hands on the face; shock = open mouth, hands to the cheeks; calm = relaxed face. Never a neutral blank face when an emotion is spoken.
   Keep the body shapes right: clear natural poses seen from the side or the front, limbs not tangled or hidden behind each other, hands not the main subject. A person is always a normal human body (two arms, two legs); an animal always has its own animal body; NEVER put a person and an animal in the same picture as one body, and never write a half-human half-animal creature.
 - "query_en": 1-3 plain English words for a REAL stock photo of that exact thing; "" if it cannot be photographed. "entity_en": the exact English Wikipedia title of a specific named place / animal / thing; "" otherwise.
@@ -1183,6 +1181,8 @@ MOOD_NAMES = ["mystery", "epic", "wonder", "calm", "tense", "life", "space"]
 
 
 HOOK_FORMS = [
+    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story (sharp physical moments or sounds), then one impossible-sounding question - exactly the hook of the owner's favourite video",
+    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story, then one impossible-sounding question - exactly the hook of the owner's favourite video",
     "a cold open inside the most violent / tense real moment (sharp physical detail), then one line saying it is real, then go back to the start",
     "a cold open made of a single real sound, object or sentence said at the key moment, then a short pause line, then go back to the start",
     "start with the final consequence in one stark line (who is dead / jailed / missing today), then ask how it ever came to that, then go back to the start",
@@ -1384,10 +1384,16 @@ def write_script_long(topic, cat, style, target_sec, facts, wpm):
     words = int(part_sec / 60 * wpm)
     scenes, first, told = [], None, []
     for i in range(1, k + 1):
+        letters = "ABCDEFGHIJ"
+        bnd = [int(round(len(letters) * j / k)) for j in range(k + 1)]
+        cover = letters[bnd[i - 1]:bnd[i]] or letters[min(bnd[i - 1], len(letters) - 1):][:1]
+        arc = (f"\nTHIS PART COVERS parts {', '.join(cover)} of THE SKELETON OF THE FAVOURITE VIDEO (use the matching beats of THIS story, in that order; if the sources do not have a beat, skip it, never invent it). "
+               + ("It opens with the hook (A). " if i == 1 else "No hook; the first line continues the last beat of the story so far. ")
+               + "Keep the same voice and the same open-loop promises through all parts: every teaser of the hook must be paid off in the part where it belongs.")
         note = (f"\nLONG VIDEO: this is PART {i} of {k} of ONE continuous video (the parts are joined, the viewer must not notice a seam). "
                 + ("Start with the hook." if i == 1 else "Do NOT write a hook, greeting or intro: continue exactly where the story stopped. ")
                 + (" Do NOT conclude or recap yet: end this part on the next unresolved moment." if i < k else " This is the LAST part: bring the story to its strongest documented ending.")
-                + (("\nSTORY SO FAR (already told, never repeat any of it): " + " ".join(told[-8:])) if told else ""))
+                + (("\nSTORY SO FAR (already told, never repeat any of it): " + " ".join(told[-8:])) if told else "") + arc)
         part = None
         for attempt in (1, 2):
             try:
@@ -4288,9 +4294,70 @@ _PH = int(round(H * 1.08))
 _PW = int(round(_PH * 16 / 9))
 
 
+HEADROOM = 0.19     # the top of a head must lie at least this far (of the picture height) below the top edge; the picture is shown only 78% (the rest is the room for the glide)
+
+
+def pad_top(im, need):
+    """Make the picture a little smaller by adding soft room at the top (and the sides, same aspect): a head that touches the top edge gets headroom."""
+    import cv2
+    np = _np()
+    ph = int(round(im.height * need))
+    nh = im.height + ph
+    nw = int(round(nh * im.width / im.height))
+    padx = max(0, (nw - im.width) // 2)
+    arr = np.asarray(im)
+    big = cv2.copyMakeBorder(arr, ph, 0, padx, max(0, nw - im.width - padx), cv2.BORDER_REPLICATE)
+    soft = cv2.GaussianBlur(big, (0, 0), max(10, im.width / 50))
+    m = np.zeros(big.shape[:2], np.float32)
+    m[ph:ph + im.height, padx:padx + im.width] = 1.0
+    m = cv2.GaussianBlur(m, (0, 0), 10)[..., None]
+    return Image.fromarray((big * m + soft * (1 - m)).clip(0, 255).astype(np.uint8))
+
+
+def head_tops(im):
+    """Where (fraction of the height) the tops of the heads in the picture are: OpenCV face detectors (front and both profiles); [] when none / not available."""
+    try:
+        import cv2
+        np = _np()
+        w0 = 640
+        g = cv2.cvtColor(np.asarray(im.resize((w0, max(1, int(im.height * w0 / im.width))))), cv2.COLOR_RGB2GRAY)
+        g = cv2.equalizeHist(g)
+        tops = []
+        for name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+            if not os.path.exists(cv2.data.haarcascades + name):
+                continue
+            cc = cv2.CascadeClassifier(cv2.data.haarcascades + name)
+            if cc.empty():
+                continue
+            for flip in ((False,) if "frontal" in name else (False, True)):
+                gg = cv2.flip(g, 1) if flip else g
+                for (x, y, fw, fh) in cc.detectMultiScale(gg, 1.1, 5, minSize=(int(0.045 * w0), int(0.045 * w0))):
+                    tops.append((y - 0.40 * fh) / g.shape[0])
+        return tops
+    except Exception:  # noqa
+        return []
+
+
+@lru_cache(maxsize=96)
+def headroom_image(path):
+    """The picture, with room above the heads when a head would be cut by the top of the video frame."""
+    im = Image.open(path).convert("RGB")
+    try:
+        tops = head_tops(im)
+        if tops:
+            need = HEADROOM - min(tops)
+            if need > 0.015:
+                need = min(need, 0.17)
+                log(f"headroom: head too high in {Path(str(path)).name} (top at {min(tops):.2f}), picture made {need * 100:.0f}% smaller at the top")
+                return pad_top(im, need)
+    except Exception as e:  # noqa
+        log("headroom check failed:", type(e).__name__, str(e)[:60])
+    return im
+
+
 @lru_cache(maxsize=64)
 def _scroll_panel(path):
-    return ImageOps.fit(Image.open(path).convert("RGB"), (_PW, _PH), Image.LANCZOS)
+    return ImageOps.fit(headroom_image(str(path)), (_PW, _PH), Image.LANCZOS)
 
 
 @lru_cache(maxsize=1)
@@ -4951,7 +5018,7 @@ def _subject_mask(path, main=False):
         return _SEG["cache"][key]
     res = None
     try:
-        im = ImageOps.fit(Image.open(path).convert("RGB"), (OW, OH), Image.LANCZOS)
+        im = ImageOps.fit(headroom_image(str(path)), (OW, OH), Image.LANCZOS)
         small = im.resize((640, 360), Image.LANCZOS)
         m = None
         sess = _seg_session()
@@ -5022,7 +5089,7 @@ def outline_glow(m, color=(255, 150, 40), width=3, glow=24, glow_a=190, behind=T
 
 def cutout_rgba(path, m):
     """The person only (the picture's own pixels where the mask is set)."""
-    im = ImageOps.fit(Image.open(path).convert("RGB"), (OW, OH), Image.LANCZOS).convert("RGBA")
+    im = ImageOps.fit(headroom_image(str(path)), (OW, OH), Image.LANCZOS).convert("RGBA")
     im.putalpha(m)
     return im
 
@@ -5037,7 +5104,7 @@ def C(x, y):
 
 
 def fx_panel(ov):
-    return ImageOps.fit(Image.open(ov["img"]).convert("RGB"), (OW, OH), Image.LANCZOS)
+    return ImageOps.fit(headroom_image(str(ov["img"])), (OW, OH), Image.LANCZOS)
 
 
 def person_clusters(m, n):
@@ -7501,7 +7568,7 @@ def _fx_items(out):
     return []
 
 
-def fx_annotate(rows, seen_names, force=None):
+def fx_annotate(rows, seen_names, force=None, cover=False):
     """One Gemini pass over all sentences (8 at a time): the situations of the catalogue that are present."""
     ann = {}
     ok = True
@@ -7510,10 +7577,13 @@ def fx_annotate(rows, seen_names, force=None):
         ids = {r["src"] for r in part if r["src"] in SRC_PARAS}
         ptxt = "\n".join(f'[{i}] {trim_words(SRC_PARAS[i]["text"], 110)}' for i in sorted(ids))
         sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "") for r in part)
+        cover_note = ("COVERAGE MODE: none of the sentences below matched a situation strictly. The video is better explained when EVERY sentence has an editing overlay, so for EACH sentence choose the ONE closest technique of the catalogue "
+                      "(you may read the definitions loosely: a fact stated in a passage -> \"source\"; a named person -> \"intro_person\"; a place -> \"place\"; a time -> \"time\"; people talking -> \"dialogue\"; a conclusion or doubt -> \"question\" or \"right_wrong\"; "
+                      "several things -> \"list\" / \"traits\" / \"many\"), and fill its keys fully. Use only facts of the sentence or of the passages. Never leave a sentence empty.\n") if cover else ""
         prompt = f"""You are the editor of a Hindi true-story documentary. For EACH sentence below decide which editing situations it contains.
 Story characters: {', '.join(sorted(seen_names["known"])) or 'none'}. Already introduced in earlier sentences (never flag them again as intro_person): {', '.join(sorted(seen_names["intro"])) or 'none'}.
 {FX_CATALOG}
-REAL PASSAGES (for "source" and "written"):
+{cover_note}REAL PASSAGES (for "source" and "written"):
 {ptxt or '(none)'}
 SENTENCES (Hindi):
 {sents}
@@ -7545,6 +7615,9 @@ def _fnum(v, d=None):
 
 def _lst(v):
     return v if isinstance(v, list) else ([] if v in (None, False, "") else [v])
+
+
+FX_SPEC_BUILDERS = {}   # key -> fn(row, a, w0) -> [(kind, params, assets_requests, anchor word)]
 
 
 def fx_specs(row, a, last):
@@ -7661,6 +7734,12 @@ def fx_specs(row, a, last):
         its = [x for x in _lst(d.get("items")) if isinstance(x, dict)][:3]
         if len(its) >= 2:
             out.append(("gather", {"items": [{"label": str(x.get("label") or "")} for x in its], "final": str(d.get("final") or "REPORT"), "people_label": str(d.get("people_label") or "")}, {f"i{j}": x.get("prompt") or x.get("label") for j, x in enumerate(its)}, aw(d)))
+    for key_, builder_ in FX_SPEC_BUILDERS.items():      # techniques added later with register_fx()
+        if a.get(key_):
+            try:
+                out.extend(builder_(row, a, w0) or [])
+            except Exception as e:  # noqa
+                log(f"edit fx: builder of '{key_}' failed:", type(e).__name__, str(e)[:100])
     if a.get("written"):
         d = a["written"]
         out.append(("diary_book", {"title": str(d.get("title") or ""), "author": str(d.get("author") or ""), "page": d.get("page"), "quote": str(d.get("quote") or ""), "kind": d.get("kind")}, {}, aw(d)))
@@ -7811,6 +7890,30 @@ Return ONLY JSON: {{"s": [{{"id": "S0.1", "keys": ["time", "place"]}}]}}"""
     return ann
 
 
+def fx_passage_sentences(sid):
+    txt_ = " ".join(str((SRC_PARAS.get(sid) or {}).get("text") or "").split())
+    return [s_.strip() for s_ in re.split(r"(?<=[.!?])\s+", txt_) if len(s_.split()) >= 5]
+
+
+def fx_cover_fallback(rows, ann, plan):
+    """Sentences that still have no overlay after the AI pass: they get a source card made from the passage of their scene (the passage is read through in order,
+    so every card shows another part of it). Needs no AI. Returns the number of sentences that were filled."""
+    have = {o["row"] for o in plan}
+    cursor, n = {}, 0
+    for r in rows:
+        sid = r["src"]
+        if r["id"] in have or sid not in SRC_PARAS:
+            continue
+        sents = fx_passage_sentences(sid)
+        if not sents:
+            continue
+        i = cursor.get(sid, 0)
+        cursor[sid] = i + 1
+        ann.setdefault(r["id"], {"id": r["id"]})["source"] = {"src": sid, "quote": sents[i % len(sents)], "w": 0}
+        n += 1
+    return n
+
+
 # =====================================================================================================================
 # EXTRA PICTURES, PREPARATION AND THE RENDER ENGINE
 # =====================================================================================================================
@@ -7861,6 +7964,7 @@ def fx_make_assets(plan, imgdir):
     return n
 
 
+FX_COVER = os.environ.get("FX_COVER", "1") != "0"   # 1 = every sentence gets an overlay (the closest technique), 0 = only where a situation matches
 FX_NOTE = [""]   # a short warning that goes to Telegram when the editing overlays could not be made / drawn
 
 
@@ -7890,6 +7994,24 @@ def fx_prepare(scenes, topic, imgdir):
         log("edit fx: no Gemini key, only the sure-fire detectors are used")
     log(f"edit fx: Gemini tagged {len(ann)}/{len(rows)} sentences (ok={ok})")
     plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
+    if FX_COVER:   # EVERY sentence gets an overlay: the ones that matched no situation get the closest technique of the library
+        bare = [r for r in rows if r["id"] not in {o["row"] for o in plan}]
+        if bare and GEMINI_KEY:
+            try:
+                a2, _ok2 = fx_annotate(bare, seen, cover=True)
+                for rid, a_ in a2.items():
+                    if rid in ann:
+                        ann[rid].update({k_: v_ for k_, v_ in a_.items() if v_ not in (None, "", [], {}) and k_ != "id"})
+                    else:
+                        ann[rid] = a_
+                plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
+            except Exception as e:  # noqa
+                log("edit fx: coverage pass failed:", type(e).__name__, str(e)[:120])
+        n_fb = fx_cover_fallback(rows, ann, plan)
+        if n_fb:
+            plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
+        left = len(rows) - len({o["row"] for o in plan})
+        log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
     placed = {}
     for o in plan:
         placed.setdefault(o["row"], set()).add(o["kind"])
@@ -8089,6 +8211,29 @@ def fx_apply(fr, ovs, t, ux, uy, pos):
                 continue
             fr.paste(s, (int(round(sx + it.x)), int(round(sy + it.y))), s)
     return fr
+
+
+def register_fx(key, kind, prep, zones, catalog, builder, out=("fade", 0, 0.40), before="question"):
+    """ADD A NEW OVERLAY TECHNIQUE in one place; the planner then uses it by itself:
+        key      the situation name the AI tags sentences with (e.g. "stat")
+        kind     the name of the technique
+        prep     prep(ov) -> fn(tl, dur) -> [It, ...]    (like every prep_* above: ov["p"] params, ov["assets"], ov["img"], ov["dur"])
+        zones    where it sits on the screen: {"full"} | {"bottom"} | {"bl"} | {"br"} | {"top"} | {"center"} | {"right"} | ...
+        catalog  one line for the AI: '- "stat": {...}   when this situation is in the sentence'
+        builder  builder(row, a, w0) -> [(kind, params, {asset name: picture prompt}, anchor word)]  (a = the AI's answer for the sentence)
+        out      how it goes out: ("fade"|"rev"|"slide_blur"|"shrink"|..., length of its in-animation, seconds)
+    """
+    global FX_CATALOG
+    FX_PREP[kind] = prep
+    FX_ZONES[kind] = set(zones)
+    if kind not in FX_PRIO:
+        FX_PRIO.insert(FX_PRIO.index(before) if before in FX_PRIO else len(FX_PRIO), kind)
+    FX_KEY_KIND[key] = {kind}
+    FX_SPEC_BUILDERS[key] = builder
+    FX_OUT[kind] = out
+    marker = "For every filled situation also give"
+    if marker in FX_CATALOG:
+        FX_CATALOG = FX_CATALOG.replace(marker, catalog.rstrip("\n") + "\n" + marker, 1)
 
 
 def fx_selftest():
