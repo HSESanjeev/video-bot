@@ -1172,6 +1172,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-19T02:29:59+00:00",
+   "topic_en": "Taaj hotel mumbai attack",
+   "title_hi": "छब्बीस नवंबर की रात: ताज होटल पर आतंकी हमले का पूरा सच",
+   "category": "custom",
+   "style": "kahani",
+   "mood": "tense",
+   "seconds": 177,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
