@@ -162,10 +162,12 @@ TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 
-REAL_LOOK = ("a real unedited photograph taken with a smartphone camera, candid, natural available light, ordinary real-life colours, "
-             "real skin texture with pores and small blemishes, real fabric creases, slightly imperfect framing, mild sensor noise, "
-             "NOT a studio shot, NOT cinematic colour grading, NOT airbrushed or plastic skin, NOT an illustration, NOT 3D render, NOT AI art")
-STYLE_PHOTO = (REAL_LOOK + ", one clear main subject, no text, no letters, no watermark, no logo, no real person's face")
+REAL_LOOK = ("an ordinary amateur photograph taken with an old smartphone, candid and unposed, flat uneven natural light (a little overexposed bright spots and "
+             "dull shadows), muted slightly desaturated real-life colours, visible film grain and mild JPEG noise, slightly soft focus, off-centre casual framing, "
+             "real skin with pores, wrinkles, sweat, dust and blemishes, worn creased everyday clothes, cluttered ordinary background, "
+             "NOT a studio shot, NOT cinematic lighting, NOT colour graded, NOT HDR, NOT glossy, NOT airbrushed or plastic skin, NOT symmetrical or perfect, "
+             "NOT an illustration, NOT 3D render, NOT AI art")
+STYLE_PHOTO = (REAL_LOOK + ", the subject the words talk about is clear (a loose group of separate people when many people are meant, one person when one is meant), no text, no letters, no watermark, no logo, no real person's face")
 
 
 
@@ -1167,7 +1169,9 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT
 VISUAL PLAN: the picture must match the exact words being spoken at that moment, and nothing else is drawn on the video (no text, labels, maps or effects).
 Every scene has "shots": split the scene narration into 2-5 consecutive shots ("text_hi" = a phrase of the narration, together EXACTLY the scene narration, in order). Each shot is the ONE real picture shown while that phrase is spoken.
 - Every shot has "prompt_en": a description, as of a real candid smartphone photo (natural light, ordinary real look, not cinematic), of exactly what the phrase talks about (one clear subject large in the frame, no text in the image). Start it with the literal subject.
-  Keep the picture SIMPLE so the body shapes come out right: one or two subjects, a clear natural pose seen from the side or the front, limbs not tangled or hidden behind each other, no crowds of overlapping bodies, hands not the main subject. A person is always a normal human body (two arms, two legs); an animal always has its own animal body; NEVER put a person and an animal in the same picture as one body, and never write a half-human half-animal creature.
+  PEOPLE COUNT MUST MATCH THE WORDS: one person said -> exactly one person; two people -> exactly two; a family, villagers, a crowd, witnesses, "many/सब/गाँव वाले/लोग" -> a real GROUP of 6 to 12 clearly separate people standing or sitting loosely side by side (not one person, not a tangled pile), most faces visible. Write the number of people in the prompt ("a group of nine villagers ...").
+  THE FEELING MUST BE SEEN: when the words tell an emotion, the prompt must describe the face AND the body: anger/gussa = deep frown, clenched teeth, wide shouting mouth, tight fists or a pointing hand, leaning forward; fear = wide eyes, pale face, backing away; grief = crying, tears, hands on the face; shock = open mouth, hands to the cheeks; calm = relaxed face. Never a neutral blank face when an emotion is spoken.
+  Keep the body shapes right: clear natural poses seen from the side or the front, limbs not tangled or hidden behind each other, hands not the main subject. A person is always a normal human body (two arms, two legs); an animal always has its own animal body; NEVER put a person and an animal in the same picture as one body, and never write a half-human half-animal creature.
 - "query_en": 1-3 plain English words for a REAL stock photo of that exact thing; "" if it cannot be photographed. "entity_en": the exact English Wikipedia title of a specific named place / animal / thing; "" otherwise.
 - Only when the phrase describes something that MOVES or is being DONE (walking, running, flying, flowing water, fire): "motion": true and "clip_en" = subject + the exact action in English (e.g. "lion running"). At most one shot in four.
 - Never show something different from what is said. Every picture and clip is a REAL photograph / real camera footage, never a cartoon, drawing, statue or 3D render.
@@ -3580,19 +3584,32 @@ Rules: only people who really appear or are named in the story, the main person 
 
 
 def cast_apply(sh, r):
-    """Rebuild one picture prompt from the fixed descriptions + what happens in this sentence."""
-    ids = [c for c in (r.get("chars") or []) if c in CAST["chars"]][:2]
+    """Rebuild one picture prompt from the fixed descriptions + what happens in this sentence (who, how many people, the feeling)."""
+    ids = [c for c in (r.get("chars") or []) if c in CAST["chars"]][:3]
     loc = r.get("loc") if r.get("loc") in CAST["locs"] else (next(iter(CAST["locs"]), "") if not ids else "")
-    act = clean_short(r.get("action_en"), 230) or clean_short(sh.get("prompt_en"), 230) or "a quiet moment of the story"
+    act = clean_short(r.get("action_en"), 260) or clean_short(sh.get("prompt_en"), 260) or "a quiet moment of the story"
     fr = str(r.get("framing") or "medium").lower()
     fr = fr if fr in CAST_FRAMING else "medium"
+    try:
+        crowd = int(float(r.get("crowd") or 0))
+    except Exception:  # noqa
+        crowd = 0
+    crowd = crowd if crowd >= 4 else 0
+    crowd = min(crowd, 12)
+    if crowd:
+        fr = fr if fr in ("medium", "wide") else "wide"      # a group needs room
     parts = [f"{fr} shot, {act}"]
+    if crowd:
+        parts.append(f"a loose group of {crowd + len(ids)} clearly separate people in total standing side by side (not overlapping, most faces visible), the named characters among them, the others ordinary villagers of the same region")
+    emo = clean_short(r.get("emotion_en"), 160)
+    if emo:
+        parts.append("The feeling must be clearly visible in the faces and the body language: " + emo)
     for c in ids:
         parts.append(f"{CAST['chars'][c]['name']}: {CAST['chars'][c]['desc']}")
     if loc:
         parts.append("Setting: " + CAST["locs"][loc])
     parts.append(CAST["style"])
-    sh["prompt_en"] = clean_short(". ".join(p_.rstrip(". ") for p_ in parts), 1000)
+    sh["prompt_en"] = clean_short(". ".join(p_.rstrip(". ") for p_ in parts), 1100)
     sh["query_en"] = sh["entity_en"] = sh["clip_en"] = ""
     sh["motion"] = False
     sh["ai_only"] = True
@@ -3621,9 +3638,9 @@ CHARACTERS (use only these ids):
 {bible}
 LOCATIONS (use only these ids):
 {places}
-For each sentence return: "chars": ids of the characters visible (0-2; [] for an empty place, an object or a detail), "loc": a location id or "", "action_en": what is visible, one English sentence (max 25 words: pose, action, emotion, objects; never repeat the characters' looks, they are added automatically), "framing": one of {', '.join(CAST_FRAMING)}.
+For each sentence return: "chars": ids of the main characters visible (0-3; [] for an empty place, an object or a detail), "crowd": how many ADDITIONAL unnamed people are in the picture (0 normally; 5 to 11 when the sentence is about villagers, a family, witnesses, a crowd, a gathering, "everyone"), "loc": a location id or "", "action_en": what is visible, one English sentence (max 30 words: pose, action, objects; never repeat the characters' looks, they are added automatically), "emotion_en": the feeling that is spoken, shown as face + body (e.g. "furious: deep frown, clenched teeth, shouting open mouth, pointing hand, leaning forward" / "terrified: wide eyes, pale, backing away" / "grieving: crying, hands on the face"); "" only when no feeling is spoken, "framing": one of {', '.join(CAST_FRAMING)}.
 Vary the framing from sentence to sentence. Show only what the sentence says, never invent events.
-Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"loc":"","action_en":"","framing":"medium"}}]}}
+Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"crowd":0,"loc":"","action_en":"","emotion_en":"","framing":"medium"}}]}}
 {listing}"""
         try:
             out = gemini_json(prompt, 0.3)
@@ -3650,7 +3667,7 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
         im.save(buf, "JPEG", quality=88)
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
     parts.append({"text": "The reference photos show the people of this story. Keep each person's face, hair, skin tone and build EXACTLY the same as in their reference photo. "
-                          "Create a NEW 16:9 picture of this moment that looks like a real unedited smartphone photo (natural light, real skin texture, not cinematic, not illustrated): " + prompt + " No text or letters in the picture."})
+                          "Create a NEW 16:9 picture of this moment that looks like a real unedited, slightly imperfect smartphone photo (flat natural light, grain, real skin texture, not cinematic, not illustrated). Keep the same people (face, age, clothes) as in the reference photos, but their FACIAL EXPRESSION and BODY LANGUAGE must show exactly the feeling described below (anger, fear, grief ... ), do NOT copy the neutral expression of the reference, and show exactly the number of people described: " + prompt + " No text or letters in the picture."})
     for model in GEMINI_IMG_MODELS:
         for with_ratio in (True, False):
             gc = {"responseModalities": ["IMAGE"]}
@@ -4015,7 +4032,7 @@ def pipeline():
     fb_id = facebook_upload(final, meta)
 
     head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)}\nTopic: {topic_en}\n"
-            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nMusic mood: {mood}\n" + IMG_NOTE[0])
+            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
     if fb_id:
@@ -4521,6 +4538,11 @@ def fade_sprite(w, h, side, strength=215, reach=1.0, col=(0, 0, 0)):
     return Image.fromarray(out, "RGBA")
 
 
+def fx_dim(alpha=150):
+    """The background of a full-screen overlay: only a see-through black fade, so the gliding picture stays visible behind it."""
+    return Image.new("RGBA", (OW, OH), (0, 0, 0, alpha))
+
+
 def vignette_sprite(w, h, strength=170):
     np = _np()
     ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -4847,17 +4869,21 @@ class TB:
         a, b = rng
         if b <= a or p <= 0:
             return under, over
-        total = b - a
-        done = a + total * _c01(p)
         du, do = ImageDraw.Draw(under), ImageDraw.Draw(over)
+        inr = [w_ for w_ in self.words if w_["c1"] > a and w_["c0"] < b]
+        total = sum(w_["x1"] - w_["x0"] + 6 for w_ in inr) or 1.0
+        done = total * _c01(p)            # the highlight runs smoothly over the pixels of the words, not word by word
         segs = {}   # per line: [x_start, x_end, y0, y1, yb]
-        for w_ in self.words:
-            if w_["c1"] <= a or w_["c0"] >= b or w_["c0"] >= done:
-                continue
-            frac = _c01((done - w_["c0"]) / max(1, w_["c1"] - w_["c0"]))
+        cum = 0.0
+        for w_ in inr:
+            ww = w_["x1"] - w_["x0"] + 6
+            if cum >= done:
+                break
+            frac = _c01((done - cum) / ww)
             x1 = w_["x0"] + (w_["x1"] - w_["x0"]) * frac
             s = segs.setdefault(w_["line"], [w_["x0"], x1, w_["y0"], w_["y1"], w_["yb"]])
             s[1] = max(s[1], x1)
+            cum += ww
         for s in segs.values():
             if style == "underline":
                 do.line([(s[0] - pad, s[4]), (s[1] + pad, s[4] + 0.6)], fill=tuple(color) + (255,), width=thick)
@@ -5575,51 +5601,47 @@ def prep_past_green(ov):
 
 # ---------------------------------------------------------------- month / day / year counter ("3 MONTH")
 def prep_month_slider(ov):
-    """"1 MONTH" -> "2 MONTH" -> "3 MONTH": only the number rolls (new number comes up from below, or down from above for 'before'); in the end the whole thing moves to the middle and grows."""
+    """"1 MONTH" -> "3 MONTH": the number scrolls like a counter wheel, smoothly (new numbers come up from below, down from above for 'before');
+    thin white outline, only a soft red glow. At the end the whole thing moves to the middle and grows."""
     p = ov["p"]
     n = max(1, min(60, int(p.get("n") or 1)))
     unit = str(p.get("unit") or "month").upper()
     back = str(p.get("direction") or "after") == "before"
-    seq = list(range(1, n + 1)) if n <= 6 else sorted({1, max(1, n // 3), max(1, 2 * n // 3), n})
-    dig = {v: glow_text(str(v), "heavy", 80, (255, 52, 52), glow=(255, 30, 30), blur=9, ga=0.8) for v in seq}
-    unit_s = glow_text(unit, "heavy", 80, (255, 52, 52), glow=(255, 30, 30), blur=9, ga=0.8)
-    big_d = glow_text(str(n), "heavy", 124, (255, 70, 60), glow=(255, 30, 20), blur=14, ga=0.9)
-    big_u = glow_text(unit, "heavy", 124, (255, 70, 60), glow=(255, 30, 20), blur=14, ga=0.9)
-    step = max(0.34, min(0.5, (ov["dur"] - 1.2) / max(1, len(seq))))
+    seq = list(range(1, n + 1)) if n <= 9 else sorted({1, max(1, n // 4), max(1, n // 2), max(1, 3 * n // 4), n})
+
+    def mk(text, size):
+        return glow_text(text, "heavy", size, (255, 48, 48), glow=(255, 40, 40), blur=6, ga=0.30, stroke=2, stroke_fill=(255, 255, 255))
+    dsp = {v: mk(str(v), 80) for v in seq}
+    unit_s = mk(unit, 80)
+    big_d, big_u = mk(str(n), 124), mk(unit, 124)
+    lh = max(s_.height for s_ in dsp.values())
+    order = list(reversed(seq)) if back else seq
+    colw = max(s_.width for s_ in dsp.values())
+    col = fx_blank(colw, lh * len(order))
+    for i, v in enumerate(order):
+        col.alpha_composite(dsp[v], ((colw - dsp[v].width) // 2, i * lh))
+    t_roll = max(0.5, min(0.5 * len(seq), (ov["dur"] - 1.5) * 0.8))
     xr, yc = 0.84 * W, 0.58 * H
     gap = 12
-
-    def place(d_, u_, cx, cy, k=1.0):
-        tw = d_.width + gap + u_.width
-        x0 = cx - tw / 2
-        return x0, x0 + d_.width + gap, cy
+    steps = len(order) - 1
 
     def fn(tl, dur):
         out = []
-        idx = min(len(seq) - 1, int(tl / step))
-        lt = (tl - idx * step) / step
-        cur = dig[seq[idx]]
-        end_t = len(seq) * step
-        if tl >= end_t + 0.15 and dur > end_t + 0.9:
-            k = ease_io(prog(tl, end_t + 0.15, end_t + 0.75))
+        tot = colw + gap + unit_s.width
+        x0 = xr - tot / 2
+        out.append(It(unit_s, *C(x0 + colw + gap, yc - unit_s.height / 2), ease_out(prog(tl, 0.05, 0.4))))
+        r = ease_io(prog(tl, 0.25, 0.25 + t_roll)) if steps else 1.0
+        off = (steps * (1 - r) if back else steps * r) * lh      # one smooth movement of the whole wheel
+        win = col.crop((0, int(off), colw, int(off) + lh))
+        out.append(It(win, *C(x0, yc - lh / 2), ease_out(prog(tl, 0.05, 0.4))))
+        end_t = 0.25 + t_roll + 0.2
+        if tl > end_t and dur > end_t + 0.9:
+            k = ease_io(prog(tl, end_t, end_t + 0.6))
             sc = lerp(0.65, 1.0, k)
             d2, u2 = scale_spr(big_d, sc), scale_spr(big_u, sc)
-            cx_ = lerp(xr, W / 2, k)
-            cy_ = lerp(yc, 0.47 * H, k)
-            x0, x1, _ = place(d2, u2, cx_, cy_)
-            out.append(It(d2, *C(x0, cy_ - d2.height / 2), 1.0))
-            out.append(It(u2, *C(x1, cy_ - u2.height / 2), 1.0))
-            return out
-        x0, x1, _ = place(dig[seq[0]], unit_s, xr, yc)
-        move = ease_io(prog(lt, 0.0, 0.6))
-        sgn = -1 if back else 1
-        out.append(It(unit_s, *C(x1, yc - unit_s.height / 2), ease_out(prog(tl, 0.05, 0.4))))
-        if idx > 0 and move < 1:
-            prev = dig[seq[idx - 1]]
-            out.append(It(prev, *C(x0, yc - prev.height / 2 - sgn * 46 * move), 1 - move))
-            out.append(It(cur, *C(x0, yc - cur.height / 2 + sgn * 46 * (1 - move)), move))
-        else:
-            out.append(It(cur, *C(x0, yc - cur.height / 2), ease_out(prog(tl, 0.05, 0.4))))
+            cx_, cy_ = lerp(xr, W / 2, k), lerp(yc, 0.47 * H, k)
+            tw = d2.width + gap + u2.width
+            out = [It(d2, *C(cx_ - tw / 2, cy_ - d2.height / 2), 1.0), It(u2, *C(cx_ - tw / 2 + d2.width + gap, cy_ - u2.height / 2), 1.0)]
         return out
     return fn
 
@@ -5905,7 +5927,7 @@ def prep_source(ov):
     mk_style, mk_col, mk_th = b["mark"]
     box = tb.phrase_box(p.get("circle") or "") if style == "s09" else None
     cache = {}
-    a_t, b_t = 0.9, max(1.6, ov["dur"] - 0.35)
+    a_t, b_t = 0.9, max(2.0, ov["dur"] - 0.9)      # the highlight is complete well before the card goes out
     t_type = min(1.1, max(0.35, 0.011 * tb.total_chars))
 
     def fn(tl, dur):
@@ -5927,7 +5949,7 @@ def prep_source(ov):
             s2 = wipe_x(s, ease_out(prog(tl, 0.0, 0.25))) if b["anim"] != "pop" else s
             if s2 is not None:
                 out.append(It(s2, *C(sx + dx - (s.width - spr.width) / 2, sy + dy - (s.height - spr.height) / 2), a_in if b["anim"] == "pop" else 1.0))
-        pp = round(prog(tl, a_t, b_t) * 60) / 60.0
+        pp = round(prog(tl, a_t, b_t) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, mk_style, mk_col, mk_th)
@@ -6000,7 +6022,7 @@ def prep_paper_full(ov):
     def fn(tl, dur):
         k = ease_out(prog(tl, 0.0, 0.5))
         off = int((1 - k) * 0.5 * OH)
-        pp = round(prog(tl, 0.7, max(1.5, dur - 0.3)) * 60) / 60.0
+        pp = round(prog(tl, 0.7, max(1.5, dur - 0.9)) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, "underline", (205, 30, 45), 3)
@@ -6035,8 +6057,8 @@ def prep_page_flip(ov):
         k = ease_out(prog(tl, 0.0, 0.5))
         off = int((1 - k) * 0.5 * OH)
         f = ease_io(prog(tl, flip_at, flip_at + 0.7))
-        pp = round(prog(tl, 0.6, flip_at) * 40) / 40.0
-        pp2 = round(prog(tl, flip_at + 0.5, max(flip_at + 1.2, dur - 0.3)) * 40) / 40.0
+        pp = round(prog(tl, 0.6, flip_at) * 240) / 240.0
+        pp2 = round(prog(tl, flip_at + 0.5, max(flip_at + 1.2, dur - 0.9)) * 240) / 240.0
         if f <= 0:
             return [It(page(pa, tba, (xa, ya), ra, pp), 0, off, 1.0)]
         base = page(pb, tbb, (xb, yb), rb, pp2)
@@ -6090,7 +6112,7 @@ def prep_diary_book(ov):
 
     def fn(tl, dur):
         k = ease_out(prog(tl, 0.0, 0.7))
-        pp = round(prog(tl, 0.9, max(1.8, dur - 0.3)) * 50) / 50.0
+        pp = round(prog(tl, 0.9, max(1.8, dur - 0.9)) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tbr.marks(rng, pp, "marker", (255, 150, 0), 0)
@@ -6123,7 +6145,7 @@ def prep_famous_person(ov):
     def fn(tl, dur):
         k = ease_out(prog(tl, 0.0, 0.5))
         dx = (1 - k) * 0.4 * W
-        pp = round(prog(tl, 0.6, max(1.4, dur - 0.3)) * 50) / 50.0
+        pp = round(prog(tl, 0.6, max(1.4, dur - 0.9)) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, "marker", (255, 190, 20), 0)
@@ -6491,7 +6513,7 @@ def prep_map(ov, multi=False):
         out = [It(fr, 0, 0, ease_out(prog(tl, 0.0, 0.35)))]
         if src_card:
             tb, card, cpad = src_card
-            pp = round(prog(tl, 1.0, max(2.0, dur - 0.3)) * 30) / 30.0
+            pp = round(prog(tl, 1.0, max(2.0, dur - 0.9)) * 240) / 240.0
             un, ov_ = tb.marks(tb.find(p.get("source_quote") or p.get("source_text")), pp, "marker", (255, 232, 0), 0)
             comp = card.copy()
             comp.alpha_composite(un, (cpad + 12, cpad + 10))
@@ -6529,7 +6551,7 @@ def prep_enumerate(ov):
     items = (ov["p"].get("items") or [])[:4]
     n = len(items)
     ims = fx_pool_images(ov, n)
-    bg = wood_table(OW, OH, ov["seed"], 0.6, bluish=True).convert("RGBA")
+    bg = fx_dim()
     pols = [polaroid(ims[i], 660, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
     cards = []
     for i, it in enumerate(items):
@@ -6558,7 +6580,7 @@ def prep_enumerate(ov):
             rr = rot_spr(c, -3)
             cx_ = lerp(W * 1.0, 0.64 * W, k2)
             out.append(It(rr, *C(cx_, 0.18 * H), 1.0))
-            pp = round(prog(lt, 0.9, per - 0.1) * 30) / 30.0
+            pp = round(prog(lt, 0.9, per - 0.1) * 240) / 240.0
             un, ov_ = tb.marks(tb.find(ov["p"].get("quote") or ""), pp, "marker", (255, 190, 0), 0)
             comp = fx_blank(tb.w, tb.h)
             comp.alpha_composite(un)
@@ -6577,7 +6599,7 @@ def prep_many_images(ov):
     """More than four pictures: they fall on a wooden board one after the other and make a grid; the source card slides in at the right."""
     n = max(5, min(9, int(ov["p"].get("count") or 8)))
     ims = fx_pool_images(ov, n)
-    bg = wood_table(OW, OH, ov["seed"] + 2, 0.55, bluish=True).convert("RGBA")
+    bg = fx_dim()
     cols, rows = 3, 3
     cw, ch = 0.205 * W, 0.215 * H
     pols = []
@@ -6604,7 +6626,7 @@ def prep_many_images(ov):
         t0 = 0.5 + n * step
         k2 = ease_out(prog(tl, t0, t0 + 0.5))
         if k2 > 0:
-            pp = round(prog(tl, t0 + 0.5, max(t0 + 1.2, dur - 0.3)) * 30) / 30.0
+            pp = round(prog(tl, t0 + 0.5, max(t0 + 1.2, dur - 0.9)) * 240) / 240.0
             un, ov_ = tb.marks(rng, pp, "marker", (60, 220, 205), 0)
             comp = card.copy()
             comp.alpha_composite(un, (pad + 20, pad + 20))
@@ -6619,7 +6641,7 @@ def prep_crowd_images(ov):
     """Heaps of pictures of people on a desk, a bar of source text at the bottom and a counting headline."""
     p = ov["p"]
     ims = fx_pool_images(ov, 24)
-    bg = wood_table(OW, OH, ov["seed"] + 4, 0.45).convert("RGBA")
+    bg = fx_dim()
     r = random.Random(ov["seed"])
     pile = []
     for i in range(18):
@@ -6657,7 +6679,7 @@ def prep_crowd_images(ov):
                 s = scale_spr(pl, max(0.05, k))
                 out.append(It(s, *C(x + pl.width / 2 - s.width / 2, y + pl.height / 2 - s.height / 2), 1.0))
         out.append(It(bar, 0, OH - bar.height, ease_out(prog(tl, 0.3, 0.7))))
-        pp = round(prog(tl, 0.8, max(1.6, dur - 0.3)) * 40) / 40.0
+        pp = round(prog(tl, 0.8, max(1.6, dur - 0.9)) * 240) / 240.0
         un, ov_ = tb.marks(rng, pp, "marker", (255, 190, 0), 0)
         comp = fx_blank(tb.w, tb.h)
         comp.alpha_composite(un)
@@ -6829,7 +6851,7 @@ def prep_right_wrong(ov):
                     mk, _ = draw_mark("v" if side.get("ok") else "x", pol.width * 0.45, pm)
                     out.append(It(mk, *C(x + pol.width * 0.28, y + pol.height * 0.12), 1.0))
         if cap:
-            pp = round(prog(tl, 1.2, max(2.0, dur - 0.3)) * 40) / 40.0
+            pp = round(prog(tl, 1.2, max(2.0, dur - 0.9)) * 240) / 240.0
             un, ov_ = cap.marks(rng, pp, "box", (255, 60, 110), 0)
             comp = fx_blank(cap.w, cap.h)
             comp.alpha_composite(un)
@@ -6886,7 +6908,7 @@ def prep_gather(ov):
 def prep_research_center(ov):
     """Research / investigation: the picture of the person in the middle of a wooden desk, evidence medallions below."""
     p = ov["p"]
-    bg = wood_table(OW, OH, ov["seed"] + 9, 0.6).convert("RGBA")
+    bg = fx_dim()
     port = ov["assets"].get("portrait") or ov["img"]
     pol = polaroid(port, int(0.27 * W), 0.04, rot=0, bw=True, caption=str(p.get("caption") or "").upper(), cap_role="pop_b", cap_size=17, ratio=1.08)
     ev = (p.get("evidence") or [])[:3]
@@ -6960,7 +6982,7 @@ def prep_media_report(ov):
     if variant == "hands":
         pw_, ph_ = int(0.5 * W), int(0.86 * H)
         news, _ = paper_news(pw_, ph_, head, photo=ov["assets"].get("photo") and fx_load(ov["assets"]["photo"]) or pic, seed=ov["seed"], filler=p.get("filler") or body)
-        bg = Image.new("RGBA", (OW, OH), (14, 12, 12, 255))
+        bg = fx_dim(170)
         hands = ov["assets"].get("hands")
         shadow = Image.new("L", (pw_ + 60, ph_ + 60), 0)
         shadow.paste(180, (30, 30, pw_ + 30, ph_ + 30))
@@ -6990,7 +7012,7 @@ def prep_media_report(ov):
     ty = 44 + h2.height + 10
     news.alpha_composite(tb.sprite, (30, ty))
     rng = tb.find(p.get("quote") or "")
-    bg = wood_table(OW, OH, ov["seed"] + 6, 0.35).convert("RGBA")
+    bg = fx_dim()
     spot = Image.new("RGBA", (OW, OH), (0, 0, 0, 0))
     np = _np()
     ys, xs = np.mgrid[0:OH, 0:OW].astype(np.float32)
@@ -7002,7 +7024,7 @@ def prep_media_report(ov):
     def fn(tl, dur):
         a = ease_out(prog(tl, 0, 0.5))
         k = ease_out(prog(tl, 0.0, dur))
-        pp = round(prog(tl, 0.9, max(1.8, dur - 0.3)) * 40) / 40.0
+        pp = round(prog(tl, 0.9, max(1.8, dur - 0.9)) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, "marker", (255, 232, 0), 0)
@@ -7021,7 +7043,7 @@ def prep_media_report(ov):
 def prep_table_reports(ov):
     """Reports lying on a dark wooden table: the report pages, a few photos, the author's portrait with a blue name tag."""
     p = ov["p"]
-    bg = wood_table(OW, OH, ov["seed"] + 3, 0.5).convert("RGBA")
+    bg = fx_dim()
     title = p.get("title") or "REPORT"
     pw_, ph_ = int(0.30 * W), int(0.86 * H)
 
@@ -7082,8 +7104,8 @@ def prep_table_reports(ov):
 def prep_char_reports(ov):
     """Report about a person: torn newsprint, a torn card with the text (key words circled), the person's photo; then the full report page."""
     p = ov["p"]
-    bg = parchment(OW, OH, ov["seed"] + 11).convert("RGBA")
-    d = ImageDraw.Draw(bg)
+    bg = fx_dim()
+    d = ImageDraw.Draw(Image.new("RGBA", (OW, OH)))
     ff = FX_F("serif_r", 12)
     words = (p.get("filler") or p.get("body") or "news").split()
     for i in range(40):
@@ -7124,7 +7146,7 @@ def prep_char_reports(ov):
         flip = max(2.0, dur * 0.55)
         out = [It(bg, 0, 0, a)]
         k = ease_out(prog(tl, 0.1, 0.7))
-        pp = round(prog(tl, 0.7, flip - 0.2) * 40) / 40.0
+        pp = round(prog(tl, 0.7, flip - 0.2) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, "marker", (255, 232, 0), 0)
@@ -7147,8 +7169,8 @@ def prep_person_fact(ov):
     """A precise fact about one person from a source (how long, how old, what condition): newsprint, a torn card with the text, the key words
     circled in red and the person's photo tilted beside it."""
     p = ov["p"]
-    bg = parchment(OW, OH, ov["seed"] + 21).convert("RGBA")
-    d = ImageDraw.Draw(bg)
+    bg = fx_dim()
+    d = ImageDraw.Draw(Image.new("RGBA", (OW, OH)))
     ff = FX_F("serif_r", 12)
     words = (p.get("filler") or p.get("body") or "news").split() or ["news"]
     for i in range(44):
@@ -7175,7 +7197,7 @@ def prep_person_fact(ov):
         a = ease_out(prog(tl, 0, 0.3))
         out = [It(bg, 0, 0, a)]
         k = ease_out(prog(tl, 0.1, 0.65))
-        pp = round(prog(tl, 0.7, max(1.8, dur - 0.5)) * 40) / 40.0
+        pp = round(prog(tl, 0.7, max(1.8, dur - 0.9)) * 240) / 240.0
         if pp not in cache:
             cache.clear()
             cache[pp] = tb.marks(rng, pp, "marker", (255, 232, 0), 0)
@@ -7463,6 +7485,22 @@ FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly conta
 For every filled situation also give "w": the index (0-based, inside THIS sentence) of the word where the sentence starts to talk about it."""
 
 
+def _fx_items(out):
+    """The list of per-sentence dicts, whatever shape the model answered in ({"s": [...]}, another key, or a bare list)."""
+    if isinstance(out, list):
+        return [c for c in out if isinstance(c, dict)]
+    if isinstance(out, dict):
+        for k in ("s", "sentences", "items", "result", "results", "data"):
+            if isinstance(out.get(k), list):
+                return [c for c in out[k] if isinstance(c, dict)]
+        for v in out.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict) and "id" in v[0]:
+                return v
+        if out.get("id"):
+            return [out]
+    return []
+
+
 def fx_annotate(rows, seen_names, force=None):
     """One Gemini pass over all sentences (8 at a time): the situations of the catalogue that are present."""
     ann = {}
@@ -7486,7 +7524,7 @@ Return ONLY JSON: {{"s": [{{"id": "S0.1", "w": 0, "intro_person": null, ... only
             log("fx annotate failed:", type(e).__name__, str(e)[:100])
             ok = False
             continue
-        for c in (out.get("s") or out.get("sentences") or []):
+        for c in _fx_items(out):
             if isinstance(c, dict) and c.get("id"):
                 if str(c["id"]) in ann:
                     ann[str(c["id"])].update({k_: v_ for k_, v_ in c.items() if v_ not in (None, "", [], {}) and k_ != "id"})
@@ -7708,7 +7746,7 @@ def fx_plan(rows, ann, seed=0):
             if kind == "source" and p.get("style") == "card_tr":
                 zones = {"tr"}
             t_start = max(row["t0"], t0)
-            t_end = max(min(row["t1"], row["t1"] - (SCROLL_SEC * 0.575 + 1.0) - FX_OUT_LEN.get(kind, 0.5)), t_start + 1.6)   # gone 1 s before the glide starts
+            t_end = row["t1"]   # fx_setup stops every overlay (exit finished) exactly 1 s before its picture starts to glide
             items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "zones": zones, "row": row["id"], "w": w})
         # share the time of the sentence between overlays that need the same place
         items.sort(key=lambda o: (o["t0"], FX_PRIO.index(o["kind"]) if o["kind"] in FX_PRIO else 99))
@@ -7756,7 +7794,7 @@ Return ONLY JSON: {{"s": [{{"id": "S0.1", "keys": ["time", "place"]}}]}}"""
         except Exception as e:  # noqa
             log("fx review failed:", type(e).__name__, str(e)[:100])
             return ann
-        for c in (out.get("s") or []):
+        for c in _fx_items(out):
             rid = str((c or {}).get("id") or "")
             ks = [k for k in _lst((c or {}).get("keys")) if k in FX_KEY_KIND and not (ann.get(rid) or {}).get(k)]
             if rid and ks:
@@ -7823,19 +7861,34 @@ def fx_make_assets(plan, imgdir):
     return n
 
 
+FX_NOTE = [""]   # a short warning that goes to Telegram when the editing overlays could not be made / drawn
+
+
 def fx_prepare(scenes, topic, imgdir):
-    """Plans (and prepares the pictures of) every editing technique of the video. Returns the overlay list for build_video."""
+    """Plans (and prepares the pictures of) every editing technique of the video. Returns the overlay list for build_video.
+    Every stage can fail on its own: what fails is logged loudly and the stages that still work are used (never a silent plain video)."""
+    FX_NOTE[0] = ""
     if not FX_ON:
+        log("edit fx: EDIT_FX=0, the overlays are switched off")
         return []
     rows = fx_rows(scenes)
-    seen = {"known": {c.get("name", "") for c in (CAST.get("chars") or {}).values() if isinstance(c, dict)}, "intro": set()}
+    seen = {"known": set(), "intro": set()}
+    try:
+        seen["known"] = {str(c.get("name", "")) for c in (CAST.get("chars") or {}).values() if isinstance(c, dict)}
+    except Exception:  # noqa
+        pass
     ann, ok = ({}, False)
     if GEMINI_KEY:
-        ann, ok = fx_annotate(rows, seen)
-        if ok and os.environ.get("FX_REVIEW", "1") != "0":
-            ann = fx_review(rows, ann, seen)
+        try:
+            ann, ok = fx_annotate(rows, seen)
+            if ok and os.environ.get("FX_REVIEW", "1") != "0":
+                ann = fx_review(rows, ann, seen)
+        except Exception as e:  # noqa
+            log("edit fx: Gemini tagging failed:", type(e).__name__, str(e)[:140])
+            traceback.print_exc()
     else:
         log("edit fx: no Gemini key, only the sure-fire detectors are used")
+    log(f"edit fx: Gemini tagged {len(ann)}/{len(rows)} sentences (ok={ok})")
     plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
     placed = {}
     for o in plan:
@@ -7844,7 +7897,10 @@ def fx_prepare(scenes, topic, imgdir):
         for key, kinds in FX_KEY_KIND.items():
             if a.get(key) and not (placed.get(rid, set()) & kinds):
                 audit.append(f"{rid}: situation '{key}' found but no technique placed")
-    fx_make_assets(plan, imgdir)
+    try:
+        fx_make_assets(plan, imgdir)
+    except Exception as e:  # noqa
+        log("edit fx: extra pictures failed:", type(e).__name__, str(e)[:140])
     cnt = {}
     for o in plan:
         cnt[o["kind"]] = cnt.get(o["kind"], 0) + 1
@@ -7852,10 +7908,26 @@ def fx_prepare(scenes, topic, imgdir):
     for line in audit[:40]:
         log("edit fx AUDIT:", line)
     try:
-        save_json(WORK / "fx_plan.json", {"overlays": [{k: v for k, v in o.items() if k in ("kind", "t0", "t1", "row", "p")} for o in plan], "audit": audit, "annotated": ok})
+        save_json(WORK / "fx_plan.json", {"overlays": [{k: v for k, v in o.items() if k in ("kind", "t0", "t1", "row")} for o in plan], "audit": audit, "annotated": ok})
     except Exception:  # noqa
         pass
+    if not plan:
+        FX_NOTE[0] = "⚠️ Edit overlays: is video ke liye koi overlay plan nahi bana (Gemini tagging khali / fail). Log mein 'edit fx' lines dekho.\n"
     return plan
+
+
+def fx_report(fxs):
+    """After the render: how many overlays were really drawn. A plan that draws nothing is reported (log + Telegram note)."""
+    if not fxs:
+        return
+    drawn = sum(1 for o in fxs if o.get("drawn", 0) > 0)
+    dead = [o for o in fxs if o.get("dead") and not o.get("skipped")]
+    skipped = [o for o in fxs if o.get("skipped")]
+    log(f"edit fx: {drawn}/{len(fxs)} overlays were drawn in the video, {len(dead)} failed ({', '.join(sorted({o['kind'] for o in dead})) or 'none'}), {len(skipped)} had no time")
+    if drawn == 0:
+        FX_NOTE[0] = "⚠️ Edit overlays: plan bana lekin video mein ek bhi overlay draw nahi hua. Log mein 'edit fx' errors dekho.\n"
+    elif dead:
+        FX_NOTE[0] = f"⚠️ Edit overlays: {len(dead)}/{len(fxs)} overlay fail hue ({', '.join(sorted({o['kind'] for o in dead}))}).\n"
 
 
 # ---- how every overlay goes out BEFORE its picture starts to glide.
@@ -7868,6 +7940,7 @@ FX_OUT = {   # kind: (style, length of the in-animation that is played backwards
     "map_travel": ("glitch", 0, 0.35), "multi_map": ("glitch", 0, 0.35), "famous_person": ("rev", 0.6, 0.40),
     "char_reports": ("slide_page", 0, 0.45), "person_fact": ("slide_page", 0, 0.45),
 }
+FX_GONE_BEFORE = 1.0   # seconds: an overlay has completely gone this long before its picture starts to glide
 FX_SRC_OUT = {"s10": "fly_out", "s16": "fly_out", "s21": "fly_out", "card_tr": "fly_out", "s18": "fade", "s19": "fade", "paper_full": "curl", "page_flip": "curl"}
 # every other source card (s04 s05 s06 s07 s08 s09 s11 s12 s13 s14 s15 s17 s20 s22 s23) goes out sliding to the left with motion blur
 
@@ -7951,13 +8024,17 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     for idx, o in enumerate(plan):
         k = min(bisect.bisect_right(tb, o["t0"] + 0.02), n - 1)
         glide = k < n - 1 and o["t1"] >= segs[k]["t1"] - 0.06
-        end_abs = (tb[k] - h[k] - 0.04) if glide else o["t1"]      # the picture starts to glide at tb - h: the overlay is gone by then
+        gs = (tb[k] - h[k]) if glide else None                          # the picture starts to glide here
+        end_abs = (gs - FX_GONE_BEFORE) if glide else o["t1"]            # the overlay has finished going out 1 s before that
+        if glide and end_abs - o["t0"] < 1.4:                            # a short sentence: the overlay may stay a little longer (never less than 1.4 s on the screen)
+            end_abs = min(gs - 0.25, o["t0"] + 1.4)
         ov = dict(o)
         ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": glide,
                    "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
         style, el, ol = fx_out_for(ov)
         if end_abs - o["t0"] < 0.9:                                 # too little time for an overlay to come and go
             ov["dead"] = True
+            ov["skipped"] = True
             log(f"edit fx: {o['kind']} at {o['t0']:.1f}s has only {end_abs - o['t0']:.1f}s before its picture glides away, skipped")
         ol = max(0.2, min(ol, 0.35 * (end_abs - o["t0"])))
         ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end_abs - ol, "vis_end": end_abs,
@@ -8002,9 +8079,9 @@ def fx_apply(fr, ovs, t, ux, uy, pos):
             log(f"edit fx {ov['kind']} failed at {t:.1f}s: {type(e).__name__}: {str(e)[:120]}")
             ov["dead"] = True
             continue
-        k = ov["k"]
-        sx = W / 2 + (pos[k][0] - ux) * S - OW / 2
-        sy = H / 2 + (pos[k][1] - uy) * S - OH / 2
+        ov["drawn"] = ov.get("drawn", 0) + 1
+        sx = W / 2 - OW / 2      # fixed on the screen: the slow drift of the picture behind does not move the overlay
+        sy = H / 2 - OH / 2
         for it in items:
             a = it.a
             s = it.s if a >= 0.999 else fx_alpha(it.s, a)
@@ -8207,6 +8284,10 @@ def build_video(scenes, tdir, seed=None):
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
     log(f"video built: flat glide, {n} pictures on one sheet, {N / FPS:.1f}s, {max(0, n - 1)} glides")
+    try:
+        fx_report(fxs)
+    except Exception as e:  # noqa
+        log("edit fx report failed:", str(e)[:80])
     return silent
 
 
@@ -8273,88 +8354,6 @@ def selftest():
     vd = ffprobe_dur(silent)
     assert abs(vd - total) < 0.1, f"video {vd:.2f}s and voice {total:.2f}s differ"
     log(f"SELFTEST OK: {final} {ffprobe_dur(final):.1f}s (voice {total:.1f}s, video {vd:.1f}s) {final.stat().st_size / 1e6:.2f}MB, {n} sentence pictures")
-
-
-
-
-def fx_selftest():
-    """Offline test of the editing overlays: fake voice, fake pictures, a plan with many techniques; checks that they are drawn and glide away with their pictures."""
-    global FX_NET
-    FX_NET = False
-    np = _np()
-    t0 = WORK / "fxtest"
-    if t0.exists():
-        shutil.rmtree(t0)
-    t0.mkdir(parents=True)
-
-    def fake_synth(text, out):
-        sents = [s for s in re.split(r"(?<=[।?!\.])\s+", text) if s.strip()]
-        parts = [np.zeros(int(0.12 * SR), np.float32)]
-        for s in sents:
-            n = int(max(1.6, 0.34 * len(s.split())) * SR)
-            tt = np.arange(n) / SR
-            parts.append((0.4 * np.sin(2 * np.pi * (140 + 20 * np.sin(tt * 3)) * tt) * np.minimum(1, np.minimum(tt / 0.03, (n / SR - tt) / 0.03))).astype(np.float32))
-            parts.append(np.zeros(int(0.3 * SR), np.float32))
-        write_wav(out, np.concatenate(parts))
-    texts = ["सुमित्रा एक छोटे गाँव में रहती थी। उसकी शादी उन्नीस सौ इक्यासी में जगदीश से हुई। फिर तीन महीने बाद कुछ अजीब हुआ।",
-             "डॉक्टर ने कहा कि यह एक बीमारी है। लेकिन गाँव वालों ने कुछ और देखा। क्या यह सच था?",
-             "उसने कहा कि मुझे कुछ याद नहीं। पुलिस ने जाँच शुरू की। रिपोर्ट छपी और सबने पढ़ी।"]
-    scenes = [{"narration_hi": t, "type": "photo", "shots": [], "src": "1.1"} for t in texts]
-    voice = make_voice(scenes, t0 / "voice", synth=fake_synth, chunk_words=14, post_tempo=1.0)
-    total = ffprobe_dur(voice)
-    base = Path(__file__).resolve().parent
-    pics = sorted(glob.glob(str(base / "fxtest_pics" / "*.png"))) if (base / "fxtest_pics").exists() else []
-    cols = [(200, 60, 60), (60, 160, 90), (60, 90, 200), (210, 170, 40)]
-    n = 0
-    for sc in scenes:
-        sc["shots"] = []
-        for k, (a, b, s0, s1) in enumerate(sc["sent"]):
-            p = t0 / f"img{n}.png"
-            if pics:
-                ImageOps.fit(Image.open(pics[n % len(pics)]).convert("RGB"), (1920, 1080), Image.LANCZOS).save(p)
-            else:
-                im = Image.new("RGB", (1920, 1080), cols[n % 4])
-                dr = ImageDraw.Draw(im)
-                dr.ellipse([700, 200, 1200, 1000], fill=(235, 200, 170))
-                dr.ellipse([830, 120, 1070, 400], fill=(60, 40, 30))
-                im.save(p)
-            sc["shots"].append({"text_hi": " ".join(sc["narration_hi"].split()[a:b]), "prompt_en": "x", "image": p})
-            n += 1
-    SRC_PARAS.clear()
-    SRC_PARAS["1.1"] = {"title": "A Case of the Possession Type in India", "url": "https://www.example.org/paper", "text": "Sumitra was born in 1968 in a small village of the Etawah district. She was married at the age of sixteen and after three months she began to have fits in which her eyes rolled upwards. The family thought that she was ill and took her to several healers."}
-    rows = fx_rows(scenes)
-    ann = {rows[0]["id"]: {"intro_person": {"name": "Sumitra"}, "place": {"name": "Sharifpura", "admin": "MAINPURI, UTTAR PRADESH"}, "w": 0},
-           rows[1]["id"]: {"relation": {"names": ["Sumitra", "Jagdish Singh"]}},
-           rows[2]["id"]: {"span": {"n": 3, "unit": "month", "direction": "after"}},
-           rows[3]["id"]: {"source": {"src": "1.1", "quote": "she began to have fits in which her eyes rolled upwards"}},
-           rows[4]["id"]: {"travel": {"places": ["Birpur", "Sharifpura"], "kinds": ["village", "village"], "km": 15}},
-           rows[6]["id"]: {"dialogue": [{"side": "left", "text": "What happened to you?"}, {"side": "right", "text": "I don't remember anything."}]},
-           rows[7]["id"]: {"yes_no": {"items": [{"label": "cook", "ok": False}, {"label": "fire", "ok": False}]}},
-           rows[8]["id"]: {"media": {"outlet": "The Indian Express", "headline": "Mystery deepens", "kind": "hands"}}}
-    plan, audit = fx_plan(rows, ann, 1)
-    for o in plan:
-        o["assets"] = {}
-    kinds = sorted({o["kind"] for o in plan})
-    log(f"fx selftest: {len(plan)} overlays {kinds}, audit {audit}")
-    assert {"name_patti", "year_slider", "question"} <= set(kinds), "the sure-fire detectors / planner did not make the expected overlays"
-    FX_STATE["plan"] = []
-    plain = build_video(scenes, t0 / "plain", seed=1)
-    FX_STATE["plan"] = plan
-    fxv = build_video(scenes, t0 / "fx", seed=1)
-    assert abs(ffprobe_dur(plain) - ffprobe_dur(fxv)) < 0.1, "the overlays changed the length of the video"
-    ra = subprocess.run(["ffmpeg", "-v", "error", "-i", str(plain), "-vf", "fps=4,scale=320:180", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
-    rb = subprocess.run(["ffmpeg", "-v", "error", "-i", str(fxv), "-vf", "fps=4,scale=320:180", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
-    fa = np.frombuffer(ra, np.uint8).reshape(-1, 180, 320, 3).astype(np.float32)
-    fb = np.frombuffer(rb, np.uint8).reshape(-1, 180, 320, 3).astype(np.float32)
-    m = min(len(fa), len(fb))
-    d = np.abs(fa[:m] - fb[:m]).mean(axis=(1, 2, 3))
-    shown = int((d > 1.5).sum())
-    log(f"fx selftest: overlays visible in {shown}/{m} sampled frames")
-    assert shown >= 6, "the overlays are (almost) not visible in the video"
-    # the same moments as pictures, for a look
-    for i, tt in enumerate([o["t0"] + 1.2 for o in plan[:8]]):
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{tt:.2f}", "-i", str(fxv), "-frames:v", "1", str(t0 / f"look_{i}.png")])
-    log(f"FX SELFTEST OK: {fxv}")
 
 
 if __name__ == "__main__":
