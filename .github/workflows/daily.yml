@@ -111,6 +111,7 @@ jobs:
           # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
           EDIT_FX: ${{ vars.EDIT_FX || '1' }}
           FX_IMAGES_MAX: ${{ vars.FX_IMAGES_MAX || '40' }}   # most extra AI pictures (split screens, circles, collages) for the overlays of one video
+          FX_COVER: ${{ vars.FX_COVER || '1' }}              # 1 = EVERY sentence gets an overlay (closest technique of the library); 0 = only where a situation matches
           FX_NET: ${{ vars.FX_NET || '1' }}                  # 1 = maps use real places (OpenStreetMap) and satellite tiles; 0 = drawn map
           # telegram = video comes to you on Telegram (safe default)
           # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
