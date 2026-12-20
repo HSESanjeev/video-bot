@@ -1184,6 +1184,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-20T00:43:57+00:00",
+   "topic_en": "Major mohit sharma case",
+   "title_hi": "मेजर मोहित शर्मा: हफ़्तराड़ा के घने जंगलों की असली दास्तान",
+   "category": "custom",
+   "style": "kahani",
+   "mood": "tense",
+   "seconds": 177,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
