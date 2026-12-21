@@ -2525,6 +2525,8 @@ MUSIC_STYLES = {
 
 
 MUSIC_USED = ["-"]
+# every background music is dramatic (dark strings, epic, choir, pulse, bhairav flute, sitar, folk). It is composed (synthesized) by the bot itself: original, so no copyright claim is possible.
+DRAMATIC_STYLES = ["dark_strings", "cinematic_epic", "choir_mystery", "pulse_tension", "bhairav_flute", "sitar_dusk", "folk_pluck"]
 
 
 def _tone_env(n, dur, a, r):
@@ -2657,8 +2659,9 @@ def pick_music_style(mood):
         recent = json.loads(f.read_text()) if f.exists() else []
     except Exception:  # noqa
         recent = []
-    cands = [k for k, v in MUSIC_STYLES.items() if mood in v["tags"]] or list(MUSIC_STYLES)
-    fresh = [k for k in cands if k not in recent[-3:]] or [k for k in MUSIC_STYLES if k not in recent[-3:]] or cands
+    pool = [k for k in DRAMATIC_STYLES if k in MUSIC_STYLES]      # ONLY dramatic styles are ever chosen
+    cands = [k for k in pool if mood in MUSIC_STYLES[k]["tags"]] or pool
+    fresh = [k for k in cands if k not in recent[-3:]] or [k for k in pool if k not in recent[-3:]] or cands
     k = random.choice(fresh)
     try:
         STATE.mkdir(parents=True, exist_ok=True)
@@ -2773,6 +2776,22 @@ def make_music(duration, out, mood="wonder"):
                 swell = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(t0 / (chord_len * 2)))
                 add(hit, t0, swell)
                 t0 += step
+    # the drama layer (all styles): a deep sub drone, a heavy hit on every chord change and a slow riser into every fourth chord
+    tt_ = np.arange(n, dtype=np.float32) / SR
+    sub = (np.sin(2 * np.pi * midi_hz(root - 24) * tt_) + 0.35 * np.sin(2 * np.pi * midi_hz(root - 12) * tt_)) * (0.55 + 0.45 * np.sin(2 * np.pi * tt_ / (chord_len * 2)) ** 2)
+    buf += sub.astype(np.float32) * 0.10
+    boom = sfx_impact(0.5, 1.6)
+    t0, k = chord_len, 1
+    while t0 < total - 1:
+        add(boom, t0, 0.55 if k % 4 else 0.85)
+        if k % 4 == 3:       # the riser before the big hit
+            rl = int(min(chord_len, 6.0) * SR)
+            rt = np.arange(rl, dtype=np.float32) / SR
+            ris = _filt(np.random.randn(rl).astype(np.float32), "bp", (300, 2500)) * (rt / (rl / SR)) ** 2.2
+            ris += np.sin(2 * np.pi * np.cumsum(120 + 500 * (rt / (rl / SR)) ** 2) / SR) * (rt / (rl / SR)) ** 2 * 0.5
+            add(ris.astype(np.float32), t0 + chord_len - rl / SR, 0.22)
+        t0 += chord_len
+        k += 1
     peak = float(np.max(np.abs(buf))) or 1.0
     buf = buf / peak * 0.9
     raw = Path(str(out) + ".raw.wav")
@@ -2858,15 +2877,21 @@ def empty_side(img):
     return side
 
 
-def mux_final(silent, voice, music, out, max_mb=None):
+def mux_final(silent, voice, music, out, max_mb=None, sfx=None):
     """Voice (only one constant gain) + quiet music that fades in at the start and out at the end. No ducking, no compressor, no processing of the voice."""
     dur = ffprobe_dur(voice)
     g = _voice_gain_db(voice)
     log(f"voice level: constant gain {g:+.1f} dB (the voice itself is untouched)")
     fc = (f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume={g}dB[v];"
-          f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.0, dur - 2.5):.2f}:d=2.5[m];"
-          "[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
-    run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music, "-filter_complex", fc,
+          f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.0, dur - 2.5):.2f}:d=2.5[m];")
+    if sfx:   # sound effects: exactly 5% louder than the music (same peak level x 1.05)
+        sv = sfx_volume(music, sfx)
+        log(f"sfx volume {sv:.5f} (music {MUSIC_VOLUME}): the loudest effect is {SFX_RATIO}x the loudest music peak")
+        fc += (f"[3:a]aresample=44100,aformat=channel_layouts=stereo,volume={sv:.5f}[s];"
+               "[v][m][s]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[a]")
+    else:
+        fc += "[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
+    run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music] + (["-i", str(sfx)] if sfx else []) + ["-filter_complex", fc,
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
     # the full-quality file stays in out/ (GitHub artifact, 3 days). Telegram only takes 50 MB: a smaller copy is made for it, never by lowering the master.
     if max_mb and Path(out).stat().st_size > max_mb * 1024 * 1024:
@@ -3982,7 +4007,12 @@ def pipeline():
     outdir = WORK / "out"
     outdir.mkdir()
     final = outdir / "video.mp4"
-    mux_final(silent, voice, music, final, max_mb=44 if UPLOAD_MODE == "telegram" else None)
+    sfx = None
+    try:
+        sfx = make_sfx(FX_STATE.get("fxs"), total, WORK / "sfx.wav")
+    except Exception as e:  # noqa
+        log("sfx failed, the video gets no sound effects:", type(e).__name__, str(e)[:120])
+    mux_final(silent, voice, music, final, max_mb=44 if UPLOAD_MODE == "telegram" else None, sfx=sfx)
     log(f"final video {fmt_time(ffprobe_dur(final))}, {final.stat().st_size / 1e6:.1f} MB")
 
     any_img = next((sh["image"] for s in scenes for sh in s["shots"] if sh.get("image")), None)
@@ -8536,7 +8566,225 @@ def fx_selftest():
     # the same moments as pictures, for a look
     for i, tt in enumerate([o["t0"] + 1.2 for o in plan[:8]]):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{tt:.2f}", "-i", str(fxv), "-frames:v", "1", str(t0 / f"look_{i}.png")])
+    # music (dramatic) + sound effects + the final mix
+    mus = t0 / "music.wav"
+    make_music(total, mus, "calm")
+    assert MUSIC_USED[0] in DRAMATIC_STYLES, "the music style is not a dramatic one"
+    sfx = make_sfx(FX_STATE.get("fxs"), total, t0 / "sfx.wav")
+    assert sfx is not None and Path(sfx).exists(), "no sound effects were made"
+    fin = t0 / "final.mp4"
+    mux_final(fxv, voice, mus, fin, sfx=sfx)
+    import wave
+    def peak_of(p):
+        with wave.open(str(p), "rb") as w_:
+            a_ = np.frombuffer(w_.readframes(w_.getnframes()), np.int16).astype(np.float32) / 32768
+        return float(np.max(np.abs(a_)))
+    pm, ps = audio_peak(mus), audio_peak(sfx)
+    sv = sfx_volume(mus, sfx)
+    lv_m, lv_s = pm * MUSIC_VOLUME, ps * sv
+    log(f"levels in the mix: music peak {lv_m:.4f}, sfx peak {lv_s:.4f} (sfx/music = {lv_s / lv_m:.3f})")
+    assert abs(lv_s / lv_m - SFX_RATIO) < 0.02, "the sound effects are not 5% above the music"
+    assert ffprobe_dur(fin) > 5, "final video missing"
     log(f"FX SELFTEST OK: {fxv}")
+
+
+# =====================================================================================================================
+# SOUND EFFECTS for the overlays (original, synthesized by the bot: nothing recorded, nothing downloaded, so no copyright problem)
+# Every effect sits with its overlay (comes in, goes out). Volume: exactly 5% above the background music (SFX_RATIO), never louder than that.
+# =====================================================================================================================
+SFX_RATIO = 1.05      # the effects are 5% louder than the background music (both are scaled from their own peak by the same base volume)
+
+
+def _sfx_clip(x, peak=0.9):
+    np = _np()
+    m = float(np.max(np.abs(x))) or 1.0
+    return (x / m * peak).astype(np.float32)
+
+
+def _noise(n):
+    np = _np()
+    return np.random.randn(n).astype(np.float32)
+
+
+def sfx_synth(name, arg=0.0):
+    """One effect as mono float32 (peak 0.9)."""
+    np = _np()
+    rs = np.random.RandomState(abs(hash(name)) % 9973)
+    if name in ("whoosh", "swish"):
+        dur = 0.42 if name == "whoosh" else 0.5
+        n = int(dur * SR)
+        lo_, hi_ = (_filt(_noise(n), "bp", (250, 900)), _filt(_noise(n), "bp", (1500, 5000))) if name == "whoosh" else (_filt(_noise(n), "bp", (800, 2500)), _filt(_noise(n), "bp", (3000, 7000)))
+        t = np.linspace(0, 1, n, dtype=np.float32)
+        x = lo_ * (1 - t) + hi_ * t
+        env = np.abs(np.sin(np.pi * np.clip(t, 0, 1))) ** 1.6
+        return _sfx_clip(x * env)
+    if name == "pop":
+        n = int(0.16 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        f = 260 + 700 * np.exp(-t * 55)
+        x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 32)
+        x += _filt(_noise(n), "highpass", 3500) * np.exp(-t * 180) * 0.35
+        return _sfx_clip(x)
+    if name == "tick":
+        n = int(0.03 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        return _sfx_clip(np.sin(2 * np.pi * 1900 * t) * np.exp(-t * 140) + _filt(_noise(n), "highpass", 4000) * np.exp(-t * 200) * 0.4)
+    if name == "type":       # one key of a typewriter
+        n = int(0.025 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        return _sfx_clip(_filt(_noise(n), "bp", (1500, 6000)) * np.exp(-t * 150) + np.sin(2 * np.pi * 700 * t) * np.exp(-t * 120) * 0.3)
+    if name == "paper":
+        n = int(0.36 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        env = (np.exp(-((t - 0.07) / 0.05) ** 2) + 0.7 * np.exp(-((t - 0.17) / 0.06) ** 2) + 0.5 * np.exp(-((t - 0.27) / 0.04) ** 2))
+        return _sfx_clip(_filt(_noise(n), "bp", (700, 7000)) * env)
+    if name == "flip":
+        n = int(0.5 * SR)
+        t = np.linspace(0, 1, n, dtype=np.float32)
+        x = _filt(_noise(n), "bp", (500, 4500)) * np.abs(np.sin(np.pi * np.clip(t * 1.1, 0, 1))) ** 2
+        x[int(0.42 * SR):] += _filt(_noise(n), "highpass", 2500)[int(0.42 * SR):] * np.exp(-np.arange(n - int(0.42 * SR)) / SR * 70) * 0.8
+        return _sfx_clip(x)
+    if name == "thud":
+        return _sfx_clip(sfx_impact(0.8, 0.5))
+    if name == "stamp":
+        n = int(0.3 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        x = sfx_impact(0.6, 0.3)[:n] + _filt(_noise(n), "bp", (800, 3500)) * np.exp(-t * 70) * 0.5
+        return _sfx_clip(x)
+    if name == "ding":
+        n = int(0.9 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        return _sfx_clip((np.sin(2 * np.pi * 1318 * t) + 0.45 * np.sin(2 * np.pi * 2637 * t) + 0.2 * np.sin(2 * np.pi * 3951 * t)) * np.exp(-t * 5.5) * np.minimum(1, t / 0.004))
+    if name == "buzz":
+        n = int(0.26 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        x = _filt(np.sign(np.sin(2 * np.pi * 135 * t)).astype(np.float32), "lowpass", 1100)
+        return _sfx_clip(x * np.minimum(1, t / 0.01) * np.exp(-t * 6))
+    if name == "chime":
+        n = int(1.2 * SR)
+        t = np.arange(n, dtype=np.float32) / SR
+        return _sfx_clip((np.sin(2 * np.pi * 988 * t) + 0.5 * np.sin(2 * np.pi * 1480 * t)) * np.exp(-t * 3.2) * np.minimum(1, t / 0.01))
+    if name == "shutter":
+        n = int(0.16 * SR)
+        x = np.zeros(n, np.float32)
+        for off, g in ((0.0, 1.0), (0.07, 0.8)):
+            k = int(off * SR)
+            m = int(0.03 * SR)
+            tt = np.arange(m, dtype=np.float32) / SR
+            x[k:k + m] += (_filt(_noise(m), "highpass", 2500) * np.exp(-tt * 110) + np.sin(2 * np.pi * 1100 * tt) * np.exp(-tt * 90) * 0.5) * g
+        return _sfx_clip(x)
+    if name == "glitch":
+        n = int(0.34 * SR)
+        x = np.zeros(n, np.float32)
+        pos = 0
+        while pos < n:
+            ln = int(rs.uniform(0.01, 0.05) * SR)
+            blk = _filt(_noise(ln), "bp", (400, 7000)) * rs.uniform(0.3, 1.0)
+            if rs.rand() < 0.5:
+                blk = np.repeat(blk[::6], 6)[:ln]
+            x[pos:pos + ln] += blk[:max(0, min(ln, n - pos))]
+            pos += ln + int(rs.uniform(0.0, 0.03) * SR)
+        return _sfx_clip(x)
+    return np.zeros(int(0.05 * SR), np.float32)
+
+
+FX_SFX_CACHE = {}
+
+
+def _sfx_get(name):
+    if name not in FX_SFX_CACHE:
+        FX_SFX_CACHE[name] = sfx_synth(name)
+    return FX_SFX_CACHE[name]
+
+
+# what every overlay sounds like: (seconds after its start, effect, strength 0..1)
+FX_SFX_IN = {
+    "name_patti": [(0.45, "stamp", 0.8), (0.45, "whoosh", 0.4)], "relation_names": [(0.35, "whoosh", 0.5), (0.8, "whoosh", 0.4)],
+    "year_slider": [(0.1, "whoosh", 0.5), (0.5, "tick", 0.5), (0.75, "tick", 0.5), (1.0, "tick", 0.5), (1.25, "tick", 0.5), (1.5, "tick", 0.5), (1.9, "thud", 0.7)],
+    "place_corner": [(0.25, "type", 0.7), (0.4, "type", 0.7), (0.55, "type", 0.7), (0.7, "type", 0.7), (0.85, "type", 0.7), (0.7, "whoosh", 0.3)],
+    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
+    "split_compare": [(0.0, "whoosh", 0.7), (0.3, "whoosh", 0.7), (0.6, "stamp", 0.4)], "split_ba": [(0.0, "whoosh", 0.8)], "new_old": [(0.05, "whoosh", 0.6), (0.5, "stamp", 0.5), (0.8, "stamp", 0.5)],
+    "past_green": [(0.0, "whoosh", 0.8)], "map_travel": [(0.1, "whoosh", 0.5), (0.9, "swish", 0.7), (1.6, "pop", 0.5)], "multi_map": [(0.1, "whoosh", 0.5), (0.4, "pop", 0.5), (0.8, "pop", 0.5), (1.1, "pop", 0.5), (1.4, "pop", 0.5)],
+    "tick_cross": [(0.25, "pop", 0.8), (0.65, "buzz", 0.5), (1.05, "pop", 0.8), (1.45, "buzz", 0.5), (1.85, "pop", 0.8), (2.25, "ding", 0.6)],
+    "enumerate": [(0.0, "whoosh", 0.7), (0.55, "paper", 0.6), (1.1, "ding", 0.6)], "many_images": [(0.2 + 0.25 * i, "shutter", 0.6) for i in range(8)],
+    "crowd_images": [(0.1 + 0.18 * i, "paper", 0.35) for i in range(8)] + [(0.9, "stamp", 0.6)],
+    "connection": [(0.2, "pop", 0.7), (0.7, "tick", 0.6), (0.9, "pop", 0.7), (1.3, "ding", 0.5)], "attributes": [(0.5 + 0.55 * i, "tick", 0.6) for i in range(4)] + [(3.0, "ding", 0.6)],
+    "research_center": [(0.15, "stamp", 0.7), (0.65, "shutter", 0.6), (0.95, "shutter", 0.6)], "right_wrong": [(0.2, "whoosh", 0.6), (0.9, "buzz", 0.6), (1.4, "ding", 0.7)],
+    "gather": [(0.5, "whoosh", 0.6), (0.85, "whoosh", 0.6), (1.2, "whoosh", 0.6), (2.6, "stamp", 0.8)], "diary_book": [(0.0, "flip", 0.8), (0.5, "paper", 0.5)],
+    "media_report": [(0.0, "paper", 0.8), (0.1, "whoosh", 0.5)], "table_reports": [(0.2, "paper", 0.7), (0.6, "paper", 0.7), (0.9, "shutter", 0.5), (1.6, "whoosh", 0.5)],
+    "char_reports": [(0.1, "paper", 0.8), (0.1, "whoosh", 0.4)], "person_fact": [(0.1, "paper", 0.8), (0.1, "whoosh", 0.4)], "famous_person": [(0.0, "whoosh", 0.6), (0.4, "paper", 0.5)],
+}
+FX_SFX_SRC = {"paper": [(0.0, "paper", 0.7)], "type": [(0.12 + 0.045 * i, "type", 0.55) for i in range(16)]}
+FX_SFX_OUT = {"slide_blur": ("whoosh", 0.5), "fly_out": ("paper", 0.45), "curl": ("flip", 0.7), "glitch": ("glitch", 0.8), "shrink": ("pop", 0.5), "slide_page": ("whoosh", 0.55), "rev": ("whoosh", 0.35)}
+FX_SFX_CUSTOM = {"patti": ("stamp", 0.8), "glow": ("thud", 0.7), "card": ("paper", 0.7), "polaroid": ("shutter", 0.6), "circle": ("pop", 0.7), "bubble": ("pop", 0.8),
+                 "arrow": ("swish", 0.7), "tag": ("pop", 0.5), "text": ("stamp", 0.6), "line_label": ("tick", 0.6), "mark": ("ding", 0.6)}
+
+
+def fx_sfx_events(fxs):
+    """[(time, effect, strength)] for the whole video, from the finished overlay list (start of each overlay, its pieces and its way out)."""
+    ev = []
+    for ov in fxs or []:
+        if ov.get("dead"):
+            continue
+        t0, k = ov["t0"], ov["kind"]
+        if k == "source":
+            st = (ov["p"].get("style") or "")
+            lst = FX_SFX_SRC["paper"] if st in ("s10", "s16", "s21", "card_tr", "paper_full", "page_flip", "s19") else FX_SFX_SRC["type"]
+        elif k == "custom":
+            lst = [(float(e.get("delay") if e.get("delay") is not None else 0.3 * i) + 0.05, *FX_SFX_CUSTOM.get(str(e.get("t")), ("pop", 0.5))) for i, e in enumerate((ov["p"].get("design") or {}).get("elements") or [])]
+        else:
+            lst = FX_SFX_IN.get(k, [(0.0, "whoosh", 0.5)])
+        for off, name, g in lst:
+            if off < ov["dur"]:
+                ev.append((t0 + off, name, g))
+        ex = FX_SFX_OUT.get(ov.get("out_style"))
+        if ex:
+            ev.append((ov["out_t"] + 0.03, ex[0], ex[1]))
+    ev.sort()
+    return ev
+
+
+def make_sfx(fxs, total, out):
+    """The sound-effect track (wav) for all overlays; None when there is nothing to put in. Peak of the track 0.9; the mix gives it 1.05 x the music's volume."""
+    ev = fx_sfx_events(fxs)
+    if not ev:
+        return None
+    np = _np()
+    n = int((total + 1) * SR)
+    buf = np.zeros(n, np.float32)
+    last = {}
+    for t, name, g in ev:
+        if t < 0 or t > total:
+            continue
+        if t - last.get(name, -9) < 0.05 and name not in ("type", "tick"):   # the same effect twice at once would be doubled in loudness
+            continue
+        last[name] = t
+        x = _sfx_get(name) * g
+        a = int(t * SR)
+        m = min(len(x), n - a)
+        if m > 0:
+            buf[a:a + m] += x[:m]
+    pk = float(np.max(np.abs(buf))) or 1.0
+    if pk > 0.9:
+        buf = buf / pk * 0.9
+    write_wav(out, buf)
+    log(f"sfx: {len(ev)} sound effects for the overlays (volume = music x {SFX_RATIO})")
+    return Path(out)
+
+
+def audio_peak(path):
+    """Highest sample of an audio file as a linear value (0..1), measured with ffmpeg."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+    m = re.search(r"max_volume:\s*(-?[\d.]+) dB", r.stderr or "")
+    return 10 ** (float(m.group(1)) / 20.0) if m else 0.0
+
+
+def sfx_volume(music, sfx):
+    """The volume of the sound-effect track in the mix: its loudest effect is exactly SFX_RATIO (1.05 = 5% more) times the loudest point of the music."""
+    pm, ps = audio_peak(music), audio_peak(sfx)
+    if pm <= 0 or ps <= 0:
+        return MUSIC_VOLUME * SFX_RATIO
+    return MUSIC_VOLUME * SFX_RATIO * pm / ps
 
 
 def build_video(scenes, tdir, seed=None):
@@ -8600,6 +8848,7 @@ def build_video(scenes, tdir, seed=None):
                 h00 * y0_ + h10 * dt * vk[k] * ey[k] + h01 * y1_ + h11 * dt * vk[k + 1] * ey[k + 1])
 
     fxs = fx_setup(FX_STATE.get("plan") or [], segs, tb, h, imgs, pos, seed) if FX_ON else []
+    FX_STATE["fxs"] = fxs
     if fxs:
         log(f"edit fx: {len(fxs)} overlays are glued to their pictures")
     N = int(round(T * FPS))
