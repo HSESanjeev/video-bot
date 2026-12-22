@@ -4578,11 +4578,12 @@ def fx_alpha(spr, op):
 
 
 class It:
-    """One thing drawn by an overlay: sprite, place (in 1280x720 picture coordinates), opacity."""
-    __slots__ = ("s", "x", "y", "a")
+    """One thing drawn by an overlay: sprite, place (in 1280x720 picture coordinates), opacity, and f = it follows the moving picture (outlines, name tags and
+    bubbles that belong to a person) instead of staying fixed on the screen."""
+    __slots__ = ("s", "x", "y", "a", "f")
 
-    def __init__(self, s, x, y, a=1.0):
-        self.s, self.x, self.y, self.a = s, x, y, a
+    def __init__(self, s, x, y, a=1.0, f=False):
+        self.s, self.x, self.y, self.a, self.f = s, x, y, a, f
 
 
 def fx_blank(w, h):
@@ -5266,14 +5267,15 @@ def prep_name_patti(ov):
         px, py = OX + 0.60 * W, OY + 0.79 * H
     if p.get("avoid_left"):   # a place name stands in the lower left corner at the same time
         px = max(px, OX + 0.50 * W)
+    py -= float(p.get("lift") or 0)      # a year slider is at the bottom: the tag stands above it
 
     def fn(tl, dur):
         out = []
         if glow is not None:
-            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.0, 0.45))))
+            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.0, 0.45)), True))
         s = wipe_x(pat, prog(tl, 0.45, 1.25))    # ribbon and letters come together (S, SU, SUM ... as in the reference)
         if s is not None:
-            out.append(It(s, px, py, 1.0))
+            out.append(It(s, px, py, 1.0, True))
         return out
     return fn
 
@@ -5314,12 +5316,12 @@ def prep_relation_names(ov):
     def fn(tl, dur):
         out = []
         if glow is not None:
-            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.0, 0.5))))
+            out.append(It(glow, gx, gy, ease_out(prog(tl, 0.0, 0.5)), True))
         out.append(It(fade, 0, OH - fade.height, ease_out(prog(tl, 0.0, 0.5))))
         for spr, x, y, t0 in items:
             s = wipe_x(spr, ease_out(prog(tl, t0, t0 + 0.45)))
             if s is not None:
-                out.append(It(s, x, y, 1.0))
+                out.append(It(s, x, y, 1.0, True))
         return out
     return fn
 
@@ -5487,7 +5489,7 @@ def prep_talk_bubbles(ov):
             if k <= 0.03:
                 continue
             s = scale_spr(spr, k)
-            out.append(It(s, *C(bx + spr.width / 2 - s.width / 2, by + spr.height / 2 - s.height / 2), 1.0))
+            out.append(It(s, *C(bx + spr.width / 2 - s.width / 2, by + spr.height / 2 - s.height / 2), 1.0, True))
         return out
     return fn
 
@@ -6884,11 +6886,11 @@ def prep_attributes(ov):
 
     def fn(tl, dur):
         a = ease_out(prog(tl, 0, 0.5))
-        out = [It(bg, 0, 0, a)]
+        out = [It(bg, 0, 0, a, True)]
         if glow is not None:
-            out.append(It(glow, gx, gy, a))
+            out.append(It(glow, gx, gy, a, True))
         if cut is not None:
-            out.append(It(cut[0], cut[1], cut[2], a))
+            out.append(It(cut[0], cut[1], cut[2], a, True))
         for i, (lab, sub, (fx0, fy0, sd), ok) in enumerate(labels):
             t0 = 0.5 + i * per
             k = ease_out(prog(tl, t0, t0 + 0.4))
@@ -6901,15 +6903,15 @@ def prep_attributes(ov):
             bx, by = fx0 * W, fy0 * H + 6
             dd.line([C(lerp(bx, ax, k), by), C(bx, by)], fill=(235, 40, 40, 255), width=2)
             dd.ellipse([C(lerp(bx, ax, k) - 4, by - 4), C(lerp(bx, ax, k) + 4, by + 4)], fill=(255, 70, 70, 255))
-            out.append(It(ln, 0, 0, 1.0))
+            out.append(It(ln, 0, 0, 1.0, True))
             s = wipe_x(lab, prog(tl, t0 + 0.1, t0 + 0.5))
             if s is not None:
-                out.append(It(s, *C(bx - (lab.width + 8 if sd == "l" else -8), by - lab.height - 2), 1.0))
+                out.append(It(s, *C(bx - (lab.width + 8 if sd == "l" else -8), by - lab.height - 2), 1.0, True))
             if sub is not None:
-                out.append(It(sub, *C(bx - (sub.width + 8 if sd == "l" else -8), by + 2), k))
+                out.append(It(sub, *C(bx - (sub.width + 8 if sd == "l" else -8), by + 2), k, True))
             if tl > 0.5 + len(labels) * per + 0.2 and ok:
                 mk, _ = draw_mark("v", 28, prog(tl, 0.7 + len(labels) * per, 1.0 + len(labels) * per), width=4)
-                out.append(It(mk, *C(bx + (-(lab.width + 8 + 34) if sd == "l" else lab.width + 14), by - 38), 1.0))
+                out.append(It(mk, *C(bx + (-(lab.width + 8 + 34) if sd == "l" else lab.width + 14), by - 38), 1.0, True))
         return out
     return fn
 
@@ -7330,27 +7332,37 @@ FX_PAL = {"red": (222, 30, 40), "yellow": (255, 205, 40), "blue": (20, 70, 235),
 FX_ELEMS = ("patti", "tag", "card", "polaroid", "circle", "glow", "text", "line_label", "bubble", "arrow", "mark")
 FX_INS = ("wipe", "pop", "slide_l", "slide_r", "slide_u", "slide_d", "fade", "fly", "draw")
 
-FX_DESIGN_HELP = """DESIGN OF A NEW OVERLAY ("custom"): {"elements": [ ... 1 to 4 elements ...], "dim": 0.0-0.5, "fade": "none|bottom|left|right"}
+FX_DESIGN_HELP = """DESIGN OF A NEW OVERLAY ("custom"): {"elements": [ ... 2 to 5 elements ...], "dim": 0.0-0.5, "fade": "none|bottom|left|right", "picture": "image prompt of the main thing the sentence is about"}
+The new overlay must EXPLAIN the sentence like a small infographic, not just print words: it SHOWS the thing (a picture), CONNECTS things (arrow / line), LABELS them and shows the key number or fact.
+It MUST contain at least ONE picture element (polaroid or circle) and at most ONE element that is only text (patti / tag / glow / text).
 Every element: {"t": type, "at": anchor, "in": animation, "delay": seconds (0-2), ...type fields...}.
  anchors: tl tc tr / ml mc mr / bl bc br (top, middle, bottom x left, centre, right).   animations: wipe pop slide_l slide_r slide_u slide_d fade fly draw.
  types and their fields (all text in English, max 5 words unless a card):
-  "patti":   {"text": "..", "size": "l|m|s"}                     red brush label with white heavy text (like a name tag)
-  "tag":     {"text": "..", "color": "yellow|blue|orange|white"}  small coloured tag box
+  "polaroid":{"caption": "..", "prompt": "what the picture shows", "w": 0.22}      white-framed photo with a caption
+  "circle":  {"prompt": "what the picture shows", "mark": "x|v|none", "d": 0.16}   round photo with a ring (and a red X or a green tick)
   "card":    {"title": "..", "body": "a short fact (max 30 words)", "hl": "words of the body to underline"}   torn paper card with serif text
-  "polaroid":{"caption": "..", "prompt": "what the picture shows", "w": 0.22}                          white-framed photo
-  "circle":  {"prompt": "what the picture shows", "mark": "x|v|none", "d": 0.16}                          round photo with a ring (and a red X or green tick)
-  "glow":    {"text": "..", "size": "xl|l|m", "color": "red|white|yellow"}                               big heavy text with a soft glow (numbers, dates, key words)
-  "text":    {"text": "..", "size": "l|m|s", "color": "white|yellow"}                                     heavy white text with a shadow (names, short phrases)
-  "line_label": {"text": "..", "to": anchor}                                                             small caps label joined by a thin line with a dot to a point
-  "bubble":  {"text": "..", "tail": "down|up"}                                                           comic speech bubble
-  "arrow":   {"to": anchor, "text": ".."}                                                                curved white arrow from "at" to "to" with a label
-  "mark":    {"kind": "x|v|q", "size": "l|m"}                                                            red X, green tick or white question mark
-Make it SIMPLE and clean (like the examples of the library): it shows the one key thing the sentence explains (a name, number, date, place, object, quote, step, comparison, cause...) and nothing else."""
+  "arrow":   {"to": anchor, "text": ".."}                                        curved white arrow from "at" to "to" with a label (cause -> effect, journey, change)
+  "line_label": {"text": "..", "to": anchor}                                      small caps label joined by a thin line with a dot to a point (names a part of the picture)
+  "bubble":  {"text": "..", "tail": "down|up"}                                    comic speech bubble (what somebody says or thinks)
+  "mark":    {"kind": "x|v|q", "size": "l|m"}                                      red X, green tick or white question mark (false / true / unknown)
+  "glow":    {"text": "..", "size": "xl|l|m", "color": "red|white|yellow"}        big heavy text with a soft glow (a number, a date, a key word)
+  "patti":   {"text": "..", "size": "l|m|s"}                                      red brush label with white heavy text (a name or a title)
+  "tag":     {"text": "..", "color": "yellow|blue|orange|white"}                  small coloured tag box
+  "text":    {"text": "..", "size": "l|m|s", "color": "white|yellow"}             heavy white text with a shadow
+LAYOUT RECIPES (pick the one that explains THIS sentence best, keep it simple and clean, nothing overlapping):
+ - cause -> effect: polaroid at ml + arrow ml->mr + polaroid at mr + patti at bc (what led to what)
+ - one thing explained: polaroid at mr + line_label pointing at it + card at bl (an object, a person, a place with its fact)
+ - number / count: glow (the number) at mr + circle photos of the things at ml + tag below (how many of what)
+ - true or false / choice: two circles with v and x + tag between (what is right and what is wrong)
+ - steps / sequence: three circles at ml, mc, mr + arrows between + glow "1" "2" "3" (what happened one after another)
+ - comparison: two polaroids side by side + patti in the middle (A vs B, before vs after)
+ - statement / thought: polaroid + bubble above it (who says what)
+Everything shown is taken only from the sentence or the passages: no invented facts."""
 
 
-def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0):
+def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
     ax, ay = FX_ANCH.get(at, (0.5, 0.5))
-    x, y = ax * W + dx * W, ay * H + dy * H
+    x, y = ax * W + dx * W, ay * H + dy * H - (lift if at.startswith("b") else 0.0)
     px = x if at.endswith("l") else (x - spr.width if at.endswith("r") else x - spr.width / 2)
     py = y if at.startswith("t") else (y - spr.height if at.startswith("b") else y - spr.height / 2)
     return min(max(px, 0.02 * W), max(0.02 * W, 0.98 * W - spr.width)), min(max(py, 0.03 * H), max(0.03 * H, 0.97 * H - spr.height))
@@ -7376,7 +7388,7 @@ def fx_custom_zones(p):
 def prep_custom(ov):
     d = ov["p"].get("design") or {}
     els = []
-    for i, e in enumerate((d.get("elements") or [])[:4]):
+    for i, e in enumerate((d.get("elements") or [])[:5]):
         t = str(e.get("t") or "")
         at = str(e.get("at") or "mc")
         at = at if at in FX_ANCH else "mc"
@@ -7469,7 +7481,7 @@ def prep_custom(ov):
                 if ex["kind"] == "q":
                     q = crop_alpha(txt("?", "pop_b", int(ex["size"] * 1.5), (255, 255, 255), shadow=(4, 8, 12, 0.7)))
                     mk = scale_spr(q, max(0.05, ease_back(prog(lt, 0, 0.4))))
-                px, py = _fx_anchor_pos(mk, at, e["dx"], e["dy"])
+                px, py = _fx_anchor_pos(mk, at, e["dx"], e["dy"], float(ov["p"].get("lift") or 0))
                 out.append(It(mk, *C(px, py), 1.0))
                 continue
             base = spr
@@ -7487,7 +7499,7 @@ def prep_custom(ov):
                     m, mp = draw_mark(mkk, ex["dd"] * 0.95, prog(lt, 0.3, 0.7))
                     base = base.copy()
                     base.alpha_composite(m, (max(0, (base.width - m.width) // 2), max(0, (base.height - m.height) // 2)))
-            px, py = _fx_anchor_pos(base, at, e["dx"], e["dy"])
+            px, py = _fx_anchor_pos(base, at, e["dx"], e["dy"], float(ov["p"].get("lift") or 0))
             an = e["in"]
             kk = ease_out(prog(lt, 0, 0.45))
             al = 1.0
@@ -7975,7 +7987,13 @@ def fx_specs(row, a, last):
             out.append(("gather", {"items": [{"label": str(x.get("label") or "")} for x in its], "final": str(d.get("final") or "REPORT"), "people_label": str(d.get("people_label") or "")}, {f"i{j}": x.get("prompt") or x.get("label") for j, x in enumerate(its)}, aw(d)))
     if a.get("custom"):      # a NEW overlay designed by the AI from the same building blocks (only made when none of the library techniques fits)
         d = a["custom"] if isinstance(a["custom"], dict) else {}
-        els = [e for e in _lst(d.get("elements")) if isinstance(e, dict) and str(e.get("t")) in FX_ELEMS][:4]
+        els = [e for e in _lst(d.get("elements")) if isinstance(e, dict) and str(e.get("t")) in FX_ELEMS][:5]
+        if els and not any(str(e.get("t")) in ("polaroid", "circle") for e in els):    # never only words: a picture of the thing is always part of it
+            lab = next((str(e.get("text") or e.get("title") or e.get("caption") or "") for e in els if (e.get("text") or e.get("title") or e.get("caption"))), "")
+            pic = str(d.get("picture") or "").strip() or lab
+            if pic:
+                els.insert(0, {"t": "polaroid", "caption": lab[:30], "prompt": pic, "w": 0.26, "at": "mr", "dx": -0.04, "in": "fly", "delay": 0.0})
+                els = els[:5]
         if els:
             assets_ = {f"c{j}": (e.get("prompt") or e.get("caption") or e.get("text")) for j, e in enumerate(els) if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text"))}
             mx_ = 0.0
@@ -8098,7 +8116,7 @@ def fx_plan(rows, ann, seed=0):
             if "slider" in o["zones"]:
                 for q in placed:
                     if q is not o and (q["zones"] & {"bottom", "bl", "br"}) and q["t0"] < o["t1"] and o["t0"] < q["t1"]:
-                        q["p"]["lift"] = 86
+                        q["p"]["lift"] = 132      # nothing below the year slider: everything at the bottom stands above its date box
         for o in placed:   # the name tag keeps to the right while a text / place name stands in the lower left
             if o["kind"] == "name_patti":
                 for q in placed:
@@ -8391,8 +8409,16 @@ def fx_exit_items(items, style, xo, seed):
     return out
 
 
+FX_MIN_SHOW = {"map_travel": 5.5, "multi_map": 5.5, "many_images": 5.5, "crowd_images": 5.0, "gather": 5.5, "enumerate": 5.5, "attributes": 5.5, "connection": 5.0, "research_center": 4.5,
+               "tick_cross": 5.0, "table_reports": 5.5, "char_reports": 5.5, "person_fact": 5.0, "media_report": 4.5, "right_wrong": 5.0, "year_slider": 4.2, "month_slider": 4.2,
+               "diary_book": 4.5, "split_compare": 4.5, "new_old": 4.0, "past_green": 4.0, "split_ba": 3.5, "question": 3.0, "talk_bubbles": 3.2, "place_corner": 3.5, "name_patti": 3.5,
+               "relation_names": 4.0, "famous_person": 4.5, "source": 5.0, "custom": 5.0}
+FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (coming in + staying + going out): it must not vanish the moment it has come
+
+
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
-    """Glue every overlay to the picture of its sentence. It goes out (own exit animation) BEFORE the picture starts to glide to the next one."""
+    """Glue every overlay to the picture of its sentence. It goes out (own exit animation) BEFORE the picture starts to glide to the next one:
+    completely gone FX_GONE_BEFORE s before the glide, but it is on the screen for at least FX_MIN_SHOW s (it starts a little earlier / goes a little later when the sentence is short)."""
     n = len(segs)
     pool = list(dict.fromkeys(imgs))
     out = []
@@ -8401,19 +8427,30 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         glide = k < n - 1 and o["t1"] >= segs[k]["t1"] - 0.06
         gs = (tb[k] - h[k]) if glide else None                          # the picture starts to glide here
         end_abs = (gs - FX_GONE_BEFORE) if glide else o["t1"]            # the overlay has finished going out 1 s before that
-        if glide and end_abs - o["t0"] < 1.4:                            # a short sentence: the overlay may stay a little longer (never less than 1.4 s on the screen)
-            end_abs = min(gs - 0.25, o["t0"] + 1.4)
+        t0 = o["t0"]
+        need = FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT)
+        if o["kind"] == "source" and (o.get("p") or {}).get("style") in ("s10", "s16", "s21", "card_tr"):
+            need = 4.0
+        if o["kind"] == "custom":
+            need = max(need, float((o.get("p") or {}).get("_el") or 0) + 3.2)
+        seg_start = segs[k - 1]["t1"] if k > 0 else 0.0
+        floor_t = max(seg_start, o.get("rt0", seg_start))
+        if end_abs - t0 < need:                                          # 1) start a little earlier (not before the sentence begins)
+            t0 = max(floor_t, end_abs - need)
+        if glide and end_abs - t0 < need:                                # 2) then shorten the gap before the glide (never below 0.3 s)
+            end_abs = min(gs - 0.3, t0 + need)
         ov = dict(o)
+        ov["t0"] = t0
         ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": glide,
                    "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
         style, el, ol = fx_out_for(ov)
-        if end_abs - o["t0"] < 0.9:                                 # too little time for an overlay to come and go
+        if end_abs - t0 < 1.2:                                           # not even this much room
             ov["dead"] = True
             ov["skipped"] = True
-            log(f"edit fx: {o['kind']} at {o['t0']:.1f}s has only {end_abs - o['t0']:.1f}s before its picture glides away, skipped")
-        ol = max(0.2, min(ol, 0.35 * (end_abs - o["t0"])))
+            log(f"edit fx: {o['kind']} at {t0:.1f}s has only {end_abs - t0:.1f}s before its picture glides away, skipped")
+        ol = max(0.2, min(ol, 0.3 * (end_abs - t0)))
         ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end_abs - ol, "vis_end": end_abs,
-                   "dur": max(1.5, end_abs - o["t0"] - ol + 0.3)})
+                   "dur": max(1.5, end_abs - t0 - ol + 0.3)})
         out.append(ov)
     out.sort(key=lambda x: x["t0"])
     return out
@@ -8447,22 +8484,30 @@ def fx_apply(fr, ovs, t, ux, uy, pos):
                 xo = _c01((t - ov["out_t"]) / max(1e-3, ov["out_len"]))
                 if ov["out_style"] == "rev":      # the in-animation backwards
                     tt = max(0.0, ov["out_el"] * (1 - ease_io(xo)))
-                    items = [It(i_.s, i_.x, i_.y, i_.a * (1 - 0.85 * ease_io(max(0.0, xo - 0.65) / 0.35))) for i_ in fn(tt, ov["dur"])]
+                    items = [It(i_.s, i_.x, i_.y, i_.a * (1 - 0.85 * ease_io(max(0.0, xo - 0.65) / 0.35)), i_.f) for i_ in fn(tt, ov["dur"])]
                 else:
-                    items = fx_exit_items(fn(max(0.0, ov["out_t"] - ov["t0"]), ov["dur"]), ov["out_style"], xo, ov["seed"])
+                    src_items = fn(max(0.0, ov["out_t"] - ov["t0"]), ov["dur"])
+                    items = fx_exit_items(src_items, ov["out_style"], xo, ov["seed"])
+                    if len(items) == len(src_items):
+                        for o_, i_ in zip(items, src_items):
+                            o_.f = i_.f
         except Exception as e:  # noqa
             log(f"edit fx {ov['kind']} failed at {t:.1f}s: {type(e).__name__}: {str(e)[:120]}")
             ov["dead"] = True
             continue
         ov["drawn"] = ov.get("drawn", 0) + 1
-        sx = W / 2 - OW / 2      # fixed on the screen: the slow drift of the picture behind does not move the overlay
-        sy = H / 2 - OH / 2
+        k = ov["k"]
+        fx_ = W / 2 - OW / 2      # fixed on the screen: the slow drift of the picture behind does not move a plain overlay
+        fy_ = H / 2 - OH / 2
+        mx_ = W / 2 + (pos[k][0] - ux) * S - OW / 2      # where the picture itself is now: outlines, tags and bubbles of a PERSON go with it
+        my_ = H / 2 + (pos[k][1] - uy) * S - OH / 2
         for it in items:
             a = it.a
             s = it.s if a >= 0.999 else fx_alpha(it.s, a)
             if s is None:
                 continue
-            fr.paste(s, (int(round(sx + it.x)), int(round(sy + it.y))), s)
+            bx, by = (mx_, my_) if it.f else (fx_, fy_)
+            fr.paste(s, (int(round(bx + it.x)), int(round(by + it.y))), s)
     return fr
 
 
