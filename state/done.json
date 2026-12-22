@@ -1220,6 +1220,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-22T02:08:04+00:00",
+   "topic_en": "Kolahpur sisters mystery",
+   "title_hi": "कोल्हापुर के इतिहास से अपराध रिकॉर्ड्स की पड़ताल",
+   "category": "custom",
+   "style": "shock",
+   "mood": "mystery",
+   "seconds": 249,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
