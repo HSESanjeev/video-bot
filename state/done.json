@@ -1245,6 +1245,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-22T15:33:45+00:00",
+   "topic_en": "Anabela dol",
+   "title_hi": "अनाबेला डोल का अनसुलझा रहस्य",
+   "category": "custom",
+   "style": "investigation",
+   "mood": "mystery",
+   "seconds": 137,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
