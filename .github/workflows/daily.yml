@@ -104,9 +104,9 @@ jobs:
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'auto' }}
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
-          # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.12 = 12% faster (default), 0.9 = 10% slower. Nothing else is done to the voice.
+          # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
           VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
-          VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.12' }}
+          VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
           SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
           # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
           EDIT_FX: ${{ vars.EDIT_FX || '1' }}
