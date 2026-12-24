@@ -1269,6 +1269,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-24T11:03:55+00:00",
+   "topic_en": "Nirbhaya Rape Case",
+   "title_hi": "निर्भया केस: वह रात जिसने भारत के कानून बदल दिए",
+   "category": "custom",
+   "style": "flow",
+   "mood": "tense",
+   "seconds": 191,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
