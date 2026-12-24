@@ -34,6 +34,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from functools import lru_cache
+import wave
 from pathlib import Path
 from urllib.parse import quote
 
@@ -64,7 +65,7 @@ def _parse_speed(v):
         return 1.0
 
 
-VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
+VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED") or "1.12")))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
     "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
     "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
@@ -77,7 +78,7 @@ GEMINI_TTS_MODELS = [m for m in os.environ.get(
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
 GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "110")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
 EDGE_CHUNK_WORDS = int(os.environ.get("EDGE_CHUNK_WORDS") or "60")
-VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.35")  # silence between two spoken pieces (seconds)
+VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two spoken pieces (seconds)
 # used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
 BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
 WPM = float(os.environ.get("WPM_ESTIMATE") or (BASE_WPM * VOICE_SPEED))
@@ -691,7 +692,7 @@ TREND_KINDS = """a shocking real incident, an officer / pilot / journalist who s
 a strange or paranormal case with an explanation, a place or monument suddenly in the news, a disaster or rescue, a big business or technology collapse, scandal or breakthrough with real people behind it. It needs a clear beginning, middle and end, real names, dates and places, and must be documented by news agencies."""
 
 
-TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence. Also DO NOT pick a general subject (crime statistics, records, a report, a policy, a history overview): the topic MUST be ONE specific real incident or case with named people, a place, dates and a chain of events with a turn."""
+TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence. Also DO NOT pick a general subject (crime statistics, records, a report, a policy, a history overview): prefer cases that have deep documentation (court records, inquiry reports, books, studies, long reports); the topic MUST be ONE specific real incident or case with named people, a place, dates and a chain of events with a turn."""
 
 
 def trending_headlines(limit=70, more=False):
@@ -881,7 +882,9 @@ def pick_topic_any(done):
     r = pick_story_topic(done)
     if r:
         return r
-    raise RuntimeError("Abhi koi trending topic nahi mila jisse bharosemand sources (news agencies / Wikipedia) jude hon, ya Gemini ki limit lag gayi. Bot agle schedule par dobara koshish karega.")
+    a, b = random.choice(STORY_SEED)   # a video is always made
+    log(f"no new topic found, a documented story from the built-in list is used: {a}")
+    return "story", a, b
 
 
 SRC_PARAS = {}   # "1.2" -> {"title","url","text"}
@@ -962,7 +965,7 @@ def _page_paragraphs(h, max_n=10):
     return paras
 
 
-def free_trusted_sources(topic_en, max_pages=8):
+def free_trusted_sources(topic_en, max_pages=16):
     """Source pages WITHOUT Gemini (works when its quota is used up): the Wikipedia article of the story (all its paragraphs) and the trusted pages that article cites
     (BBC, Britannica, universities, governments, journals...). Real text only, copied from the page."""
     added = 0
@@ -1028,12 +1031,128 @@ def free_trusted_sources(topic_en, max_pages=8):
     return added
 
 
-def collect_sources(max_src=14, topic=""):
+def paper_sources(topic, limit=5):
+    """Real research papers (OpenAlex, free): their abstracts become source passages."""
+    r = requests.get("https://api.openalex.org/works", headers=WIKI_UA, timeout=25, params={"search": topic[:150], "per-page": 15, "filter": "has_abstract:true"})
+    words = {w for w in re.findall(r"[a-z]{4,}", topic.lower())}
+    added = 0
+    for w in r.json().get("results", []):
+        inv = w.get("abstract_inverted_index") or {}
+        text = " ".join(t for _i, t in sorted((i, t) for t, ii in inv.items() for i in ii))
+        title = _strip_html(w.get("display_name") or "")
+        hit = sum(x in (title + " " + text).lower() for x in words)
+        url = w.get("doi") or w.get("id") or ""
+        if not url or len(text.split()) < 40 or hit < max(2, int(len(words) * 0.6 + 0.5)):
+            continue   # not about this case
+        k = len(SRC_LIST) + 1
+        title = f"{title[:70]} ({w.get('publication_year')})"
+        SRC_LIST.append({"title": title, "url": url})
+        SRC_PARAS[f"{k}.1"] = {"title": title, "url": url, "text": trim_words(text, 150)}
+        added += 1
+        if added >= limit:
+            break
+    return added
+
+
+def book_sources(topic, limit=4):
+    """Books about the case (Google Books, free): their descriptions become source passages."""
+    r = requests.get("https://www.googleapis.com/books/v1/volumes", timeout=25, params={"q": topic[:120], "maxResults": 15})
+    words = set(re.findall(r"[a-z]{4,}", topic.lower()))
+    added = 0
+    for it in r.json().get("items", []):
+        v = it.get("volumeInfo") or {}
+        text, title, url = _strip_html(v.get("description") or ""), v.get("title") or "", v.get("infoLink") or ""
+        if not url or len(text.split()) < 40 or sum(w in (title + " " + text).lower() for w in words) < max(2, int(len(words) * 0.6 + 0.5)):
+            continue
+        k = len(SRC_LIST) + 1
+        title = f"Book: {title[:60]} - {', '.join(v.get('authors') or [])[:40]}"
+        SRC_LIST.append({"title": title, "url": url})
+        SRC_PARAS[f"{k}.1"] = {"title": title, "url": url, "text": trim_words(text, 150)}
+        added += 1
+        if added >= limit:
+            break
+    return added
+
+
+VIDEO_SRC = []   # YouTube podcasts / interviews that were listened to
+
+
+def youtube_search(query, limit):
+    """[(url, title)] of YouTube talks between 5 and 45 minutes (no API key needed)."""
+    r = requests.get("https://www.youtube.com/results", params={"search_query": query}, timeout=25,
+                     headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en", "Cookie": "CONSENT=YES+1"})
+    m = re.search(r"var ytInitialData = (\{.*?\});</script>", r.text, re.S)
+    if not m:
+        return []
+    found, stack = [], [json.loads(m.group(1))]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(reversed(x))
+        elif isinstance(x, dict):
+            v = x.get("videoRenderer")
+            if v:
+                p = [int(n) for n in re.findall(r"\d+", (v.get("lengthText") or {}).get("simpleText") or "")]
+                sec = sum(n * 60 ** i for i, n in enumerate(reversed(p)))
+                if 300 <= sec <= 2700 and v.get("videoId"):
+                    title = "".join(t.get("text", "") for t in (v.get("title") or {}).get("runs", []))
+                    found.append(("https://www.youtube.com/watch?v=" + v["videoId"], title))
+            else:
+                stack.extend(reversed(list(x.values())))
+    return found[:limit]
+
+
+def podcast_research(topic):
+    """Gemini listens to YouTube podcasts / interviews about the topic. What they say are LEADS / claims, not proven facts."""
+    VIDEO_SRC.clear()
+    want = int(os.environ.get("YT_VIDEOS") or "3")
+    if want <= 0 or not GEMINI_KEY or TEST_SEC:
+        return ""
+    seen, cands = set(), []
+    for q in (f"{topic} podcast", f"{topic} interview documentary"):
+        for url, title in youtube_search(q, 8):
+            if url not in seen:
+                seen.add(url)
+                cands.append((url, title))
+    log(f"podcast research: {len(cands)} videos found")
+    notes = []
+    for url, title in cands[:want * 2]:
+        if len(notes) >= want:
+            break
+        prompt = (f"Topic: {topic}\nIf this video is NOT about exactly this case, answer only NO. Otherwise write up to 15 short English bullet points of what is said about it: "
+                  "names, places, dates, order of events, human details, which reports / books / records are mentioned, and doubts raised. "
+                  "Mark opinions and unproven claims as 'claim'. Use your own words.")
+        body = {"contents": [{"parts": [{"file_data": {"file_uri": url}}, {"text": prompt}]}],
+                "generationConfig": {"temperature": 0.2, "mediaResolution": "MEDIA_RESOLUTION_LOW"}}
+        try:
+            r = requests.post(f"{GBASE}/models/{gemini_models()[0]}:generateContent", headers={"x-goog-api-key": gkey()}, json=body, timeout=400)
+            if r.status_code == 429:
+                log("podcast research: Gemini limit reached, the other sources are used")
+                break
+            text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
+        except Exception as e:  # noqa
+            log("  video could not be read:", type(e).__name__)
+            continue
+        if text and not text.upper().startswith("NO"):
+            notes.append(f"From the video '{title[:80]}':\n{text[:4000]}")
+            VIDEO_SRC.append({"title": title[:90], "url": url})
+            log(f"  listened: {title[:70]}")
+    if not notes:
+        return ""
+    return ("\n\nPODCAST / INTERVIEW LEADS (not proof: state as fact only what a written source also says; otherwise say it as a claim, "
+            "for example 'एक इंटरव्यू में दावा किया गया'; never copy their wording or storytelling):\n" + "\n".join(notes))
+
+
+def source_sites():
+    return {_dom(x["url"]) for x in SRC_LIST if x.get("url")}
+
+
+def collect_sources(max_src=28, topic=""):
     """Open the pages the web-search research was grounded on and keep their REAL paragraphs for on-screen source captions."""
     import html as _html
     SRC_PARAS.clear()
     SRC_LIST.clear()
-    for g in GROUND_SRC[:20]:
+    for g in GROUND_SRC[:80]:
         if len(SRC_LIST) >= max_src:
             break
         try:
@@ -1049,10 +1168,12 @@ def collect_sources(max_src=14, topic=""):
                 nw = len(t.split())
                 if 25 <= nw <= 150 and sum(c.isascii() and c.isalpha() for c in t) > 0.7 * len(t) and "cookie" not in t.lower() and "subscribe" not in t.lower() and "javascript" not in t.lower():
                     paras.append(trim_words(t, 60))
-                if len(paras) >= 10:
+                if len(paras) >= 14:
                     break
             if not paras:
                 continue
+            if r.url in {x["url"] for x in SRC_LIST} or sum(_dom(x["url"]) == _dom(r.url) for x in SRC_LIST) >= 3:
+                continue   # many different sites, not one site again and again
             k = len(SRC_LIST) + 1
             SRC_LIST.append({"title": title, "url": r.url})
             for j, t in enumerate(paras, 1):
@@ -1065,12 +1186,23 @@ def collect_sources(max_src=14, topic=""):
             log(f"  Wikipedia fallback added {n_} source articles")
         except Exception as e:  # noqa
             log("  wiki fallback failed:", type(e).__name__, str(e)[:80])
-    if len(SRC_PARAS) < 24 and topic and TRUSTED_ONLY:  # too few real paragraphs (Gemini limit?): the free Wikipedia + cited trusted pages
+    if (len(SRC_PARAS) < 80 or len(source_sites()) < 8) and topic:  # go deeper: Wikipedia and the trusted pages it cites
         try:
             n2 = free_trusted_sources(topic)
             log(f"  free trusted sources added {n2} pages (Wikipedia and the trusted pages it cites)")
         except Exception as e:  # noqa
             log("  free trusted sources failed:", type(e).__name__, str(e)[:80])
+    if topic:
+        try:
+            log(f"  research papers added: {paper_sources(topic)}")
+        except Exception as e:  # noqa
+            log("  paper search failed:", type(e).__name__, str(e)[:80])
+    if topic:
+        try:
+            log(f"  books added: {book_sources(topic)}")
+        except Exception as e:  # noqa
+            log("  book search failed:", type(e).__name__, str(e)[:80])
+    log(f"different sites: {len(source_sites())}")
     log(f"real sources collected: {len(SRC_LIST)} pages, {len(SRC_PARAS)} paragraphs")
 
 
@@ -1081,6 +1213,10 @@ def research(topic):
         "the verified facts of this real story: who, where, exactly when, and what happened step by step according to official records, investigators or researchers",
         "the best reports from trusted organisations (universities, Britannica, Wikipedia, BBC, Reuters, AP, national newspapers, government and museum pages) - what each one reports",
         "exact names, dates, places, numbers, quoted findings, what investigators concluded and which parts are still debated or unexplained",
+        "primary records: court judgments, police or inquiry-commission reports, government documents, with case numbers and dates",
+        "academic papers, journal studies and books about it: author, institution, year, method and what each one found",
+        "newspaper reports from the time it happened and later follow-ups: paper name, date and what was reported",
+        "the background of the main people, and the other side: critics, doubters, expert or scientific explanations",
     ]
     texts, titles_all = [], []
     for ang in angles:
@@ -1095,12 +1231,13 @@ def research(topic):
     return "\n".join(texts), titles_all[:8]
 
 
-def passages_block(limit=70):
+def passages_block(limit=240):
     """The real article passages the story must be built from (numbered, so a scene can name the passage it is based on)."""
     if not SRC_PARAS:
         return ""
     out = ["REAL ARTICLE PASSAGES (the story MUST be built from these; [id] is used in the scene field \"src\"):"]
-    for k, v in list(SRC_PARAS.items())[:limit]:
+    order = sorted(SRC_PARAS.items(), key=lambda kv: (int(str(kv[0]).split(".")[1]), int(str(kv[0]).split(".")[0])))
+    for k, v in order[:limit]:
         out.append(f'[{k}] ({v["title"][:55]}) {v["text"]}')
     return "\n".join(out)
 
@@ -1108,7 +1245,8 @@ def passages_block(limit=70):
 STORY_VOICE = """
 === THE STORYTELLING CRAFT OF THIS CHANNEL (a close study of the owner's favourite video: learn HOW it keeps people watching, then do the same with THIS story, in your own words; never copy its sentences) ===
 
-VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Fast, direct, a little informal. Mostly short spoken lines (6-14 words), and after a heavy moment a very short line (3-6 words) that lands. Background and explanation run in longer flowing lines with "और", "लेकिन", "क्योंकि", "यानी कि". Every new term is explained in the same breath ("रीइनकार्नेशन यानी पुनर्जन्म"). Never news-reader, never textbook.
+VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Direct, a little informal. Sentences FLOW: mostly 14-24 words, joined the way people talk ("और", "तो", "लेकिन", "क्योंकि", "जिसके बाद", "यानी कि"), so that each line pulls the next one. NEVER a chain of short chopped sentences; a very short punch line is allowed at most 2-3 times in the whole video. Every new term is explained in the same breath. Never news-reader, never textbook.
+EVERY scene must add something that happens or is discovered: who did what, when, where, and why it matters. No filler, no vague lines like "the mystery deepens", no repeating a fact already told.
 
 THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from the real facts of THIS story):
  A. THE HOOK (first 30-40 seconds, no greeting): ONE big stark claim line about the case ("the case that shook not only India but the world" type), then 2-3 FLASH TEASERS: sharp, physical, unexplained single moments taken from LATER in the story (what a body did, a sound, how a witness's hands and feet went cold, who had to travel to a small village), then ONE unanswered question that sounds impossible. Nothing is explained. These teasers are promises: each of them MUST come back later, at its own place, told in full.
@@ -1116,7 +1254,7 @@ THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from 
  C. THE FIRST STRANGE EVENT, told through the senses: exactly where she/he was, what the body did, what was heard (sounds), what the eyes did, how long it lasted, who watched and how they reacted (nobody dared to go near, hands and feet went cold, children taken inside). Then the person comes back normal and remembers nothing. Everyone says it was a one-off... and the next line is a short blow: "everybody was wrong, this was only the beginning".
  D. REPEAT AND ESCALATE: the same thing happens again, "exactly the same as last time", but now a new witness sees it, then it happens more often; show normal life between the attacks (laughing, cooking, feeding the child) and the sudden break in the middle of an ordinary act; show the family trying everything (healers, rituals) and slowly getting used to a life that is not normal. Each repetition adds ONE new detail or ONE new witness.
  E. THE COUNTDOWN: a prediction, a deadline or a ticking date with an exact calendar date. Then: two quiet days (false calm) -> the day comes -> the precautions people take (avoid stairs, water, fire) -> by evening they relax ("half the day is gone, maybe it will not come true") -> and then it happens. The false relief just before the hit is the most important beat of the video.
- F. THE EVENT AND THE PROOF: the crowd, who checked what (breath, pulse), the expert who declared it, the rituals already started (bathing, dressing, wood being collected) and then a SMALL HUMAN DETAIL during the ritual that breaks everything (someone combing the hair, a hand that moves). Slow down here, short lines, present tense for the 4-6 key lines. When the sources give two versions of a number (5 minutes or 45 minutes) say BOTH and say which one the paper documents.
+ F. THE EVENT AND THE PROOF: the crowd, who checked what (breath, pulse), the expert who declared it, the rituals already started (bathing, dressing, wood being collected) and then a SMALL HUMAN DETAIL during the ritual that breaks everything (someone combing the hair, a hand that moves). Slow down here, present tense for the 4-6 key lines. When the sources give two versions of a number (5 minutes or 45 minutes) say BOTH and say which one the paper documents.
  G. THE TWIST OF IDENTITY: after that, the person is not the same: new clothes, new habits, does not recognise the husband / parents / child, says a different name and place and asks for people nobody knows. The family first gives the sensible explanation (shock, mental balance) -> weeks and months pass (say how many) -> evidence quietly piles up (letters from a person who cannot write, a story spreading to nearby villages).
  H. THE ARRIVAL AND THE TEST: an outsider comes on an exact date. The first meeting is the emotional peak (she runs and hugs him, he does not know her). Then the TEST: question after question, EACH answered correctly (names, objects, places, details), in ESCALATING difficulty ("six out of six", "seventeen faces in all"), and the hardest one comes LAST (the final photograph) where the person breaks down and reveals the buried secret (who did what, when). Then the line of the one person who can confirm it. Then the village's one big question on every face, "who is this person?" - and only NOW you go back and tell the other side of the story (the flashback), with its own dates (and do the date arithmetic out loud: "exactly two months later").
  I. THE INSTITUTIONS ARRIVE: how the news reached the experts (a newspaper report on an exact date), who they are (name, university, post, how many cases they had studied in how many years), what they did (towns visited, old papers collected, photographs re-tested, number of people interviewed, letters studied), the exact years of the investigation, where it was published and what they concluded, then more researchers with their own angle, and the last follow-up with the final fate of the person. Numbers everywhere.
@@ -1150,7 +1288,7 @@ Use your own new words each time for the hook, for the middle remarks and for th
 
 
 SCRIPT_RULES = """RULES FOR THE SCRIPT
-- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
+- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Flowing connected sentences (no chopped one-liners). One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
 - Scene 1 is THE HOOK (A in the skeleton below): 35-50 words = ONE stark claim line about the case + 2-3 flash teasers (sharp physical moments from LATER in the story, unexplained) + ONE unanswered impossible-sounding question. It does NOT reveal how it ends; every teaser is told in full later in the video. Fresh words, no stock phrase.
 - Scene 2 goes back to the beginning of the story (who, where, when) and starts the background (B), then follow the skeleton below.
@@ -1218,7 +1356,7 @@ A hook: the biggest claim, 2-3 later moments to tease, one open question. B back
 E turning date / countdown. F main event. G twist. H proof / confrontation and the flashback. I police / experts / reports with dates and numbers.
 J the other side, then the honest conclusion and one practical lesson.
 FACTS:
-{str(facts)[:14000]}
+{str(facts)[:90000]}
 Return ONLY JSON: {{"A": "", "B": "", "C": "", "D": "", "E": "", "F": "", "G": "", "H": "", "I": "", "J": ""}}"""
     try:
         out = gemini_json(prompt, 0.2)
@@ -1242,7 +1380,7 @@ TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), 
 ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact).
 
 VERIFIED FACTS AND ARTICLE PASSAGES TO USE (may be empty):
-{facts[:16000]}
+{facts[:90000]}
 
 Return ONLY JSON in exactly this shape:
 {{
@@ -1438,7 +1576,7 @@ def expand_script(script, target_words, facts=""):
               f"LENGTHEN it to AT LEAST {target_words} words: add more scenes and more detail of the story, in the real order, mostly BEFORE the last scene; "
               "use ONLY facts from the source passages below (never invent names, dates, quotes or events); keep the hook and the strong ending; "
               "keep every existing field and the exact JSON shape (each scene 15-32 spoken words, text_hi parts of the shots must add up to narration_hi). Return ONLY the full JSON.\n"
-              + (f"SOURCE PASSAGES:\n{str(facts)[:9000]}\n" if facts else "")
+              + (f"SOURCE PASSAGES:\n{str(facts)[:60000]}\n" if facts else "")
               + "SCRIPT:\n" + json.dumps(script, ensure_ascii=False))
     return validate_script(gemini_json(prompt, 0.5))
 
@@ -1543,7 +1681,7 @@ def tts_gemini(text, out_path):
     if gap < GEMINI_TTS_GAP:
         time.sleep(GEMINI_TTS_GAP - gap)
     style = VOICE_STYLE
-    prompt = f"{style}. Natural pauses at commas and full stops. Read this Hindi script: {text}"
+    prompt = f"{style}. Read it as ONE continuous, flowing documentary narration: carry the energy from each sentence straight into the next, only a brief breath at a full stop, no long or dramatic pauses. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
@@ -1598,6 +1736,36 @@ def tts_gemini(text, out_path):
     raise RuntimeError(f"Gemini TTS failed: {last}")
 
 
+MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.24")  # no silence inside the narration is longer than this (seconds)
+
+
+def tighten_pauses(path, max_pause=None):
+    """Cuts the middle out of every long silence of a spoken piece; the speech itself is not touched."""
+    np = _np()
+    keep_s = MAX_PAUSE if max_pause is None else max_pause
+    with wave.open(str(path), "rb") as w:
+        par = w.getparams()
+        a = np.frombuffer(w.readframes(par.nframes), np.int16)
+    hop = par.framerate // 100   # 10 ms
+    n = len(a) // hop
+    if n < 3:
+        return
+    rms = np.sqrt((a[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(1))
+    quiet = rms < max(60.0, 0.02 * float(np.percentile(rms, 95)))
+    keep, i, max_n = np.ones(len(a), bool), 0, int(keep_s * 100)
+    while i < n:
+        j = i
+        while j < n and quiet[j] == quiet[i]:
+            j += 1
+        if quiet[i] and j - i > max_n:
+            lo = i + max_n // 2
+            keep[lo * hop:(lo + (j - i - max_n)) * hop] = False
+        i = j
+    with wave.open(str(path), "wb") as w:
+        w.setparams(par)
+        w.writeframes(a[keep].tobytes())
+
+
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
     No equaliser, compressor, echo or loudness change: the voice is exactly what the TTS gave. Only the speed is set:
@@ -1630,6 +1798,7 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 if abs(post_tempo - 1.0) > 0.005:
                     af += f",atempo={post_tempo:.4f}"
                 run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", af, "-c:a", "pcm_s16le", wav])
+                tighten_pauses(wav)
                 d = ffprobe_dur(wav)
                 if not (0.12 <= d / nwords <= 1.3):  # cut-off or garbled speech: asked again
                     raise RuntimeError(f"voice piece looks wrong ({d / nwords:.2f}s per word)")
@@ -3935,6 +4104,10 @@ def pipeline():
         log("ensure_sources failed:", str(e)[:100])
     if passages_block():
         facts = (facts or "") + "\n\n" + passages_block()
+    try:
+        facts = (facts or "") + podcast_research(topic_en)
+    except Exception as e:  # noqa
+        log("podcast research failed, continuing:", type(e).__name__, str(e)[:100])
     script = write_script(topic_en, cat, style, target, facts, wpm)
     scenes = script["scenes"]
     mood = script["mood"] or "wonder"
@@ -4064,13 +4237,16 @@ def pipeline():
     lines = [script["description_hi"], ""]
     if SRC_LIST:
         lines.append("📚 Sources:")
-        lines += [f"• {x['title']} — {x['url']}" for x in SRC_LIST]
+        lines += [f"• {x['title'][:60]} — {x['url']}" for x in SRC_LIST[:18]]
     elif sources:
         lines.append("📚 जानकारी के लिए खोज में देखे गए स्रोत: " + ", ".join(sources))
+    if VIDEO_SRC:
+        lines += ["🎧 Podcasts / interviews:"] + [f"• {x['title'][:60]} — {x['url']}" for x in VIDEO_SRC]
     if IMG_CREDITS:
         lines += ["🖼 Image credits (Wikimedia Commons / Wikipedia, open licences):"] + ["• " + c for c in IMG_CREDITS[:25]]
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
-    meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
+    tail_ = "\n".join(lines[-3:])
+    meta = {"title": script["title_hi"], "description": "\n".join(lines[:-3])[:4750 - len(tail_)] + "\n" + tail_, "tags": script["tags"]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
     note = []
