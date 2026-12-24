@@ -64,7 +64,7 @@ def _parse_speed(v):
         return 1.0
 
 
-VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
+VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED") or "1.12")))   # default 1.12x: Edge TTS speaks 12% faster natively, Gemini TTS is sped up with atempo (pitch stays); all timings are measured AFTER it
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
     "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
     "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
@@ -843,7 +843,7 @@ def pick_story_topic(done):
     covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
     prompt = f"""You plan videos for a Hindi true-story YouTube channel for general viewers in India. The videos open inside the most shocking moment and are told in very simple spoken Hindi.
 Category: {cat}
-Suggest 10 REAL, specific stories that actually happened. Prefer stories that people search for and talk about, with a hero or a villain, a surprising twist and a lesson. About 6 of 10 should be from India or about Indians. Each must have a well-known name, place and year, be gripping in 5-10 minutes, and be
+Suggest 10 REAL, specific stories that actually happened. Prefer stories that people search for and talk about, built around ONE main person (a real main character whose life the story follows: a hero, a victim or a villain), a surprising twist and a lesson. About 6 of 10 should be from India or about Indians. Each must have a well-known name, place and year, be gripping in 5-10 minutes, and be
 documented by SEVERAL trusted organisations (universities, encyclopedias such as Britannica / Wikipedia, major news agencies such as BBC / Reuters / AP,
 governments, scientific journals, museums) so that real source pages exist. No rumours, no legends without records, no invented cases.
 Do NOT repeat or rephrase any of these already-covered topics: {json.dumps(covered, ensure_ascii=False)}
@@ -1114,6 +1114,13 @@ STORY_VOICE = """
 === THE STORYTELLING CRAFT OF THIS CHANNEL (a close study of the owner's favourite video: learn HOW it keeps people watching, then do the same with THIS story, in your own words; never copy its sentences) ===
 
 VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Fast, direct, a little informal. Mostly short spoken lines (6-14 words), and after a heavy moment a very short line (3-6 words) that lands. Background and explanation run in longer flowing lines with "और", "लेकिन", "क्योंकि", "यानी कि". Every new term is explained in the same breath ("रीइनकार्नेशन यानी पुनर्जन्म"). Never news-reader, never textbook.
+
+THE MAIN CHARACTER (the story is told through ONE person's life, like the favourite video, which is the life of one woman):
+ - Choose ONE real main character from the sources: the person whose life, choices and trouble the story is about. Everything is told through THEIR journey: the viewer follows them from the first appearance to the end, sees what they see, loses what they lose. Other people appear only through how they touch the main character's life.
+ - The hook teasers, the background, every escalation and the end are about THEM. Almost every scene answers: what is happening to him / her now, what does he / she want, fear, feel, decide? Name them early and keep returning to them by name.
+ - Give their age and the year at every stage of the life (childhood, youth, the turning point, the crisis, what came after) so the viewer can follow one life.
+ - Their feelings and thoughts are told only where the sources report them (statements, diaries, interviews, court papers); otherwise show them through what they did and what the people around them saw. Never invent thoughts or dialogue.
+ - If the topic is not one person's life (a city, a wave of crime, a statistic, a disaster, a discovery), find the REAL human at its centre in the sources (a victim, an officer, a survivor, an inventor) and tell it through that person; if the sources really hold no person, make the place or the institution the main character and tell its life from the beginning to now, with real people only as witnesses. Never invent a person.
 
 THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from the real facts of THIS story):
  A. THE HOOK (first 30-40 seconds, no greeting): ONE big stark claim line about the case ("the case that shook not only India but the world" type), then 2-3 FLASH TEASERS: sharp, physical, unexplained single moments taken from LATER in the story (what a body did, a sound, how a witness's hands and feet went cold, who had to travel to a small village), then ONE unanswered question that sounds impossible. Nothing is explained. These teasers are promises: each of them MUST come back later, at its own place, told in full.
@@ -4497,7 +4504,7 @@ import bisect
 import threading
 
 FX_ON = os.environ.get("EDIT_FX", "1") != "0"
-FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "40")    # most extra pictures (for splits, collages, circles...) one video may make
+FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "100")    # most extra pictures (for splits, collages, circles...) one video may make
 FX_NET = os.environ.get("FX_NET", "1") != "0"                  # maps: real places / satellite tiles from the internet (falls back to a drawn map)
 OW, OH = int(round(W / 0.84)), int(round(H / 0.84))           # size of one picture panel on the screen (the screen shows 84% of it)
 OX, OY = (OW - W) // 2, (OH - H) // 2                          # where the visible 1280x720 window sits inside the panel
@@ -5097,6 +5104,20 @@ def subject_mask(path, main=False):
         return _subject_mask(path, main)
 
 
+def mask_people(m):
+    """How many separate people (big blobs) the cut-out mask holds: the outline is only drawn for ONE person."""
+    try:
+        import cv2
+        np = _np()
+        a = (np.asarray(m.resize((320, 180), Image.BILINEAR), np.uint8) > 120).astype(np.uint8)
+        a = cv2.morphologyEx(a, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _c = cv2.connectedComponentsWithStats(a)
+        big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.045 * 320 * 180]
+        return len(big)
+    except Exception:  # noqa
+        return 1
+
+
 def mask_bbox(m, thr=120):
     return m.point(lambda v: 255 if v > thr else 0).getbbox()
 
@@ -5132,6 +5153,18 @@ def cutout_rgba(path, m):
 # =====================================================================================================================
 def C(x, y):
     return x + OX, y + OY
+
+
+def fx_img_for(ov, name, allow_same=True):
+    """The picture for a polaroid / circle / split panel: the generated one, else ANOTHER picture of the video (never the one that is already the background),
+    and only as the very last resort the background picture itself (None when allow_same is False)."""
+    a = ov["assets"].get(name)
+    if a and Path(a).exists():
+        return a
+    pool = [x for x in (ov.get("pool") or []) if x and str(x) != str(ov["img"])]
+    if pool:
+        return random.Random(ov["seed"] * 31 + sum(map(ord, name))).choice(pool)
+    return ov["img"] if allow_same else None
 
 
 def fx_panel(ov):
@@ -5249,7 +5282,7 @@ def prep_name_patti(ov):
     mask = subject_mask(ov["img"]) if p.get("cutout", True) else None
     glow = None
     gx, gy = 0, 0
-    if mask is not None:
+    if mask is not None and mask_people(mask) == 1:      # an outline only for a picture with ONE person
         full = outline_glow(mask, (255, 205, 70), 2, 30, 150)
         bb = full.getchannel("A").getbbox()
         if bb:
@@ -5287,7 +5320,7 @@ def prep_relation_names(ov):
     cl = person_clusters(mask, len(names)) if mask is not None else []
     glow = None
     gx = gy = 0
-    if mask is not None:
+    if mask is not None and False:      # (the outline glow of several people looked bad: only the names are shown)
         full = outline_glow(mask, (255, 130, 40), 3, 22, 200)
         bb = full.getchannel("A").getbbox()
         if bb:
@@ -5534,7 +5567,7 @@ def prep_tick_cross(ov):
     d = 200
     circs = []
     for i, it in enumerate(items):
-        im = (ov["assets"].get(f"i{i}") or ov["img"])
+        im = fx_img_for(ov, f"i{i}")
         circs.append((circle_photo(im, d, (255, 255, 255), 3, poly=14), bool(it.get("ok")), it.get("label")))
     spacing = max(0.55, min(1.0, (ov["dur"] - 0.6) / max(1, len(circs))))
 
@@ -5562,7 +5595,7 @@ def prep_tick_cross(ov):
 # ---------------------------------------------------------------- new vs old
 def prep_new_old(ov):
     p = ov["p"]
-    old = ov["assets"].get("old") or ov["img"]
+    old = fx_img_for(ov, "old")
     np = _np()
     im = fx_load(old, OW, OH)
     g = ImageOps.grayscale(im)
@@ -5609,7 +5642,7 @@ def diag_mask(x_top, x_bot, w=OW, h=OH):
 
 
 def prep_split_ba(ov):
-    other = ov["assets"].get("other") or ov["img"]
+    other = fx_img_for(ov, "other")
     right = fx_load(other, OW, OH).convert("RGBA")
     xt, xb = OX + 0.575 * W, OX + 0.455 * W
 
@@ -5630,7 +5663,7 @@ def prep_split_ba(ov):
 def prep_split_compare(ov):
     its = (ov["p"].get("items") or [])[:3]
     n = max(2, len(its))
-    ims = [fx_load(ov["assets"].get(f"i{i}") or ov["img"], OW, OH) for i in range(n)]
+    ims = [fx_load(fx_img_for(ov, f"i{i}"), OW, OH) for i in range(n)]
     pats = [patti(str((its[i].get("label") if i < len(its) else "") or "").strip() or " ", size=22, role="pop_b", pad_x=18, pad_y=7, seed=ov["seed"] + i, grunge=False, max_w=int(W / n * 0.62)) for i in range(n)]
     cuts = [OX + W * (i / n) for i in range(n + 1)]
     sl = 0.07 * W
@@ -5688,7 +5721,7 @@ def splash_field(seed, w=OW, h=OH, cx=0.86, cy=0.5):
 
 
 def prep_past_green(ov):
-    past = fx_load(ov["assets"].get("past") or ov["img"], OW, OH)
+    past = fx_load(fx_img_for(ov, "past"), OW, OH)
     np = _np()
     fld = splash_field(ov["seed"])
     HALF = np.clip((np.mgrid[0:OH, 0:OW][1].astype(np.float32) / OW - 0.47) / 0.04, 0, 1)   # nothing left of the middle
@@ -6887,6 +6920,8 @@ def prep_attributes(ov):
     glow = None
     gx = gy = 0
     cut = None
+    if mask is not None and mask_people(mask) != 1:      # several people: no outline / cut-out, only the labels
+        mask = None
     if mask is not None:
         full = outline_glow(mask, (255, 40, 40), 3, 26, 210)
         bb = full.getchannel("A").getbbox()
@@ -7395,14 +7430,9 @@ def fx_custom_zones(p):
     z = set()
     d = p.get("design") or {}
     for e in d.get("elements") or []:
-        at = str(e.get("at") or "mc")
-        if at in ("tl", "tc", "tr"):
-            z.add("top")
-        if at in ("bl", "bc", "br"):
-            z.add("bottom")
-            z.add({"bl": "bl", "br": "br"}.get(at, "bottom"))
-        if at in ("ml", "mr", "mc"):
-            z.add("center" if at == "mc" else ("left" if at == "ml" else "right"))
+        z |= FX_ANCH_ZONES.get(str(e.get("at") or "mc"), {"center"})
+        if str(e.get("t")) in ("arrow", "line_label"):
+            z |= FX_ANCH_ZONES.get(str(e.get("to") or "mc"), set())
     if float(d.get("dim") or 0) >= 0.4:
         z.add("full")
     return z or {"center"}
@@ -7842,7 +7872,7 @@ def _fx_items(out):
     return []
 
 
-def fx_annotate(rows, seen_names, force=None, cover=False):
+def fx_annotate(rows, seen_names, force=None, cover=False, occupied=None):
     """One Gemini pass over all sentences (8 at a time): the situations of the catalogue that are present."""
     ann = {}
     ok = True
@@ -7850,10 +7880,12 @@ def fx_annotate(rows, seen_names, force=None, cover=False):
         part = rows[a:a + 8]
         ids = {r["src"] for r in part if r["src"] in SRC_PARAS}
         ptxt = "\n".join(f'[{i}] {trim_words(SRC_PARAS[i]["text"], 110)}' for i in sorted(ids))
-        sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "") for r in part)
-        cover_note = ("COVERAGE MODE: none of the sentences below matched a situation of the catalogue. Every sentence should still have an editing overlay that helps the viewer UNDERSTAND it. "
-                      "For EACH sentence: if one of the catalogue situations clearly fits, fill it; otherwise DO NOT force-fit a wrong one: DESIGN a NEW overlay under the key \"custom\" from the building blocks below "
-                      "(they are the building blocks of all the library overlays, so the new overlay has the same look and the same animations). Use only facts of the sentence or the passages.\n" + FX_DESIGN_HELP + "\n") if cover else ""
+        sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "")
+                           + (f'   >>> already on the screen: {occupied[r["id"]][1] or "nothing"}; FREE anchors for your overlay: {" ".join(occupied[r["id"]][0])}' if occupied and r["id"] in occupied else "") for r in part)
+        cover_note = ("NEW-OVERLAY MODE: for EVERY sentence below design ONE NEW overlay under the key \"custom\" that EXPLAINS what that sentence says, like a small animated infographic "
+                      "(building blocks below: the same blocks, colours and animations as the library overlays, so the look never changes). Other overlays may already be on the screen for a sentence "
+                      "(listed after it): yours may use ONLY the free anchors listed for that sentence, never the others. Return only the key \"custom\" (and \"id\", \"w\"). "
+                      "Use only facts of the sentence or of the passages. If a sentence has nothing that can be shown, return {} for it.\n" + FX_DESIGN_HELP + "\n") if cover else ""
         prompt = f"""You are the editor of a Hindi true-story documentary. For EACH sentence below decide which editing situations it contains.
 Story characters: {', '.join(sorted(seen_names["known"])) or 'none'}. Already introduced in earlier sentences (never flag them again as intro_person): {', '.join(sorted(seen_names["intro"])) or 'none'}.
 {FX_CATALOG}
@@ -7889,6 +7921,18 @@ def _fnum(v, d=None):
 
 def _lst(v):
     return v if isinstance(v, list) else ([] if v in (None, False, "") else [v])
+
+
+# which zone names an anchor of the screen touches (a zone taken by another overlay blocks these anchors)
+FX_ANCH_ZONES = {"tl": {"top", "tl", "left"}, "tc": {"top"}, "tr": {"top", "tr", "right"}, "ml": {"left"}, "mc": {"center", "mid"}, "mr": {"right", "mid"},
+                 "bl": {"bottom", "bl", "place", "left"}, "bc": {"bottom"}, "br": {"bottom", "br", "right"}}
+
+
+def fx_free_anchors(zones):
+    """The anchors of the screen that are still free when the given zones are taken by other overlays of the same sentence."""
+    if "full" in zones:
+        return []
+    return [a_ for a_, z_ in FX_ANCH_ZONES.items() if not (z_ & zones) and not ("slider" in zones and a_.startswith("b"))]
 
 
 FX_SPEC_BUILDERS = {}   # key -> fn(row, a, w0) -> [(kind, params, assets_requests, anchor word)]
@@ -8011,21 +8055,29 @@ def fx_specs(row, a, last):
     if a.get("custom"):      # a NEW overlay designed by the AI from the same building blocks (only made when none of the library techniques fits)
         d = a["custom"] if isinstance(a["custom"], dict) else {}
         els = [e for e in _lst(d.get("elements")) if isinstance(e, dict) and str(e.get("t")) in FX_ELEMS][:5]
+        free_ = a.get("_free")
+        if free_ is not None:      # other overlays are on the screen at the same time: only the free anchors may be used
+            els = [e for e in els if str(e.get("at") or "mc") in free_]
         if els and not any(str(e.get("t")) in ("polaroid", "circle") for e in els):    # never only words: a picture of the thing is always part of it
             lab = next((str(e.get("text") or e.get("title") or e.get("caption") or "") for e in els if (e.get("text") or e.get("title") or e.get("caption"))), "")
             pic = str(d.get("picture") or "").strip() or lab
             if pic:
-                els.insert(0, {"t": "polaroid", "caption": lab[:30], "prompt": pic, "w": 0.26, "at": "mr", "dx": -0.04, "in": "fly", "delay": 0.0})
+                at_ = next((x_ for x_ in ("mr", "tr", "ml", "tl", "mc") if free_ is None or x_ in free_), None)
+                if at_:
+                    els.insert(0, {"t": "polaroid", "caption": lab[:30], "prompt": pic, "w": 0.26, "at": at_, "dx": -0.04 if at_.endswith("r") else 0.04, "in": "fly", "delay": 0.0})
                 els = els[:5]
         if els:
-            assets_ = {f"c{j}": (e.get("prompt") or e.get("caption") or e.get("text")) for j, e in enumerate(els) if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text"))}
+            assets_ = {}
+            for j, e in enumerate(els):     # one generated picture per overlay (the others are taken from the other pictures of the video)
+                if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text")) and not assets_:
+                    assets_[f"c{j}"] = e.get("prompt") or e.get("caption") or e.get("text")
             mx_ = 0.0
             for j, e in enumerate(els):
                 try:
                     mx_ = max(mx_, float(e.get("delay") if e.get("delay") is not None else 0.3 * j))
                 except Exception:
                     pass
-            out.append(("custom", {"design": {"elements": els, "dim": d.get("dim") or 0, "fade": d.get("fade") or "none"}, "_el": mx_ + 0.9}, assets_, aw(d)))
+            out.append(("custom", {"design": {"elements": els, "dim": min(0.2, float(d.get("dim") or 0)) if free_ is not None else (d.get("dim") or 0), "fade": d.get("fade") if free_ is None else "none"}, "_el": mx_ + 0.9}, assets_, aw(d)))
     for key_, builder_ in FX_SPEC_BUILDERS.items():      # techniques added later with register_fx()
         if a.get(key_):
             try:
@@ -8120,6 +8172,8 @@ def fx_plan(rows, ann, seed=0):
             t_end = row["t1"]   # fx_setup stops every overlay (exit finished) exactly 1 s before its picture starts to glide
             items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "zones": zones, "row": row["id"], "w": w})
         # share the time of the sentence between overlays that need the same place
+        customs = [o for o in items if o["kind"] == "custom"]
+        items = [o for o in items if o["kind"] != "custom"]
         items.sort(key=lambda o: (o["t0"], FX_PRIO.index(o["kind"]) if o["kind"] in FX_PRIO else 99))
         placed = []
         for o in items:
@@ -8135,6 +8189,11 @@ def fx_plan(rows, ann, seed=0):
                     o["dropped"] = True
             if not o.get("dropped"):
                 placed.append(o)
+        for c in customs:      # the newly designed explanation overlay goes only where nothing else is: it never takes the place or the time of another overlay
+            if any((q["t0"] < c["t1"] and c["t0"] < q["t1"]) and ("full" in q["zones"] or "full" in c["zones"] or (q["zones"] & c["zones"])) for q in placed):
+                audit.append(f'{row["id"]}: the new overlay found no free place')
+                continue
+            placed.append(c)
         for o in placed:   # a year slider at the bottom: the bottom texts of the same moment stand a little higher
             if "slider" in o["zones"]:
                 for q in placed:
@@ -8296,24 +8355,37 @@ def fx_prepare(scenes, topic, imgdir):
         log("edit fx: no Gemini key, only the sure-fire detectors are used")
     log(f"edit fx: Gemini tagged {len(ann)}/{len(rows)} sentences (ok={ok})")
     plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
-    if FX_COVER:   # EVERY sentence gets an overlay: the ones that matched no situation get the closest technique of the library
-        bare = [r for r in rows if r["id"] not in {o["row"] for o in plan}]
-        if bare and GEMINI_KEY:
+    if FX_COVER:   # EVERY sentence gets a NEW explanation overlay too (even where a library technique matched), in the free part of the screen
+        occ, kinds_ = {}, {}
+        for o in plan:
+            occ.setdefault(o["row"], set()).update(o["zones"])
+            kinds_.setdefault(o["row"], []).append(o["kind"])
+        sub, occupied = [], {}
+        for r in rows:
+            zs = occ.get(r["id"], set())
+            free = fx_free_anchors(zs)
+            ann.setdefault(r["id"], {"id": r["id"]})["_free"] = free
+            if free:
+                sub.append(r)
+                occupied[r["id"]] = (free, ", ".join(kinds_.get(r["id"], [])))
+        n_new = 0
+        if sub and GEMINI_KEY:
             try:
-                a2, _ok2 = fx_annotate(bare, seen, cover=True)
+                a2, _ok2 = fx_annotate(sub, seen, cover=True, occupied=occupied)
                 for rid, a_ in a2.items():
-                    if rid in ann:
-                        ann[rid].update({k_: v_ for k_, v_ in a_.items() if v_ not in (None, "", [], {}) and k_ != "id"})
-                    else:
-                        ann[rid] = a_
+                    if isinstance(a_.get("custom"), dict) and a_["custom"].get("elements"):
+                        ann.setdefault(rid, {"id": rid})["custom"] = a_["custom"]
+                        n_new += 1
                 plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
             except Exception as e:  # noqa
-                log("edit fx: coverage pass failed:", type(e).__name__, str(e)[:120])
-        n_fb = 0 if GEMINI_KEY else fx_cover_fallback(rows, ann, plan)   # the passage cards are only a no-AI emergency; with the AI every uncovered sentence gets a NEWLY DESIGNED overlay
+                log("edit fx: new-overlay pass failed:", type(e).__name__, str(e)[:120])
+                traceback.print_exc()
+        n_fb = 0 if GEMINI_KEY else fx_cover_fallback(rows, ann, plan)   # the passage cards are only a no-AI emergency
         if n_fb:
             plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
-        left = len(rows) - len({o["row"] for o in plan})
-        log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
+        n_c = sum(1 for o in plan if o["kind"] == "custom")
+        covered = len({o["row"] for o in plan})
+        log(f"edit fx new overlays: the AI designed {n_new} for {len(sub)} sentences, {n_c} fit into the free part of the screen; {covered}/{len(rows)} sentences have at least one overlay")
     placed = {}
     for o in plan:
         placed.setdefault(o["row"], set()).add(o["kind"])
