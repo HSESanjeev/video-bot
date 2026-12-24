@@ -1257,6 +1257,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-24T09:02:09+00:00",
+   "topic_en": "Nirbhaya Murder Case",
+   "title_hi": "निर्भया केस: उस रात दिल्ली की सड़कों पर क्या हुआ था?",
+   "category": "custom",
+   "style": "sawaal",
+   "mood": "tense",
+   "seconds": 269,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
