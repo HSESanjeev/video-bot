@@ -34,7 +34,6 @@ import time
 import traceback
 from datetime import datetime, timezone
 from functools import lru_cache
-import wave
 from pathlib import Path
 from urllib.parse import quote
 
@@ -65,7 +64,7 @@ def _parse_speed(v):
         return 1.0
 
 
-VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED") or "1.12")))
+VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED") or "1.12")))   # default 1.12x: Edge TTS speaks 12% faster natively, Gemini TTS is sped up with atempo (pitch stays); all timings are measured AFTER it
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
     "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
     "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
@@ -78,7 +77,7 @@ GEMINI_TTS_MODELS = [m for m in os.environ.get(
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
 GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "110")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
 EDGE_CHUNK_WORDS = int(os.environ.get("EDGE_CHUNK_WORDS") or "60")
-VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two spoken pieces (seconds)
+VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.35")  # silence between two spoken pieces (seconds)
 # used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
 BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
 WPM = float(os.environ.get("WPM_ESTIMATE") or (BASE_WPM * VOICE_SPEED))
@@ -178,8 +177,13 @@ STYLE_THUMB = ("ultra dramatic hero shot, one single main subject large and cent
                "no text, no letters, no watermark")
 
 
-STYLES = [  # ONE fixed flow (the owner's reference story), see STORY_VOICE
-    ("flow", "Follow THE SKELETON OF THE FAVOURITE VIDEO from A to J, in that order."),
+STYLES = [  # how the story is told (true-story channel)
+    ("shock", "Open inside the most shocking real moment of the story, then go back and tell how it began, step by step, and come back to that moment."),
+    ("kahani", "Tell it as one flowing story along a timeline, from beginning to end."),
+    ("investigation", "Tell it as an investigation: a question or a mystery first, then the real clues one by one, then what the records finally show."),
+    ("sawaal", "Open with a gripping question and answer it step by step with what the sources report."),
+    ("twist", "Build towards one surprising documented twist that changes how the viewer sees the whole story, and keep it for the end."),
+    ("person", "Follow one real person (hero or villain) through the story, scene by scene, and end with what happened to them."),
 ]
 
 
@@ -692,7 +696,7 @@ TREND_KINDS = """a shocking real incident, an officer / pilot / journalist who s
 a strange or paranormal case with an explanation, a place or monument suddenly in the news, a disaster or rescue, a big business or technology collapse, scandal or breakthrough with real people behind it. It needs a clear beginning, middle and end, real names, dates and places, and must be documented by news agencies."""
 
 
-TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence. Also DO NOT pick a general subject (crime statistics, records, a report, a policy, a history overview): prefer cases that have deep documentation (court records, inquiry reports, books, studies, long reports); the topic MUST be ONE specific real incident or case with named people, a place, dates and a chain of events with a turn."""
+TREND_AVOID = """DO NOT pick: elections, party politics, statements of politicians, religious disputes or riots, sports scores, cricket, film / TV / OTT releases, celebrity gossip, stock prices, weather, anything about a living private person's private life, anything that glorifies violence."""
 
 
 def trending_headlines(limit=70, more=False):
@@ -882,9 +886,7 @@ def pick_topic_any(done):
     r = pick_story_topic(done)
     if r:
         return r
-    a, b = random.choice(STORY_SEED)   # a video is always made
-    log(f"no new topic found, a documented story from the built-in list is used: {a}")
-    return "story", a, b
+    raise RuntimeError("Abhi koi trending topic nahi mila jisse bharosemand sources (news agencies / Wikipedia) jude hon, ya Gemini ki limit lag gayi. Bot agle schedule par dobara koshish karega.")
 
 
 SRC_PARAS = {}   # "1.2" -> {"title","url","text"}
@@ -965,7 +967,7 @@ def _page_paragraphs(h, max_n=10):
     return paras
 
 
-def free_trusted_sources(topic_en, max_pages=16):
+def free_trusted_sources(topic_en, max_pages=8):
     """Source pages WITHOUT Gemini (works when its quota is used up): the Wikipedia article of the story (all its paragraphs) and the trusted pages that article cites
     (BBC, Britannica, universities, governments, journals...). Real text only, copied from the page."""
     added = 0
@@ -1031,128 +1033,12 @@ def free_trusted_sources(topic_en, max_pages=16):
     return added
 
 
-def paper_sources(topic, limit=5):
-    """Real research papers (OpenAlex, free): their abstracts become source passages."""
-    r = requests.get("https://api.openalex.org/works", headers=WIKI_UA, timeout=25, params={"search": topic[:150], "per-page": 15, "filter": "has_abstract:true"})
-    words = {w for w in re.findall(r"[a-z]{4,}", topic.lower())}
-    added = 0
-    for w in r.json().get("results", []):
-        inv = w.get("abstract_inverted_index") or {}
-        text = " ".join(t for _i, t in sorted((i, t) for t, ii in inv.items() for i in ii))
-        title = _strip_html(w.get("display_name") or "")
-        hit = sum(x in (title + " " + text).lower() for x in words)
-        url = w.get("doi") or w.get("id") or ""
-        if not url or len(text.split()) < 40 or hit < max(2, int(len(words) * 0.6 + 0.5)):
-            continue   # not about this case
-        k = len(SRC_LIST) + 1
-        title = f"{title[:70]} ({w.get('publication_year')})"
-        SRC_LIST.append({"title": title, "url": url})
-        SRC_PARAS[f"{k}.1"] = {"title": title, "url": url, "text": trim_words(text, 150)}
-        added += 1
-        if added >= limit:
-            break
-    return added
-
-
-def book_sources(topic, limit=4):
-    """Books about the case (Google Books, free): their descriptions become source passages."""
-    r = requests.get("https://www.googleapis.com/books/v1/volumes", timeout=25, params={"q": topic[:120], "maxResults": 15})
-    words = set(re.findall(r"[a-z]{4,}", topic.lower()))
-    added = 0
-    for it in r.json().get("items", []):
-        v = it.get("volumeInfo") or {}
-        text, title, url = _strip_html(v.get("description") or ""), v.get("title") or "", v.get("infoLink") or ""
-        if not url or len(text.split()) < 40 or sum(w in (title + " " + text).lower() for w in words) < max(2, int(len(words) * 0.6 + 0.5)):
-            continue
-        k = len(SRC_LIST) + 1
-        title = f"Book: {title[:60]} - {', '.join(v.get('authors') or [])[:40]}"
-        SRC_LIST.append({"title": title, "url": url})
-        SRC_PARAS[f"{k}.1"] = {"title": title, "url": url, "text": trim_words(text, 150)}
-        added += 1
-        if added >= limit:
-            break
-    return added
-
-
-VIDEO_SRC = []   # YouTube podcasts / interviews that were listened to
-
-
-def youtube_search(query, limit):
-    """[(url, title)] of YouTube talks between 5 and 45 minutes (no API key needed)."""
-    r = requests.get("https://www.youtube.com/results", params={"search_query": query}, timeout=25,
-                     headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en", "Cookie": "CONSENT=YES+1"})
-    m = re.search(r"var ytInitialData = (\{.*?\});</script>", r.text, re.S)
-    if not m:
-        return []
-    found, stack = [], [json.loads(m.group(1))]
-    while stack:
-        x = stack.pop()
-        if isinstance(x, list):
-            stack.extend(reversed(x))
-        elif isinstance(x, dict):
-            v = x.get("videoRenderer")
-            if v:
-                p = [int(n) for n in re.findall(r"\d+", (v.get("lengthText") or {}).get("simpleText") or "")]
-                sec = sum(n * 60 ** i for i, n in enumerate(reversed(p)))
-                if 300 <= sec <= 2700 and v.get("videoId"):
-                    title = "".join(t.get("text", "") for t in (v.get("title") or {}).get("runs", []))
-                    found.append(("https://www.youtube.com/watch?v=" + v["videoId"], title))
-            else:
-                stack.extend(reversed(list(x.values())))
-    return found[:limit]
-
-
-def podcast_research(topic):
-    """Gemini listens to YouTube podcasts / interviews about the topic. What they say are LEADS / claims, not proven facts."""
-    VIDEO_SRC.clear()
-    want = int(os.environ.get("YT_VIDEOS") or "3")
-    if want <= 0 or not GEMINI_KEY or TEST_SEC:
-        return ""
-    seen, cands = set(), []
-    for q in (f"{topic} podcast", f"{topic} interview documentary"):
-        for url, title in youtube_search(q, 8):
-            if url not in seen:
-                seen.add(url)
-                cands.append((url, title))
-    log(f"podcast research: {len(cands)} videos found")
-    notes = []
-    for url, title in cands[:want * 2]:
-        if len(notes) >= want:
-            break
-        prompt = (f"Topic: {topic}\nIf this video is NOT about exactly this case, answer only NO. Otherwise write up to 15 short English bullet points of what is said about it: "
-                  "names, places, dates, order of events, human details, which reports / books / records are mentioned, and doubts raised. "
-                  "Mark opinions and unproven claims as 'claim'. Use your own words.")
-        body = {"contents": [{"parts": [{"file_data": {"file_uri": url}}, {"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2, "mediaResolution": "MEDIA_RESOLUTION_LOW"}}
-        try:
-            r = requests.post(f"{GBASE}/models/{gemini_models()[0]}:generateContent", headers={"x-goog-api-key": gkey()}, json=body, timeout=400)
-            if r.status_code == 429:
-                log("podcast research: Gemini limit reached, the other sources are used")
-                break
-            text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
-        except Exception as e:  # noqa
-            log("  video could not be read:", type(e).__name__)
-            continue
-        if text and not text.upper().startswith("NO"):
-            notes.append(f"From the video '{title[:80]}':\n{text[:4000]}")
-            VIDEO_SRC.append({"title": title[:90], "url": url})
-            log(f"  listened: {title[:70]}")
-    if not notes:
-        return ""
-    return ("\n\nPODCAST / INTERVIEW LEADS (not proof: state as fact only what a written source also says; otherwise say it as a claim, "
-            "for example 'एक इंटरव्यू में दावा किया गया'; never copy their wording or storytelling):\n" + "\n".join(notes))
-
-
-def source_sites():
-    return {_dom(x["url"]) for x in SRC_LIST if x.get("url")}
-
-
-def collect_sources(max_src=28, topic=""):
+def collect_sources(max_src=14, topic=""):
     """Open the pages the web-search research was grounded on and keep their REAL paragraphs for on-screen source captions."""
     import html as _html
     SRC_PARAS.clear()
     SRC_LIST.clear()
-    for g in GROUND_SRC[:80]:
+    for g in GROUND_SRC[:20]:
         if len(SRC_LIST) >= max_src:
             break
         try:
@@ -1168,12 +1054,10 @@ def collect_sources(max_src=28, topic=""):
                 nw = len(t.split())
                 if 25 <= nw <= 150 and sum(c.isascii() and c.isalpha() for c in t) > 0.7 * len(t) and "cookie" not in t.lower() and "subscribe" not in t.lower() and "javascript" not in t.lower():
                     paras.append(trim_words(t, 60))
-                if len(paras) >= 14:
+                if len(paras) >= 10:
                     break
             if not paras:
                 continue
-            if r.url in {x["url"] for x in SRC_LIST} or sum(_dom(x["url"]) == _dom(r.url) for x in SRC_LIST) >= 3:
-                continue   # many different sites, not one site again and again
             k = len(SRC_LIST) + 1
             SRC_LIST.append({"title": title, "url": r.url})
             for j, t in enumerate(paras, 1):
@@ -1186,23 +1070,12 @@ def collect_sources(max_src=28, topic=""):
             log(f"  Wikipedia fallback added {n_} source articles")
         except Exception as e:  # noqa
             log("  wiki fallback failed:", type(e).__name__, str(e)[:80])
-    if (len(SRC_PARAS) < 80 or len(source_sites()) < 8) and topic:  # go deeper: Wikipedia and the trusted pages it cites
+    if len(SRC_PARAS) < 24 and topic and TRUSTED_ONLY:  # too few real paragraphs (Gemini limit?): the free Wikipedia + cited trusted pages
         try:
             n2 = free_trusted_sources(topic)
             log(f"  free trusted sources added {n2} pages (Wikipedia and the trusted pages it cites)")
         except Exception as e:  # noqa
             log("  free trusted sources failed:", type(e).__name__, str(e)[:80])
-    if topic:
-        try:
-            log(f"  research papers added: {paper_sources(topic)}")
-        except Exception as e:  # noqa
-            log("  paper search failed:", type(e).__name__, str(e)[:80])
-    if topic:
-        try:
-            log(f"  books added: {book_sources(topic)}")
-        except Exception as e:  # noqa
-            log("  book search failed:", type(e).__name__, str(e)[:80])
-    log(f"different sites: {len(source_sites())}")
     log(f"real sources collected: {len(SRC_LIST)} pages, {len(SRC_PARAS)} paragraphs")
 
 
@@ -1213,10 +1086,6 @@ def research(topic):
         "the verified facts of this real story: who, where, exactly when, and what happened step by step according to official records, investigators or researchers",
         "the best reports from trusted organisations (universities, Britannica, Wikipedia, BBC, Reuters, AP, national newspapers, government and museum pages) - what each one reports",
         "exact names, dates, places, numbers, quoted findings, what investigators concluded and which parts are still debated or unexplained",
-        "primary records: court judgments, police or inquiry-commission reports, government documents, with case numbers and dates",
-        "academic papers, journal studies and books about it: author, institution, year, method and what each one found",
-        "newspaper reports from the time it happened and later follow-ups: paper name, date and what was reported",
-        "the background of the main people, and the other side: critics, doubters, expert or scientific explanations",
     ]
     texts, titles_all = [], []
     for ang in angles:
@@ -1231,69 +1100,67 @@ def research(topic):
     return "\n".join(texts), titles_all[:8]
 
 
-def passages_block(limit=240):
+def passages_block(limit=70):
     """The real article passages the story must be built from (numbered, so a scene can name the passage it is based on)."""
     if not SRC_PARAS:
         return ""
     out = ["REAL ARTICLE PASSAGES (the story MUST be built from these; [id] is used in the scene field \"src\"):"]
-    order = sorted(SRC_PARAS.items(), key=lambda kv: (int(str(kv[0]).split(".")[1]), int(str(kv[0]).split(".")[0])))
-    for k, v in order[:limit]:
+    for k, v in list(SRC_PARAS.items())[:limit]:
         out.append(f'[{k}] ({v["title"][:55]}) {v["text"]}')
     return "\n".join(out)
 
 
 STORY_VOICE = """
-=== THE STORYTELLING CRAFT OF THIS CHANNEL (a close study of the owner's favourite video: learn HOW it keeps people watching, then do the same with THIS story, in your own words; never copy its sentences) ===
+=== THE STORYTELLING VOICE OF THIS CHANNEL (learned from the owner's favourite video: study the STYLE, then write in your own words) ===
+It sounds like a smart friend telling a shocking TRUE story in a Hindi-English mix, face to face: fast, direct, a little informal, full of real dates, names and numbers. Never like a news reader or a textbook.
+SENTENCES: short and spoken. Mostly 6-14 words, sometimes a longer flowing line with "और", "लेकिन", "क्योंकि". One idea per line. Normal spoken rhythm, no bookish sentences.
+WORDS: everyday Hindi with the English words people really say, written in Devanagari (हाईजैक, प्लान, इन्वेस्टिगेशन, बैकग्राउंड, रिपोर्ट, सिस्टम, कंट्रोल, एक्चुअली). Never a hard Sanskrit word when a simple one exists.
+  Explain every new term, place, organisation or rule in one easy line the first time it appears ("देखिए, ये सिस्टम ऐसे काम करता है...").
+OPENING (cold open): the first 3-5 lines drop the viewer INSIDE the most intense real moment of the story (what someone did, saw or heard, with sharp physical detail),
+  then ONE line that makes clear this is real and not a film, then a short promise of the bigger twist. After that go BACK to the beginning of the story and tell it in order.
+  The cold open is built from the strongest moment of THIS story, in fresh words. No greeting, no channel name, no "आज हम बात करेंगे".
+TIMELINE: after the cold open, tell the story step by step with exact years, months, dates and clock times, names and places. Give the background first (who the person was, where from, what the setting was), then the turning points, then the climax.
+  Add short context lines that connect cause and effect ("इसकी वजह ये थी कि...", "और यहीं से दिक्कत शुरू होती है").
+TALKING TO THE VIEWER: now and then speak directly to the viewer in the middle of the story (a short remark that points at something important to remember, a short "think about it" line, a short remark on how strange the coincidence is).
+  Use this only a few times in the whole video, each time in different words.
+CLIMAX: slow down. Minute by minute (real times if the sources give them). Short lines. Keep the most important moment in the present tense. Show who did what, what each person decided, what went right or wrong.
+WHAT DOES IT MEAN: after the climax, one or two lines on the system, rule or mistake behind it, in simple words, so the viewer understands WHY it happened.
+NUMBERS: exact name, place, date, number, then, if it helps, one line that makes it feel real.
+SOURCES AND TRUTH: now and then say who reported or confirmed a fact (the police, a court, a named newspaper, an official report, a named witness). A claim, a doubt or a legend is clearly said to be a claim, and what the officials or science say is added.
+  Never invent dialogue, thoughts, names or facts. If a detail is not in the sources, leave it out.
+ENDING: tell where things stand NOW (the latest real status: what happened to the people, what is still being investigated), and finish on ONE strong line that fits THIS story (a fact, a lesson, an open question). Never a summary of the whole video.
+Never read out any sponsor, link or advertisement.
 
-VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Direct, a little informal. Sentences FLOW: mostly 14-24 words, joined the way people talk ("और", "तो", "लेकिन", "क्योंकि", "जिसके बाद", "यानी कि"), so that each line pulls the next one. NEVER a chain of short chopped sentences; a very short punch line is allowed at most 2-3 times in the whole video. Every new term is explained in the same breath. Never news-reader, never textbook.
-EVERY scene must add something that happens or is discovered: who did what, when, where, and why it matters. No filler, no vague lines like "the mystery deepens", no repeating a fact already told.
-
-THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from the real facts of THIS story):
- A. THE HOOK (first 30-40 seconds, no greeting): ONE big stark claim line about the case ("the case that shook not only India but the world" type), then 2-3 FLASH TEASERS: sharp, physical, unexplained single moments taken from LATER in the story (what a body did, a sound, how a witness's hands and feet went cold, who had to travel to a small village), then ONE unanswered question that sounds impossible. Nothing is explained. These teasers are promises: each of them MUST come back later, at its own place, told in full.
- B. THE BACKGROUND THAT MAKES YOU CARE (about 10-15% of the video): exact place, district, year, family; then the hard facts of the person's early life one after the other, each with a date or place (a parent lost at a young age, being left with relatives, married young, a husband working far away, long loneliness). Tell it plainly, no melodrama. Let one small happiness appear (a child, a friend) so the viewer relaxes... and then turn with one line: "at the very same time something happened that changed the life for ever" and, in the same breath, say what it will cost or who will have to come because of it (a FORESHADOWING line: nobody dreamed that later ...).
- C. THE FIRST STRANGE EVENT, told through the senses: exactly where she/he was, what the body did, what was heard (sounds), what the eyes did, how long it lasted, who watched and how they reacted (nobody dared to go near, hands and feet went cold, children taken inside). Then the person comes back normal and remembers nothing. Everyone says it was a one-off... and the next line is a short blow: "everybody was wrong, this was only the beginning".
- D. REPEAT AND ESCALATE: the same thing happens again, "exactly the same as last time", but now a new witness sees it, then it happens more often; show normal life between the attacks (laughing, cooking, feeding the child) and the sudden break in the middle of an ordinary act; show the family trying everything (healers, rituals) and slowly getting used to a life that is not normal. Each repetition adds ONE new detail or ONE new witness.
- E. THE COUNTDOWN: a prediction, a deadline or a ticking date with an exact calendar date. Then: two quiet days (false calm) -> the day comes -> the precautions people take (avoid stairs, water, fire) -> by evening they relax ("half the day is gone, maybe it will not come true") -> and then it happens. The false relief just before the hit is the most important beat of the video.
- F. THE EVENT AND THE PROOF: the crowd, who checked what (breath, pulse), the expert who declared it, the rituals already started (bathing, dressing, wood being collected) and then a SMALL HUMAN DETAIL during the ritual that breaks everything (someone combing the hair, a hand that moves). Slow down here, present tense for the 4-6 key lines. When the sources give two versions of a number (5 minutes or 45 minutes) say BOTH and say which one the paper documents.
- G. THE TWIST OF IDENTITY: after that, the person is not the same: new clothes, new habits, does not recognise the husband / parents / child, says a different name and place and asks for people nobody knows. The family first gives the sensible explanation (shock, mental balance) -> weeks and months pass (say how many) -> evidence quietly piles up (letters from a person who cannot write, a story spreading to nearby villages).
- H. THE ARRIVAL AND THE TEST: an outsider comes on an exact date. The first meeting is the emotional peak (she runs and hugs him, he does not know her). Then the TEST: question after question, EACH answered correctly (names, objects, places, details), in ESCALATING difficulty ("six out of six", "seventeen faces in all"), and the hardest one comes LAST (the final photograph) where the person breaks down and reveals the buried secret (who did what, when). Then the line of the one person who can confirm it. Then the village's one big question on every face, "who is this person?" - and only NOW you go back and tell the other side of the story (the flashback), with its own dates (and do the date arithmetic out loud: "exactly two months later").
- I. THE INSTITUTIONS ARRIVE: how the news reached the experts (a newspaper report on an exact date), who they are (name, university, post, how many cases they had studied in how many years), what they did (towns visited, old papers collected, photographs re-tested, number of people interviewed, letters studied), the exact years of the investigation, where it was published and what they concluded, then more researchers with their own angle, and the last follow-up with the final fate of the person. Numbers everywhere.
- J. THE OTHER SIDE (when the sources have one: science, police, doubters): turn the viewer's attention with ONE line ("now listen carefully to what comes next"), name the trick that made the story so convincing, explain the doubters' two or three tests in plain words, APPLY them to this case as a checklist ("five out of five match") and then say the question the viewer is surely asking ("fine, but how did she know ...?") and answer it with a NEW fact that is itself a small twist. The critical part must never turn into a lecture: every point is a new question or a new reveal.
-Adapt the letters to the kind of story (crime, accident, disaster, scam, discovery, a person's life): keep the order cold-hook -> care -> first event -> escalation -> countdown -> event -> twist -> proof -> institutions -> other side. Do not invent a supernatural element, a countdown or a test that the sources do not have; use only what is really there and make the most of it.
-
-LINE-LEVEL HABITS TO COPY:
- - FORESHADOW WITH A COST: "nobody ever thought that later ... would have to come to this village" - say what will happen later, not how.
- - REACTION LINES: after every strange or shocking act, one line on how the witnesses reacted (what they did with their bodies).
- - THE ANSWER IS KEPT BACK: the viewer is made to ask the question first; the cause or name comes a few lines later or in the next scene.
- - TIME STITCHES: always say how much time passed ("a week later", "exactly two months after", "three months went by like this") and give exact dates for the key days.
- - NUMBERS AS PROOF: "X out of Y", the count of people, photos, years, cases, pages. Say them plainly.
- - QUOTE THE PAPER: now and then say where a fact is written (a named university, report, journal, newspaper) and that the viewer can check it; say it as one short natural line, not a source list.
- - ANTICIPATE THE VIEWER: 2-3 times in the video say what the viewer is surely thinking right now ("here your question will be ...") and then answer it later with something new.
- - SMALL ODD HUMAN DETAILS: a changed way of wearing clothes, asking for people by name, a handwriting that changed. They give goosebumps; use only the ones the sources report.
- - RE-HOOK AT EVERY ACT: the last line before each big part hangs on something unfinished ("but this was only the start", "the real problem began on ..."), each time in different words.
- - Never invent dialogue, thoughts, names or facts; quote a spoken line only when the sources give it. If a detail is not in the sources, leave it out.
- - Never read out any sponsor, link or advertisement. Say where things stand NOW at the end and end as told in THE ENDING below, never a recap of the whole video.
-
-PACE: a new fact, person, date or small twist at least every 5-6 lines; a bigger turn about every 45-60 seconds; the first strange event within the first quarter of the video; the climax is told slowest, the explanations quickest.
-
-SPOKEN CONNECTORS (this is how the story flows, use them naturally, not in every line): "अब...", "तो...", "होता क्या है कि", "यानी कि", "लेकिन सेम टाइम पे", "और यहीं से", "देखिए".
-THE ENDING: after the other side, give 3-4 lines of honest personal-sounding analysis (what the evidence really supports) and one practical lesson for the viewer. No thank you.
+=== STORY BLUEPRINT (the order that keeps viewers watching; copied from the owner's favourite video: follow this ORDER, with your own story and words) ===
+1. COLD OPEN (3-5 lines): the most intense real moment, physical detail, no explanation yet.
+2. STAKES + PROOF (1-3 lines): why this matters, that it is real and checkable, and one hint of the twist that is still coming.
+3. GO BACK TO THE START: who the main person is, where from, family / background, the year. Simple facts, each with a date or place.
+4. THE SLOW CHANGE: step by step, year by year, what pushed the person (or the situation) towards the event. Every 3-4 lines one new fact, one small surprise or one "this is where it goes wrong" line.
+5. OPEN LOOPS: while telling the background, plant 2-3 teasers about people, objects or facts that will matter later ("this person will matter soon", "remember this detail"), each in different words, and PAY EACH ONE OFF later in the story.
+6. THE SYSTEM / THE MISTAKE: explain, in simple words, the rule, the gap or the wrong decision that made the event possible. Name who missed it.
+7. THE PLAN AND THE NEAR MISS: show the preparation in concrete detail, then one earlier moment when it almost happened or was stopped by a small human thing. This lets the tension rise a second time.
+8. THE DAY: a clock-time timeline of the day (times, places, who was where), each line one step closer. Slow down.
+9. THE CLIMAX: minute by minute, the key decisions of each person, small acts that changed the result (who did what, the exact tool, word or move). Present tense for the 4-6 most important lines.
+10. THE AFTERMATH: how it ended for each main person, official actions, what the investigators found, what is still unknown.
+11. THE LAST LINE: where things stand today and one strong closing line (see VARIETY).
+If the story is not a crime or an accident (a mystery, a disaster, a scam, a discovery, a person's life), keep the same order and adapt the labels: cold open -> background -> slow change -> open loops -> the key mistake / secret -> the day -> the climax -> aftermath.
+RETENTION RULES: never more than 6-7 lines without a new fact, a new person, a new date or a small twist; never start two lines in a row with the same word; keep the biggest reveal for its own short line; every few scenes make the viewer wait for something promised earlier.
 
 === VARIETY (very important) ===
-Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video; copy only the CRAFT above.
+Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video.
 BANNED PHRASES (never write these or close variants): "यह कोई मूवी की कहानी नहीं है", "आप किस्मत देखिए", "ये इंपॉर्टेंट पार्ट है इसको याद रखिएगा", "आगे जानेंगे", "लेकिन असली राज़ अभी बाक़ी है",
-"आपको क्या लगता है? कमेंट में बताइए", "थैंक यू", "तो टॉपिक पे वापस आते हैं", "सबके लिंक डिस्क्रिप्शन में हैं", "कुछ भी मैं अपने मन से नहीं बोल रहा".
+"आपको क्या लगता है? कमेंट में बताइए", "थैंक यू", "तो टॉपिक पे वापस आते हैं", "अब देखिए", "सबके लिंक डिस्क्रिप्शन में हैं", "कुछ भी मैं अपने मन से नहीं बोल रहा".
 Use your own new words each time for the hook, for the middle remarks and for the ending.
 """
 
 
 SCRIPT_RULES = """RULES FOR THE SCRIPT
-- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Flowing connected sentences (no chopped one-liners). One moment of the story per scene, told in the order it happened.
+- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is THE HOOK (A in the skeleton below): 35-50 words = ONE stark claim line about the case + 2-3 flash teasers (sharp physical moments from LATER in the story, unexplained) + ONE unanswered impossible-sounding question. It does NOT reveal how it ends; every teaser is told in full later in the video. Fresh words, no stock phrase.
-- Scene 2 goes back to the beginning of the story (who, where, when) and starts the background (B), then follow the skeleton below.
-- At the end of every big act add ONE short re-hook line (something unfinished, true to what follows), each in new words for THIS story, never a stock phrase.
-- NO recap of the story (the short honest conclusion of THE ENDING is wanted), NO call to subscribe/like/comment, no "thank you". Follow the ending habit in the craft section below.
+- Scene 1 is a SUSPENSE HOOK: 25-30 words, built on the most striking REAL moment of the story (a person, a place, a year), does NOT reveal how it ends; follow the OPENING (cold open) rule below, in fresh words.
+- Scene 2 goes back to the beginning of the story (who, where, when) and starts the timeline.
+- Around the middle of the video add ONE short re-hook line that is true to what follows, written in new words for THIS story (never a stock phrase).
+- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the ENDING rule below.
 - Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
 - Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
 - Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
@@ -1317,8 +1184,6 @@ MOOD_NAMES = ["mystery", "epic", "wonder", "calm", "tense", "life", "space"]
 
 
 HOOK_FORMS = [
-    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story (sharp physical moments or sounds), then one impossible-sounding question - exactly the hook of the owner's favourite video",
-    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story, then one impossible-sounding question - exactly the hook of the owner's favourite video",
     "a cold open inside the most violent / tense real moment (sharp physical detail), then one line saying it is real, then go back to the start",
     "a cold open made of a single real sound, object or sentence said at the key moment, then a short pause line, then go back to the start",
     "start with the final consequence in one stark line (who is dead / jailed / missing today), then ask how it ever came to that, then go back to the start",
@@ -1343,29 +1208,11 @@ _VARIETY = {}
 
 
 def variety_note():
-    """The same flow in every video; only the wording is new each time."""
-    return ("\nFLOW LOCK: every video uses the SAME flow: the skeleton A to J of the craft section, in that order (cold hook, background, first event, escalation, "
-            "turning date, main event, twist, proof, how it came out, the other side, honest conclusion). Only the words are new.\n")
-
-
-def story_plan(topic, facts):
-    """Step 1 of writing: the real facts are put on the beats of the fixed flow, so the script cannot drift into a list of facts."""
-    prompt = f"""You plan a Hindi true-story video BEFORE it is written. TOPIC: {topic}
-Put the REAL facts below on these beats. Use only these facts. A beat without facts gets an empty string.
-A hook: the biggest claim, 2-3 later moments to tease, one open question. B background: who, where, when, early life. C first event. D escalation.
-E turning date / countdown. F main event. G twist. H proof / confrontation and the flashback. I police / experts / reports with dates and numbers.
-J the other side, then the honest conclusion and one practical lesson.
-FACTS:
-{str(facts)[:90000]}
-Return ONLY JSON: {{"A": "", "B": "", "C": "", "D": "", "E": "", "F": "", "G": "", "H": "", "I": "", "J": ""}}"""
-    try:
-        out = gemini_json(prompt, 0.2)
-        lines = [f"{k}: {out[k]}" for k in "ABCDEFGHIJ" if str(out.get(k) or "").strip()]
-        if lines:
-            return "STORY PLAN (tell the beats in this order):\n" + "\n".join(lines)[:3500] + "\n\n"
-    except Exception as e:  # noqa
-        log("story plan failed, writing without it:", str(e)[:100])
-    return ""
+    """One random hook / middle / ending form for THIS video (the same for all its parts), so no two videos open, turn or close the same way."""
+    if not _VARIETY:
+        _VARIETY.update(h=random.choice(HOOK_FORMS), m=random.sample(MID_FORMS, 2), e=random.choice(END_FORMS))
+    return ("\nTHIS VIDEO'S FORMS (use these, in fresh words, no stock phrases): OPENING = " + _VARIETY["h"] + ". "
+            "MIDDLE = once or twice, at different places: " + "; ".join(_VARIETY["m"]) + ". ENDING = " + _VARIETY["e"] + ".\n")
 
 
 def build_script_prompt(topic, cat, style, target_sec, facts, words):
@@ -1380,7 +1227,7 @@ TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), 
 ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact).
 
 VERIFIED FACTS AND ARTICLE PASSAGES TO USE (may be empty):
-{facts[:90000]}
+{facts[:16000]}
 
 Return ONLY JSON in exactly this shape:
 {{
@@ -1538,16 +1385,10 @@ def write_script_long(topic, cat, style, target_sec, facts, wpm):
     words = int(part_sec / 60 * wpm)
     scenes, first, told = [], None, []
     for i in range(1, k + 1):
-        letters = "ABCDEFGHIJ"
-        bnd = [int(round(len(letters) * j / k)) for j in range(k + 1)]
-        cover = letters[bnd[i - 1]:bnd[i]] or letters[min(bnd[i - 1], len(letters) - 1):][:1]
-        arc = (f"\nTHIS PART COVERS parts {', '.join(cover)} of THE SKELETON OF THE FAVOURITE VIDEO (use the matching beats of THIS story, in that order; if the sources do not have a beat, skip it, never invent it). "
-               + ("It opens with the hook (A). " if i == 1 else "No hook; the first line continues the last beat of the story so far. ")
-               + "Keep the same voice and the same open-loop promises through all parts: every teaser of the hook must be paid off in the part where it belongs.")
         note = (f"\nLONG VIDEO: this is PART {i} of {k} of ONE continuous video (the parts are joined, the viewer must not notice a seam). "
                 + ("Start with the hook." if i == 1 else "Do NOT write a hook, greeting or intro: continue exactly where the story stopped. ")
                 + (" Do NOT conclude or recap yet: end this part on the next unresolved moment." if i < k else " This is the LAST part: bring the story to its strongest documented ending.")
-                + (("\nSTORY SO FAR (already told, never repeat any of it): " + " ".join(told[-8:])) if told else "") + arc)
+                + (("\nSTORY SO FAR (already told, never repeat any of it): " + " ".join(told[-8:])) if told else ""))
         part = None
         for attempt in (1, 2):
             try:
@@ -1576,7 +1417,7 @@ def expand_script(script, target_words, facts=""):
               f"LENGTHEN it to AT LEAST {target_words} words: add more scenes and more detail of the story, in the real order, mostly BEFORE the last scene; "
               "use ONLY facts from the source passages below (never invent names, dates, quotes or events); keep the hook and the strong ending; "
               "keep every existing field and the exact JSON shape (each scene 15-32 spoken words, text_hi parts of the shots must add up to narration_hi). Return ONLY the full JSON.\n"
-              + (f"SOURCE PASSAGES:\n{str(facts)[:60000]}\n" if facts else "")
+              + (f"SOURCE PASSAGES:\n{str(facts)[:9000]}\n" if facts else "")
               + "SCRIPT:\n" + json.dumps(script, ensure_ascii=False))
     return validate_script(gemini_json(prompt, 0.5))
 
@@ -1599,7 +1440,6 @@ def ensure_length(script, target_words, facts=""):
 
 
 def write_script(topic, cat, style, target_sec, facts, wpm):
-    facts = story_plan(topic, facts) + (facts or "")
     if target_sec > LONG_SCRIPT_SEC:
         return write_script_long(topic, cat, style, target_sec, facts, wpm)
     words = int(target_sec / 60 * wpm)
@@ -1621,8 +1461,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful suspense hook (35-50 words) that does not reveal the answer.
-- Keep the order of the scenes, the story flow, the spoken connectors (अब, तो, होता क्या है कि) and the re-hook lines: do not turn the story into formal or news language.
+- Keep scene 1 a truthful suspense hook (25-30 words) that does not reveal the answer.
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -1644,7 +1483,7 @@ def rescale_script(script, target_words):
     cur = word_count(script)
     prompt = (f"Rewrite this Hindi true-story script so total narration is about {target_words} words "
               f"(now {cur}). {'Trim less important details' if target_words < cur else 'Add more real detail from the sources, never invent facts'}. "
-              "Keep the hook, the order of the story beats, the spoken storyteller style, rules, shots (text_hi parts must still add up to narration_hi) and the exact JSON shape (add or remove whole scenes if needed). Return ONLY JSON.\n"
+              "Keep the hook, structure, rules, shots (text_hi parts must still add up to narration_hi) and the exact JSON shape (add or remove whole scenes if needed). Return ONLY JSON.\n"
               + json.dumps(script, ensure_ascii=False))
     return validate_script(gemini_json(prompt, 0.4))
 
@@ -1681,7 +1520,7 @@ def tts_gemini(text, out_path):
     if gap < GEMINI_TTS_GAP:
         time.sleep(GEMINI_TTS_GAP - gap)
     style = VOICE_STYLE
-    prompt = f"{style}. Read it as ONE continuous, flowing documentary narration: carry the energy from each sentence straight into the next, only a brief breath at a full stop, no long or dramatic pauses. Read this Hindi script: {text}"
+    prompt = f"{style}. Natural pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
@@ -1736,36 +1575,6 @@ def tts_gemini(text, out_path):
     raise RuntimeError(f"Gemini TTS failed: {last}")
 
 
-MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.24")  # no silence inside the narration is longer than this (seconds)
-
-
-def tighten_pauses(path, max_pause=None):
-    """Cuts the middle out of every long silence of a spoken piece; the speech itself is not touched."""
-    np = _np()
-    keep_s = MAX_PAUSE if max_pause is None else max_pause
-    with wave.open(str(path), "rb") as w:
-        par = w.getparams()
-        a = np.frombuffer(w.readframes(par.nframes), np.int16)
-    hop = par.framerate // 100   # 10 ms
-    n = len(a) // hop
-    if n < 3:
-        return
-    rms = np.sqrt((a[:n * hop].astype(np.float32).reshape(n, hop) ** 2).mean(1))
-    quiet = rms < max(60.0, 0.02 * float(np.percentile(rms, 95)))
-    keep, i, max_n = np.ones(len(a), bool), 0, int(keep_s * 100)
-    while i < n:
-        j = i
-        while j < n and quiet[j] == quiet[i]:
-            j += 1
-        if quiet[i] and j - i > max_n:
-            lo = i + max_n // 2
-            keep[lo * hop:(lo + (j - i - max_n)) * hop] = False
-        i = j
-    with wave.open(str(path), "wb") as w:
-        w.setparams(par)
-        w.writeframes(a[keep].tobytes())
-
-
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
     No equaliser, compressor, echo or loudness change: the voice is exactly what the TTS gave. Only the speed is set:
@@ -1798,7 +1607,6 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 if abs(post_tempo - 1.0) > 0.005:
                     af += f",atempo={post_tempo:.4f}"
                 run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", af, "-c:a", "pcm_s16le", wav])
-                tighten_pauses(wav)
                 d = ffprobe_dur(wav)
                 if not (0.12 <= d / nwords <= 1.3):  # cut-off or garbled speech: asked again
                     raise RuntimeError(f"voice piece looks wrong ({d / nwords:.2f}s per word)")
@@ -4104,10 +3912,6 @@ def pipeline():
         log("ensure_sources failed:", str(e)[:100])
     if passages_block():
         facts = (facts or "") + "\n\n" + passages_block()
-    try:
-        facts = (facts or "") + podcast_research(topic_en)
-    except Exception as e:  # noqa
-        log("podcast research failed, continuing:", type(e).__name__, str(e)[:100])
     script = write_script(topic_en, cat, style, target, facts, wpm)
     scenes = script["scenes"]
     mood = script["mood"] or "wonder"
@@ -4237,16 +4041,13 @@ def pipeline():
     lines = [script["description_hi"], ""]
     if SRC_LIST:
         lines.append("📚 Sources:")
-        lines += [f"• {x['title'][:60]} — {x['url']}" for x in SRC_LIST[:18]]
+        lines += [f"• {x['title']} — {x['url']}" for x in SRC_LIST]
     elif sources:
         lines.append("📚 जानकारी के लिए खोज में देखे गए स्रोत: " + ", ".join(sources))
-    if VIDEO_SRC:
-        lines += ["🎧 Podcasts / interviews:"] + [f"• {x['title'][:60]} — {x['url']}" for x in VIDEO_SRC]
     if IMG_CREDITS:
         lines += ["🖼 Image credits (Wikimedia Commons / Wikipedia, open licences):"] + ["• " + c for c in IMG_CREDITS[:25]]
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
-    tail_ = "\n".join(lines[-3:])
-    meta = {"title": script["title_hi"], "description": "\n".join(lines[:-3])[:4750 - len(tail_)] + "\n" + tail_, "tags": script["tags"]}
+    meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
     note = []
@@ -4691,7 +4492,7 @@ import bisect
 import threading
 
 FX_ON = os.environ.get("EDIT_FX", "1") != "0"
-FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "40")    # most extra pictures (for splits, collages, circles...) one video may make
+FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "100")    # most extra pictures (for splits, collages, circles...) one video may make
 FX_NET = os.environ.get("FX_NET", "1") != "0"                  # maps: real places / satellite tiles from the internet (falls back to a drawn map)
 OW, OH = int(round(W / 0.84)), int(round(H / 0.84))           # size of one picture panel on the screen (the screen shows 84% of it)
 OX, OY = (OW - W) // 2, (OH - H) // 2                          # where the visible 1280x720 window sits inside the panel
@@ -5291,31 +5092,22 @@ def subject_mask(path, main=False):
         return _subject_mask(path, main)
 
 
+def mask_people(m):
+    """How many separate people (big blobs) the cut-out mask holds: the outline is only drawn for ONE person."""
+    try:
+        import cv2
+        np = _np()
+        a = (np.asarray(m.resize((320, 180), Image.BILINEAR), np.uint8) > 120).astype(np.uint8)
+        a = cv2.morphologyEx(a, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _c = cv2.connectedComponentsWithStats(a)
+        big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.045 * 320 * 180]
+        return len(big)
+    except Exception:  # noqa
+        return 1
+
+
 def mask_bbox(m, thr=120):
     return m.point(lambda v: 255 if v > thr else 0).getbbox()
-
-
-_SOLO = {}
-
-
-def solo_person(path):
-    """True only when Gemini sees exactly ONE person in the picture. Unsure / not available = False (no outline)."""
-    key = str(path)
-    if key not in _SOLO:
-        ok = False
-        try:
-            if GEMINI_KEY:
-                im = Image.open(path).convert("RGB")
-                im.thumbnail((640, 640))
-                buf = io.BytesIO()
-                im.save(buf, "JPEG", quality=80)
-                out, _t = gemini("How many people are in this picture? Count everyone, also partly visible and background people. Answer with the number only.",
-                                 temperature=0.0, image=base64.b64encode(buf.getvalue()).decode(), optional=True)
-                ok = out.strip().rstrip(".") == "1"
-        except Exception as e:  # noqa
-            log("person count unavailable, no outline:", str(e)[:80])
-        _SOLO[key] = ok
-    return _SOLO[key]
 
 
 def outline_glow(m, color=(255, 150, 40), width=3, glow=24, glow_a=190, behind=True):
@@ -5349,6 +5141,18 @@ def cutout_rgba(path, m):
 # =====================================================================================================================
 def C(x, y):
     return x + OX, y + OY
+
+
+def fx_img_for(ov, name, allow_same=True):
+    """The picture for a polaroid / circle / split panel: the generated one, else ANOTHER picture of the video (never the one that is already the background),
+    and only as the very last resort the background picture itself (None when allow_same is False)."""
+    a = ov["assets"].get(name)
+    if a and Path(a).exists():
+        return a
+    pool = [x for x in (ov.get("pool") or []) if x and str(x) != str(ov["img"])]
+    if pool:
+        return random.Random(ov["seed"] * 31 + sum(map(ord, name))).choice(pool)
+    return ov["img"] if allow_same else None
 
 
 def fx_panel(ov):
@@ -5466,13 +5270,15 @@ def prep_name_patti(ov):
     mask = subject_mask(ov["img"]) if p.get("cutout", True) else None
     glow = None
     gx, gy = 0, 0
-    if mask is not None and solo_person(ov["img"]):
+    if mask is not None and mask_people(mask) == 1:      # an outline only for a picture with ONE person
         full = outline_glow(mask, (255, 205, 70), 2, 30, 150)
         bb = full.getchannel("A").getbbox()
         if bb:
             bb = (max(0, bb[0] - 4), max(0, bb[1] - 4), min(OW, bb[2] + 4), min(OH, bb[3] + 4))
             glow, gx, gy = full.crop(bb), bb[0], bb[1]
-    mb = mask_bbox(mask) if mask is not None else None
+        mb = mask_bbox(mask)
+    else:
+        mb = None
     if mb:
         px = mb[0] + (mb[2] - mb[0]) * 0.74 - pat.width / 2
         py = mb[1] + (mb[3] - mb[1]) * 0.80 - pat.height / 2
@@ -5502,7 +5308,7 @@ def prep_relation_names(ov):
     cl = person_clusters(mask, len(names)) if mask is not None else []
     glow = None
     gx = gy = 0
-    if mask is not None and solo_person(ov["img"]):
+    if mask is not None and False:      # (the outline glow of several people looked bad: only the names are shown)
         full = outline_glow(mask, (255, 130, 40), 3, 22, 200)
         bb = full.getchannel("A").getbbox()
         if bb:
@@ -5616,10 +5422,22 @@ def prep_year_slider(ov):
 
 
 # ---------------------------------------------------------------- place_corner
+def place_sub(name, admin):
+    """The small line under a place name: the bigger areas only. Whatever repeats the name (or itself) is dropped: "INDIA" over "INDIA" shows no second line."""
+    norm = lambda s_: re.sub(r"[\W_]+", " ", str(s_).lower()).strip()
+    keep, seen = [], {norm(name)}
+    for part in str(admin or "").split(","):
+        n_ = norm(part)
+        if n_ and n_ not in seen:
+            seen.add(n_)
+            keep.append(part.strip())
+    return ", ".join(keep)
+
+
 def prep_place_corner(ov):
     p = ov["p"]
     name = str(p.get("name") or "").upper()
-    sub = ", ".join(x.strip() for x in str(p.get("admin") or "").upper().split(",") if x.strip() and x.strip() != name.strip())
+    sub = place_sub(p.get("name"), p.get("admin")).upper()
     big = txt(name, "tech", 78, (255, 255, 255), shadow=(2, 3, 6, 0.75), spacing=2)
     small = txt(sub, "tech", 27, (255, 255, 255), shadow=(1, 2, 4, 0.7), spacing=2) if sub else None
     fade = fade_sprite(int(0.62 * OW), int(0.42 * OH), "bl", 190, 1.0)
@@ -5737,7 +5555,7 @@ def prep_tick_cross(ov):
     d = 200
     circs = []
     for i, it in enumerate(items):
-        im = (ov["assets"].get(f"i{i}") or ov["img"])
+        im = fx_img_for(ov, f"i{i}")
         circs.append((circle_photo(im, d, (255, 255, 255), 3, poly=14), bool(it.get("ok")), it.get("label")))
     spacing = max(0.55, min(1.0, (ov["dur"] - 0.6) / max(1, len(circs))))
 
@@ -5765,7 +5583,7 @@ def prep_tick_cross(ov):
 # ---------------------------------------------------------------- new vs old
 def prep_new_old(ov):
     p = ov["p"]
-    old = ov["assets"].get("old") or ov["img"]
+    old = fx_img_for(ov, "old")
     np = _np()
     im = fx_load(old, OW, OH)
     g = ImageOps.grayscale(im)
@@ -5812,7 +5630,7 @@ def diag_mask(x_top, x_bot, w=OW, h=OH):
 
 
 def prep_split_ba(ov):
-    other = ov["assets"].get("other") or ov["img"]
+    other = fx_img_for(ov, "other")
     right = fx_load(other, OW, OH).convert("RGBA")
     xt, xb = OX + 0.575 * W, OX + 0.455 * W
 
@@ -5833,7 +5651,7 @@ def prep_split_ba(ov):
 def prep_split_compare(ov):
     its = (ov["p"].get("items") or [])[:3]
     n = max(2, len(its))
-    ims = [fx_load(ov["assets"].get(f"i{i}") or ov["img"], OW, OH) for i in range(n)]
+    ims = [fx_load(fx_img_for(ov, f"i{i}"), OW, OH) for i in range(n)]
     pats = [patti(str((its[i].get("label") if i < len(its) else "") or "").strip() or " ", size=22, role="pop_b", pad_x=18, pad_y=7, seed=ov["seed"] + i, grunge=False, max_w=int(W / n * 0.62)) for i in range(n)]
     cuts = [OX + W * (i / n) for i in range(n + 1)]
     sl = 0.07 * W
@@ -5891,7 +5709,7 @@ def splash_field(seed, w=OW, h=OH, cx=0.86, cy=0.5):
 
 
 def prep_past_green(ov):
-    past = fx_load(ov["assets"].get("past") or ov["img"], OW, OH)
+    past = fx_load(fx_img_for(ov, "past"), OW, OH)
     np = _np()
     fld = splash_field(ov["seed"])
     HALF = np.clip((np.mgrid[0:OH, 0:OW][1].astype(np.float32) / OW - 0.47) / 0.04, 0, 1)   # nothing left of the middle
@@ -6004,7 +5822,7 @@ def src_params(src, quote_text, extra=None):
     """The text of a source card from SRC_PARAS-like info: {"title","url","text"} and the evidence quote."""
     dom = src_domain(src.get("url") or "") or "source"
     body, q = body_window(src.get("text") or quote_text, quote_text)
-    p = {"label": dom, "url": src.get("url") or "", "title": clean_short(src.get("title"), 90), "body": body, "quote": q}
+    p = {"label": dom, "title": clean_short(src.get("title"), 90), "body": body, "quote": q}
     if extra:
         p.update(extra)
     return p
@@ -6206,8 +6024,8 @@ def build_source(style, p, seed):
         fb("b", 1.0, 0.32, 235, "b")
         mk = ("underline", (222, 30, 40), 2)
     else:  # card_tr: the small paper card in the top right corner (comes with a place name)
-        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 19, "fill": (20, 20, 20), "align": "right"},
-                 {"t": body, "role": "serif_r", "size": 17, "fill": (30, 30, 30), "mark": True, "gap": 4, "align": "right"}], 500, "right")
+        tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 13, "fill": (20, 20, 20), "align": "right"},
+                 {"t": body, "role": "serif_r", "size": 12, "fill": (30, 30, 30), "mark": True, "gap": 2, "align": "right"}], 400, "right")
         card, pad = paper_sprite(tb.w + 28, tb.h + 22, seed, amp=4)
         cx, cy = W - 18 - card.width + 2 * pad, 22
         st.append((card, cx - pad, cy - pad))
@@ -6236,6 +6054,17 @@ def prep_source(ov):
     if lift:
         b["y"] -= lift
         b["static"] = [(s_, x_, y_ - lift) for (s_, x_, y_) in b["static"]]
+    ceil_y = p.get("ceil_y")      # a place name stands in the lower left: the card is moved up so that its bottom is above the place name
+    if ceil_y and b["x"] < 0.45 * W:
+        bottom = max([b["y"] + b["tb"].h] + [y_ + s_.height - 14 for (s_, x_, y_) in b["static"]])
+        shift = bottom - float(ceil_y)
+        if shift > 0:
+            b["y"] -= shift
+            b["static"] = [(s_, x_, y_ - shift) for (s_, x_, y_) in b["static"]]
+            if b["y"] < 18:      # not enough room above: it goes to the top of the picture instead
+                top_shift = 18 - b["y"]
+                b["y"] += top_shift
+                b["static"] = [(s_, x_, y_ + top_shift) for (s_, x_, y_) in b["static"]]
     tb = b["tb"]
     rng = tb.find(p.get("quote"))
     mk_style, mk_col, mk_th = b["mark"]
@@ -6328,7 +6157,7 @@ def paper_page(label, title, body, quote, seed, img=None, filler=""):
 
 def prep_paper_full(ov):
     p = ov["p"]
-    pic = fx_load(ov["assets"]["real"], OW, OH) if ov["assets"].get("real") else None
+    pic = fx_panel(ov)
     pg, tb, (tx, ty) = paper_page(p.get("label") or "", p.get("title") or "", p.get("body") or "", p.get("quote") or "", ov["seed"], img=pic)
     rng = tb.find(p.get("quote"))
     cache = {}
@@ -6351,7 +6180,7 @@ def prep_paper_full(ov):
 
 def prep_page_flip(ov):
     p = ov["p"]
-    pic = fx_load(ov["assets"]["real"], OW, OH) if ov["assets"].get("real") else None
+    pic = fx_panel(ov)
     pa, tba, (xa, ya) = paper_page(p.get("label") or "", p.get("title") or "", p.get("body") or "", p.get("quote") or "", ov["seed"], img=None, filler=p.get("body"))
     q2 = p.get("quote2") or p.get("quote")
     pb, tbb, (xb, yb) = paper_page(p.get("label") or "", p.get("title2") or p.get("title") or "", p.get("body2") or p.get("body") or "", q2, ov["seed"] + 5, img=pic)
@@ -6445,7 +6274,7 @@ def prep_diary_book(ov):
 # ---------------------------------------------------------------- famous / notable person: portrait + small card
 def prep_famous_person(ov):
     p = ov["p"]
-    port = ov["assets"]["real"]
+    port = ov["assets"].get("portrait") or ov["img"]
     ph = polaroid(port, 150, 0.04, rot=-4, bw=False, ratio=1.15)
     paras = [{"t": f"SOURCE: {str(p.get('label') or '').upper()}", "role": "pop_b", "size": 11, "fill": (25, 25, 25)},
              {"t": p.get("title") or p.get("name") or "", "role": "pop_b", "size": 16, "fill": (25, 25, 25), "gap": 2, "mark": False},
@@ -7079,9 +6908,11 @@ def prep_attributes(ov):
     glow = None
     gx = gy = 0
     cut = None
+    if mask is not None and mask_people(mask) != 1:      # several people: no outline / cut-out, only the labels
+        mask = None
     if mask is not None:
-        full = outline_glow(mask, (255, 40, 40), 3, 26, 210) if solo_person(ov["img"]) else None
-        bb = full.getchannel("A").getbbox() if full else None
+        full = outline_glow(mask, (255, 40, 40), 3, 26, 210)
+        bb = full.getchannel("A").getbbox()
         if bb:
             glow, gx, gy = full.crop(bb), bb[0], bb[1]
         cb = mask_bbox(mask)
@@ -7223,7 +7054,7 @@ def prep_research_center(ov):
     """Research / investigation: the picture of the person in the middle of a wooden desk, evidence medallions below."""
     p = ov["p"]
     bg = fx_dim()
-    port = ov["assets"]["real"]
+    port = ov["assets"].get("portrait") or ov["img"]
     pol = polaroid(port, int(0.27 * W), 0.04, rot=0, bw=True, caption=str(p.get("caption") or "").upper(), cap_role="pop_b", cap_size=17, ratio=1.08)
     ev = (p.get("evidence") or [])[:3]
     meds = []
@@ -7290,12 +7121,12 @@ def prep_media_report(ov):
     """A media report: the newspaper on a table under a lamp (a real article, the evidence marked) or held up in two hands."""
     p = ov["p"]
     variant = p.get("variant") or "table"
-    pic = fx_load(ov["assets"]["real"]) if ov["assets"].get("real") else None
+    pic = fx_panel(ov)
     body = p.get("body") or ""
     head = p.get("headline") or p.get("title") or ""
     if variant == "hands":
         pw_, ph_ = int(0.5 * W), int(0.86 * H)
-        news, _ = paper_news(pw_, ph_, head, photo=pic, seed=ov["seed"], filler=p.get("filler") or body)
+        news, _ = paper_news(pw_, ph_, head, photo=ov["assets"].get("photo") and fx_load(ov["assets"]["photo"]) or pic, seed=ov["seed"], filler=p.get("filler") or body)
         bg = fx_dim(170)
         hands = ov["assets"].get("hands")
         shadow = Image.new("L", (pw_ + 60, ph_ + 60), 0)
@@ -7387,8 +7218,8 @@ def prep_table_reports(ov):
     p1, p2 = rot_spr(page(0, True), 2.5), rot_spr(page(7, False), -3)
     imgs = fx_pool_images(ov, 2)
     pols = [polaroid(imgs[0], int(0.16 * W), 0.04, rot=-8, ratio=0.72), polaroid(imgs[1], int(0.14 * W), 0.04, rot=6, ratio=0.72)]
-    port = ov["assets"].get("real")
-    pt = ImageOps.fit(fx_load(port or ov["img"]), (int(0.20 * W), int(0.27 * H)), Image.LANCZOS)
+    port = ov["assets"].get("portrait") or ov["img"]
+    pt = ImageOps.fit(fx_load(port), (int(0.20 * W), int(0.27 * H)), Image.LANCZOS)
     ptc = pt.convert("RGBA")
     ptc.putalpha(torn_mask(ptc.width, ptc.height, 0, 1, sides=""))
     nm = txt(str(p.get("name") or "").title(), "pop_b", 25, (255, 215, 20))
@@ -7408,7 +7239,7 @@ def prep_table_reports(ov):
                 s = scale_spr(pol, max(0.05, k))
                 out.append(It(s, *C((0.06 if i == 0 else 0.04) * W, (0.12 if i == 0 else 0.55) * H), 1.0))
         k3 = ease_out(prog(tl, 1.6, 2.2))
-        if k3 > 0 and port:
+        if k3 > 0:
             out.append(It(ptc, *C(lerp(W, 0.76 * W, k3), 0.68 * H - ptc.height * 0.3), 1.0))
             out.append(It(tag, *C(lerp(W, 0.80 * W, k3), 0.88 * H), 1.0))
         return out
@@ -7433,8 +7264,8 @@ def prep_char_reports(ov):
     tb = TB(paras, int(0.40 * W))
     card, pad = paper_sprite(tb.w + 60, tb.h + 50, ov["seed"], amp=8)
     card = rot_spr(card, -2)
-    port = ov["assets"].get("real")
-    pol = polaroid(port, int(0.24 * W), 0.04, rot=7, ratio=1.15) if port else None
+    port = ov["assets"].get("portrait") or ov["img"]
+    pol = polaroid(port, int(0.24 * W), 0.04, rot=7, ratio=1.15)
     rng = tb.find(p.get("quote") or "")
     page = fx_blank(OW, OH)
     pd_ = ImageDraw.Draw(page)
@@ -7470,13 +7301,11 @@ def prep_char_reports(ov):
         comp.alpha_composite(tb.sprite, (pad + 30, pad + 25))
         comp.alpha_composite(ov_, (pad + 30, pad + 25))
         out.append(It(comp, *C(lerp(-0.5 * W, 0.03 * W, k), 0.10 * H), 1.0))
-        if pol is not None:
-            out.append(It(pol, *C(lerp(W, 0.66 * W, k), 0.18 * H), 1.0))
+        out.append(It(pol, *C(lerp(W, 0.66 * W, k), 0.18 * H), 1.0))
         kf = ease_io(prog(tl, flip, flip + 0.7))
         if kf > 0:
             out.append(It(page, 0, int((1 - kf) * OH), 1.0))
-            if pol is not None:
-                out.append(It(scale_spr(pol, 0.6), *C(0.02 * W, 0.62 * H), kf))
+            out.append(It(scale_spr(pol, 0.6), *C(0.02 * W, 0.62 * H), kf))
         return out
     return fn
 
@@ -7503,8 +7332,8 @@ def prep_person_fact(ov):
     card = rot_spr(card, -1.5)
     rule = fx_blank(tb.w, 4)
     ImageDraw.Draw(rule).line([(0, 2), (tb.w, 2)], fill=(150, 40, 40, 255), width=2)
-    port = ov["assets"].get("real")
-    pol = polaroid(port, int(0.23 * W), 0.04, rot=8, ratio=1.15) if port else None
+    port = ov["assets"].get("portrait") or ov["img"]
+    pol = polaroid(port, int(0.23 * W), 0.04, rot=8, ratio=1.15)
     rng = tb.find(p.get("quote") or "")
     box = tb.phrase_box(p.get("circle") or "")
     cache = {}
@@ -7532,8 +7361,7 @@ def prep_person_fact(ov):
                 ed.arc([ox_ + x0 - 12, oy_ + y0 - 8, ox_ + x1 + 12, oy_ + y1 + 8], -90, -90 + 360 * pc, fill=(205, 28, 40, 255), width=3)
                 comp.alpha_composite(el)
         out.append(It(comp, *C(lerp(-0.5 * W, 0.07 * W, k), 0.12 * H), 1.0))
-        if pol is not None:
-            out.append(It(pol, *C(lerp(W, 0.64 * W, k), 0.14 * H), 1.0))
+        out.append(It(pol, *C(lerp(W, 0.64 * W, k), 0.14 * H), 1.0))
         return out
     return fn
 
@@ -7590,14 +7418,9 @@ def fx_custom_zones(p):
     z = set()
     d = p.get("design") or {}
     for e in d.get("elements") or []:
-        at = str(e.get("at") or "mc")
-        if at in ("tl", "tc", "tr"):
-            z.add("top")
-        if at in ("bl", "bc", "br"):
-            z.add("bottom")
-            z.add({"bl": "bl", "br": "br"}.get(at, "bottom"))
-        if at in ("ml", "mr", "mc"):
-            z.add("center" if at == "mc" else ("left" if at == "ml" else "right"))
+        z |= FX_ANCH_ZONES.get(str(e.get("at") or "mc"), {"center"})
+        if str(e.get("t")) in ("arrow", "line_label"):
+            z |= FX_ANCH_ZONES.get(str(e.get("to") or "mc"), set())
     if float(d.get("dim") or 0) >= 0.4:
         z.add("full")
     return z or {"center"}
@@ -7617,9 +7440,7 @@ def prep_custom(ov):
         spr = None
         extra = {}
         text = clean_short(str(e.get("text") or ""), 60)
-        img = ov["assets"].get(f"c{i}")
-        if t in ("polaroid", "circle") and not img:
-            continue
+        img = ov["assets"].get(f"c{i}") or ov["img"]
         if t == "patti" and text:
             spr = patti(text.upper(), size=int(26 + 40 * sz), seed=ov["seed"] + i, max_w=int(0.5 * W))
         elif t == "tag" and text:
@@ -7773,7 +7594,7 @@ FX_PREP = {
     "gather": prep_gather, "research_center": prep_research_center, "person_fact": prep_person_fact, "custom": prep_custom,
 }
 FX_ZONES = {
-    "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
+    "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"place"},
     "talk_bubbles": {"top"}, "question": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
     "past_green": {"right"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
     "table_reports": {"full"}, "char_reports": {"full"}, "map_travel": {"full"}, "multi_map": {"full"}, "enumerate": {"full"}, "many_images": {"full"},
@@ -8039,7 +7860,7 @@ def _fx_items(out):
     return []
 
 
-def fx_annotate(rows, seen_names, force=None, cover=False):
+def fx_annotate(rows, seen_names, force=None, cover=False, occupied=None):
     """One Gemini pass over all sentences (8 at a time): the situations of the catalogue that are present."""
     ann = {}
     ok = True
@@ -8047,7 +7868,8 @@ def fx_annotate(rows, seen_names, force=None, cover=False):
         part = rows[a:a + 8]
         ids = {r["src"] for r in part if r["src"] in SRC_PARAS}
         ptxt = "\n".join(f'[{i}] {trim_words(SRC_PARAS[i]["text"], 110)}' for i in sorted(ids))
-        sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "") for r in part)
+        sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "")
+                           + (f'   >>> already on the screen: {occupied[r["id"]][1] or "nothing"}; FREE anchors for your overlay: {" ".join(occupied[r["id"]][0])}' if occupied and r["id"] in occupied else "") for r in part)
         cover_note = ("COVERAGE MODE: none of the sentences below matched a situation of the catalogue. Every sentence should still have an editing overlay that helps the viewer UNDERSTAND it. "
                       "For EACH sentence: if one of the catalogue situations clearly fits, fill it; otherwise DO NOT force-fit a wrong one: DESIGN a NEW overlay under the key \"custom\" from the building blocks below "
                       "(they are the building blocks of all the library overlays, so the new overlay has the same look and the same animations). Use only facts of the sentence or the passages.\n" + FX_DESIGN_HELP + "\n") if cover else ""
@@ -8086,6 +7908,18 @@ def _fnum(v, d=None):
 
 def _lst(v):
     return v if isinstance(v, list) else ([] if v in (None, False, "") else [v])
+
+
+# which zone names an anchor of the screen touches (a zone taken by another overlay blocks these anchors)
+FX_ANCH_ZONES = {"tl": {"top", "tl", "left"}, "tc": {"top"}, "tr": {"top", "tr", "right"}, "ml": {"left"}, "mc": {"center", "mid"}, "mr": {"right", "mid"},
+                 "bl": {"bottom", "bl", "place", "left"}, "bc": {"bottom"}, "br": {"bottom", "br", "right"}}
+
+
+def fx_free_anchors(zones):
+    """The anchors of the screen that are still free when the given zones are taken by other overlays of the same sentence."""
+    if "full" in zones:
+        return []
+    return [a_ for a_, z_ in FX_ANCH_ZONES.items() if not (z_ & zones) and not ("slider" in zones and a_.startswith("b"))]
 
 
 FX_SPEC_BUILDERS = {}   # key -> fn(row, a, w0) -> [(kind, params, assets_requests, anchor word)]
@@ -8208,21 +8042,29 @@ def fx_specs(row, a, last):
     if a.get("custom"):      # a NEW overlay designed by the AI from the same building blocks (only made when none of the library techniques fits)
         d = a["custom"] if isinstance(a["custom"], dict) else {}
         els = [e for e in _lst(d.get("elements")) if isinstance(e, dict) and str(e.get("t")) in FX_ELEMS][:5]
+        free_ = a.get("_free")
+        if free_ is not None:      # other overlays are on the screen at the same time: only the free anchors may be used
+            els = [e for e in els if str(e.get("at") or "mc") in free_]
         if els and not any(str(e.get("t")) in ("polaroid", "circle") for e in els):    # never only words: a picture of the thing is always part of it
             lab = next((str(e.get("text") or e.get("title") or e.get("caption") or "") for e in els if (e.get("text") or e.get("title") or e.get("caption"))), "")
             pic = str(d.get("picture") or "").strip() or lab
             if pic:
-                els.insert(0, {"t": "polaroid", "caption": lab[:30], "prompt": pic, "w": 0.26, "at": "mr", "dx": -0.04, "in": "fly", "delay": 0.0})
+                at_ = next((x_ for x_ in ("mr", "tr", "ml", "tl", "mc") if free_ is None or x_ in free_), None)
+                if at_:
+                    els.insert(0, {"t": "polaroid", "caption": lab[:30], "prompt": pic, "w": 0.26, "at": at_, "dx": -0.04 if at_.endswith("r") else 0.04, "in": "fly", "delay": 0.0})
                 els = els[:5]
         if els:
-            assets_ = {f"c{j}": (e.get("prompt") or e.get("caption") or e.get("text")) for j, e in enumerate(els) if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text"))}
+            assets_ = {}
+            for j, e in enumerate(els):     # one generated picture per overlay (the others are taken from the other pictures of the video)
+                if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text")) and not assets_:
+                    assets_[f"c{j}"] = e.get("prompt") or e.get("caption") or e.get("text")
             mx_ = 0.0
             for j, e in enumerate(els):
                 try:
                     mx_ = max(mx_, float(e.get("delay") if e.get("delay") is not None else 0.3 * j))
                 except Exception:
                     pass
-            out.append(("custom", {"design": {"elements": els, "dim": d.get("dim") or 0, "fade": d.get("fade") or "none"}, "_el": mx_ + 0.9}, assets_, aw(d)))
+            out.append(("custom", {"design": {"elements": els, "dim": min(0.2, float(d.get("dim") or 0)) if free_ is not None else (d.get("dim") or 0), "fade": d.get("fade") if free_ is None else "none"}, "_el": mx_ + 0.9}, assets_, aw(d)))
     for key_, builder_ in FX_SPEC_BUILDERS.items():      # techniques added later with register_fx()
         if a.get(key_):
             try:
@@ -8277,8 +8119,6 @@ def fx_source_spec(row, a, style_hist, taken_zones, rng):
         return None
     wts = [0.5 if s in ("paper_full", "page_flip", "card_tr") else 1.0 for s in cands]
     st = rng.choices(cands, weights=wts)[0]
-    if a.get("place") or a.get("time"):   # place name / year slider own the bottom: the source card goes to the top right
-        st = "card_tr"
     style_hist.append(st)
     p["style"] = st
     return ("source", p, {}, int(_fnum(d.get("w"), 0) or 0))
@@ -8315,12 +8155,12 @@ def fx_plan(rows, ann, seed=0):
             zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else (fx_custom_zones(p) if kind == "custom" else FX_ZONES.get(kind, {"full"}))
             if kind == "source" and p.get("style") == "card_tr":
                 zones = {"tr"}
-            if "left" in zones:
-                zones = set(zones) | {"bl"}   # a tall card on the left reaches down to where the place name stands
             t_start = max(row["t0"], t0)
             t_end = row["t1"]   # fx_setup stops every overlay (exit finished) exactly 1 s before its picture starts to glide
             items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "zones": zones, "row": row["id"], "w": w})
         # share the time of the sentence between overlays that need the same place
+        customs = [o for o in items if o["kind"] == "custom"]
+        items = [o for o in items if o["kind"] != "custom"]
         items.sort(key=lambda o: (o["t0"], FX_PRIO.index(o["kind"]) if o["kind"] in FX_PRIO else 99))
         placed = []
         for o in items:
@@ -8336,15 +8176,30 @@ def fx_plan(rows, ann, seed=0):
                     o["dropped"] = True
             if not o.get("dropped"):
                 placed.append(o)
+        for c in customs:      # the newly designed explanation overlay goes only where nothing else is: it never takes the place or the time of another overlay
+            if any((q["t0"] < c["t1"] and c["t0"] < q["t1"]) and ("full" in q["zones"] or "full" in c["zones"] or (q["zones"] & c["zones"])) for q in placed):
+                audit.append(f'{row["id"]}: the new overlay found no free place')
+                continue
+            placed.append(c)
         for o in placed:   # a year slider at the bottom: the bottom texts of the same moment stand a little higher
             if "slider" in o["zones"]:
                 for q in placed:
-                    if q is not o and (q["zones"] & {"bottom", "bl", "br"}) and q["t0"] < o["t1"] and o["t0"] < q["t1"]:
+                    if q is not o and (q["zones"] & {"bottom", "bl", "br", "place"}) and q["t0"] < o["t1"] and o["t0"] < q["t1"]:
                         q["p"]["lift"] = 132      # nothing below the year slider: everything at the bottom stands above its date box
+        for o in placed:   # the place name sits in the lower left: cards / names of the same moment are put ABOVE it (never on it)
+            if o["kind"] == "place_corner":
+                top = 0.845 * H - float(o["p"].get("lift") or 0) - 140
+                for q in placed:
+                    if q is o or not (q["t0"] < o["t1"] and o["t0"] < q["t1"]):
+                        continue
+                    if q["kind"] == "source":
+                        q["p"]["ceil_y"] = top
+                    elif q["kind"] in ("relation_names", "custom") and (q["zones"] & {"bl", "bottom"}):
+                        q["p"]["lift"] = float(q["p"].get("lift") or 0) + 150
         for o in placed:   # the name tag keeps to the right while a text / place name stands in the lower left
             if o["kind"] == "name_patti":
                 for q in placed:
-                    if q is not o and ("bl" in q["zones"]) and q["t0"] < o["t1"] and o["t0"] < q["t1"]:
+                    if q is not o and (("bl" in q["zones"]) or ("place" in q["zones"])) and q["t0"] < o["t1"] and o["t0"] < q["t1"]:
                         o["p"]["avoid_left"] = True
         plan.extend(placed)
     return plan, audit
@@ -8433,68 +8288,13 @@ def fx_gen(prompt, out):
         return False
 
 
-_REAL = {}
-
-
-def real_photo(out, url="", name=""):
-    """A real, freely licensed Wikipedia lead photo of the source article (url) or of a named person / thing. None when there is none."""
-    from urllib.parse import unquote, urlparse
-    title = ""
-    u = urlparse(url or "")
-    if u.netloc.endswith("wikipedia.org") and "/wiki/" in u.path:
-        title = unquote(u.path.split("/wiki/", 1)[1]).replace("_", " ")
-    title = title or str(name or "").strip()
-    if not title:
-        return None
-    if title in _REAL:
-        return _REAL[title]
-    _REAL[title] = None
-    try:
-        api = "https://en.wikipedia.org/w/api.php"
-        r = requests.get(api, headers=WIKI_UA, timeout=25, params={"action": "query", "format": "json", "redirects": 1, "titles": title,
-                                                                   "prop": "pageimages", "piprop": "name|thumbnail", "pithumbsize": 1200, "pilicense": "free"})
-        pg = next(iter(r.json()["query"]["pages"].values()))
-        thumb, fname = (pg.get("thumbnail") or {}).get("source"), pg.get("pageimage") or ""
-        if thumb and not re.search(r"\.(svg|gif)$|flag|logo|map|emblem", fname, re.I):
-            im = Image.open(io.BytesIO(requests.get(thumb, headers=WIKI_UA, timeout=60).content)).convert("RGB")
-            if min(im.size) >= 250:
-                im.save(out)
-                _REAL[title] = str(out)
-                IMG_CREDITS.append(f"{fname[:60]} — Wikimedia (open licence) https://commons.wikimedia.org/wiki/File:{quote(fname)}")
-    except Exception as e:  # noqa
-        log("real source photo not found:", type(e).__name__, str(e)[:80])
-    return _REAL[title]
-
-
-def fx_real_photos(plan, imgdir):
-    """Source cards and named people get only REAL photos. Cards that cannot work without one are removed."""
-    keep = []
-    for n, o in enumerate(plan):
-        kind, p, out = o["kind"], o["p"], imgdir / f"real_{n}.png"
-        got = None
-        if kind in ("source", "person_fact", "media_report"):
-            got = real_photo(out, url=p.get("url") or "")
-        elif kind in ("famous_person", "table_reports", "research_center"):
-            who = p.get("name") or re.sub(r"(?i)original image of", "", str(p.get("caption") or "")).strip()
-            got = real_photo(out, name=who)
-        if got:
-            o["assets"]["real"] = got
-        elif kind in ("famous_person", "research_center"):
-            continue
-        missing = [k for k, v in (o.get("assets_req") or {}).items() if v and k != "portrait" and k not in o["assets"]]
-        if missing and kind not in ("custom", "media_report"):
-            continue   # its picture was not made: no card, instead of the background picture a second time
-        keep.append(o)
-    plan[:] = keep
-
-
 def fx_make_assets(plan, imgdir):
     from concurrent.futures import ThreadPoolExecutor
     jobs = []
     for idx, o in enumerate(plan):
         o["assets"] = {}
         for name, prompt in (o.get("assets_req") or {}).items():
-            if prompt and name != "portrait":   # a "portrait" of a named source is never invented by AI
+            if prompt:
                 jobs.append((o, name, prompt, imgdir / f"fx_{idx}_{name}.png"))
     jobs = jobs[:FX_IMG_MAX]
     if not jobs:
@@ -8542,7 +8342,7 @@ def fx_prepare(scenes, topic, imgdir):
         log("edit fx: no Gemini key, only the sure-fire detectors are used")
     log(f"edit fx: Gemini tagged {len(ann)}/{len(rows)} sentences (ok={ok})")
     plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
-    if FX_COVER:   # EVERY sentence gets an overlay: the ones that matched no situation get the closest technique of the library
+    if FX_COVER:   # a sentence that matched none of the library techniques gets a NEW overlay, designed from the same building blocks
         bare = [r for r in rows if r["id"] not in {o["row"] for o in plan}]
         if bare and GEMINI_KEY:
             try:
@@ -8554,12 +8354,13 @@ def fx_prepare(scenes, topic, imgdir):
                         ann[rid] = a_
                 plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
             except Exception as e:  # noqa
-                log("edit fx: coverage pass failed:", type(e).__name__, str(e)[:120])
-        n_fb = 0 if GEMINI_KEY else fx_cover_fallback(rows, ann, plan)   # the passage cards are only a no-AI emergency; with the AI every uncovered sentence gets a NEWLY DESIGNED overlay
+                log("edit fx: new-overlay pass failed:", type(e).__name__, str(e)[:120])
+        n_fb = 0 if GEMINI_KEY else fx_cover_fallback(rows, ann, plan)   # the passage cards are only a no-AI emergency
         if n_fb:
             plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
+        n_c = sum(1 for o in plan if o["kind"] == "custom")
         left = len(rows) - len({o["row"] for o in plan})
-        log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
+        log(f"edit fx: {n_c} new overlays designed for sentences that matched no technique; {len(rows) - left}/{len(rows)} sentences have an overlay ({left} without)")
     placed = {}
     for o in plan:
         placed.setdefault(o["row"], set()).add(o["kind"])
@@ -8571,9 +8372,6 @@ def fx_prepare(scenes, topic, imgdir):
         fx_make_assets(plan, imgdir)
     except Exception as e:  # noqa
         log("edit fx: extra pictures failed:", type(e).__name__, str(e)[:140])
-    for o in plan:
-        o.setdefault("assets", {})
-    fx_real_photos(plan, imgdir)
     cnt = {}
     for o in plan:
         cnt[o["kind"]] = cnt.get(o["kind"], 0) + 1
