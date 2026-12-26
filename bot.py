@@ -64,8 +64,8 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi documentary narrator with HIGH ENERGY and a strong, confident, forceful delivery. "
-    "Put clear stress on the key words: names, numbers, dates and shocking facts. Keep a brisk, driving pace and go straight from one sentence into the next, "
+    "Speak as ONE single male Hindi documentary narrator with good energy and a confident, natural delivery. "
+    "Put light, natural stress on the key words: names, numbers, dates and shocking facts, without pushing the voice. Speak at a normal, comfortable speed, clearly and never rushed, with every word fully pronounced; go straight from one sentence into the next, "
     "with no long or dramatic pauses. Lively rise and fall in every sentence, never sleepy, flat, soft or whispering. "
     "The same voice, pitch, speed and energy from the first word to the last; no shouting and no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
@@ -73,7 +73,7 @@ GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Charon")
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
     "GEMINI_TTS_MODELS", "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
-GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "110")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
+GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "150")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
 EDGE_CHUNK_WORDS = int(os.environ.get("EDGE_CHUNK_WORDS") or "60")
 VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two spoken pieces (seconds)
 MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.22")  # longest silence left between two sentences (seconds)
@@ -1506,6 +1506,9 @@ def tts_one(text, out_path):
 _tts_last = [0.0]
 
 
+_tts_model = [None]   # the speech model of this video: a second model sounds like another voice
+
+
 def tts_gemini(text, out_path):
     """Gemini speech (more natural, free tier has a small quota). Raises on any problem."""
     if not GEMINI_KEY:
@@ -1516,10 +1519,10 @@ def tts_gemini(text, out_path):
     style = VOICE_STYLE
     prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["AUDIO"],
+            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7,
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
     last = None
-    for model in GEMINI_TTS_MODELS:
+    for model in ([_tts_model[0]] if _tts_model[0] else GEMINI_TTS_MODELS):
         for attempt in range(3):
             _tts_last[0] = time.time()
             try:
@@ -1565,8 +1568,19 @@ def tts_gemini(text, out_path):
             spw = dur / max(1, len(text.split()))
             if not (0.22 <= spw <= 1.2):
                 raise RuntimeError(f"Gemini voice length looks wrong ({spw:.2f}s/word)")
+            _tts_model[0] = model
             return
     raise RuntimeError(f"Gemini TTS failed: {last}")
+
+
+def match_loudness(wav, target=-20.0):
+    """One constant gain per spoken piece, so that no piece sounds nearer or farther than the others."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(wav), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
+    m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
+    if m:
+        out = Path(str(wav) + ".lv.wav")
+        run(["ffmpeg", "-y", "-i", wav, "-af", f"volume={target - float(m.group(1)):.2f}dB,alimiter=limit=0.95:level=false", "-ar", "44100", "-c:a", "pcm_s16le", out])
+        out.replace(wav)
 
 
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
@@ -1615,6 +1629,7 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 time.sleep(3)
         else:
             raise RuntimeError(f"voice piece {ci + 1}/{len(chunks)} could not be made: {last_err}")
+        match_loudness(wav)
         loc = []
         if len(idxs) > 1:
             weights = [max(1, sum(len(w) + 1 for w in sents[k][3].split())) for k in idxs]
@@ -1670,7 +1685,7 @@ def apply_voice_eq(voice):
     voice = Path(voice)
     eq = voice.with_name("voice_eq_float.wav")
     curve = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ)
-    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=120:makeup=2,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4",
+    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,acompressor=threshold=-18dB:ratio=2:attack=10:release=150:makeup=1.5,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4",
          "-c:a", "pcm_f32le", eq])
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(eq), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
     m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
@@ -1689,14 +1704,16 @@ def _make_voice_raw(scenes, tdir):
     """Natural Gemini voice if the free quota allows, otherwise the Edge voice for the WHOLE video."""
     VOICE_USED[0] = "edge"
     if TTS_PROVIDER in ("auto", "gemini") and GEMINI_KEY:
-        try:
-            v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=GEMINI_CHUNK_WORDS, post_tempo=VOICE_SPEED)
-            VOICE_USED[0] = "gemini " + GEMINI_VOICE
-            return v
-        except Exception as e:  # noqa
-            VOICE_USED[0] = "edge (Gemini voice failed: " + str(e)[:140] + ")"
-            log("Gemini voice failed, using Edge voice for the whole video:", e)
-            shutil.rmtree(tdir, ignore_errors=True)
+        for model in GEMINI_TTS_MODELS:
+            _tts_model[0] = model
+            try:
+                v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=GEMINI_CHUNK_WORDS, post_tempo=VOICE_SPEED)
+                VOICE_USED[0] = "gemini " + GEMINI_VOICE
+                return v
+            except Exception as e:  # noqa
+                VOICE_USED[0] = "edge (Gemini voice failed: " + str(e)[:140] + ")"
+                log(f"Gemini voice failed with {model}; the whole voice is made again:", e)
+                shutil.rmtree(tdir, ignore_errors=True)
     return make_voice(scenes, tdir, synth=tts_one, chunk_words=EDGE_CHUNK_WORDS, post_tempo=1.0)
 
 
