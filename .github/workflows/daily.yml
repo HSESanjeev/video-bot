@@ -109,8 +109,8 @@ jobs:
           CF_STEPS: ${{ vars.CF_STEPS || '6' }}        # Cloudflare picture quality steps (4 = cheaper, up to 8)
           IMG_RETRY: ${{ vars.IMG_RETRY || '0' }}      # 0 = every picture is made only once (saves quota)
           IMG_CHECK_MAX: ${{ vars.IMG_CHECK_MAX || '150' }}   # most pictures Gemini inspects in one run
-          CF_REF_MODEL: ${{ vars.CF_REF_MODEL || '@cf/black-forest-labs/flux-2-klein-4b' }}   # same faces from reference portraits; 'off' = not used
           CAMERA_LOOK: ${{ vars.CAMERA_LOOK || '1' }}   # 1 = AI pictures get a plain camera finish
+          YT_RESEARCH_MAX: ${{ vars.YT_RESEARCH_MAX || '4' }}   # YouTube videos / podcasts watched for research (0 = none, faster)
           VOICE_EQ: ${{ vars.VOICE_EQ || '1' }}   # 1 = the equaliser (Lexis settings) is applied to the voice; 0 = off
           VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
           SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
