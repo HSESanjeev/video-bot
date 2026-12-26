@@ -64,10 +64,10 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi storyteller - the same voice, the same average pitch and the same average speed from the very first word to the very last - "
-    "telling a gripping true story to a friend late at night: warm, natural, conversational and full of real emotion. "
-    "Natural rise and fall of intonation in every sentence, never flat or robotic, "
-    "never shouting, never acting out different characters, no sudden change of voice"))
+    "Speak as ONE single male Hindi documentary narrator with HIGH ENERGY and a strong, confident, forceful delivery. "
+    "Put clear stress on the key words: names, numbers, dates and shocking facts. Keep a brisk, driving pace and go straight from one sentence into the next, "
+    "with no long or dramatic pauses. Lively rise and fall in every sentence, never sleepy, flat, soft or whispering. "
+    "The same voice, pitch, speed and energy from the first word to the last; no shouting and no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Charon")
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
@@ -75,7 +75,8 @@ GEMINI_TTS_MODELS = [m for m in os.environ.get(
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
 GEMINI_CHUNK_WORDS = int(os.environ.get("GEMINI_CHUNK_WORDS") or "110")  # the narration is spoken in pieces of whole sentences (a long single request makes glitches)
 EDGE_CHUNK_WORDS = int(os.environ.get("EDGE_CHUNK_WORDS") or "60")
-VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.35")  # silence between two spoken pieces (seconds)
+VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two spoken pieces (seconds)
+MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.22")  # longest silence left between two sentences (seconds)
 # used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
 BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
 WPM = float(os.environ.get("WPM_ESTIMATE") or (BASE_WPM * VOICE_SPEED))
@@ -1132,7 +1133,7 @@ def passages_block(limit=220):
 
 STORY_VOICE = """
 === STORYTELLING: A PREMIUM STREAMING TRUE-STORY DOCUMENTARY ===
-VOICE: one calm, confident narrator in simple spoken Hindi. Precise, cinematic, restrained. The facts carry the emotion; no shouting, no hype words, no chatty asides. Short lines at turning points, longer flowing lines for context.
+VOICE: one energetic, confident narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences with the key word placed where the voice can stress it; no hype words, no chatty asides.
 STRUCTURE (follow the real material; skip what the sources do not have):
  1. COLD OPEN: drop the viewer into one concrete, documented moment (date, place, what was seen or heard). Stop just before it is explained. End on the central question.
  2. THE WORLD BEFORE: the place, the time, the main people, one telling detail each, so the viewer cares about what they stand to lose.
@@ -1454,7 +1455,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the restrained documentary tone.
+- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the energetic documentary tone.
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -1513,7 +1514,7 @@ def tts_gemini(text, out_path):
     if gap < GEMINI_TTS_GAP:
         time.sleep(GEMINI_TTS_GAP - gap)
     style = VOICE_STYLE
-    prompt = f"{style}. Natural pauses at commas and full stops. Read this Hindi script: {text}"
+    prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
@@ -1570,7 +1571,7 @@ def tts_gemini(text, out_path):
 
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
-    No equaliser, compressor, echo or loudness change: the voice is exactly what the TTS gave. Only the speed is set:
+    Long silences are shortened and the speed is set here (compressor, equaliser and level follow in apply_voice_eq):
     Edge gets it as a native rate, and a voice without a speed setting (Gemini) gets ONE even tempo change (post_tempo) on every piece.
     Every sentence gets an exact time slot on the voice timeline; its picture / clip starts and ends inside that slot."""
     synth = synth or tts_one
@@ -1597,6 +1598,8 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 src = tdir / f"c{ci:03d}.src"
                 synth(text, src)
                 af = f"{trim},areverse,{trim},areverse"
+                # long pauses inside a piece (between sentences) are shortened to MAX_PAUSE; done before the sentence times are measured
+                af += f",silenceremove=stop_periods=-1:stop_duration={MAX_PAUSE}:stop_threshold=-40dB:stop_silence={MAX_PAUSE}"
                 if abs(post_tempo - 1.0) > 0.005:
                     af += f",atempo={post_tempo:.4f}"
                 run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", af, "-c:a", "pcm_s16le", wav])
@@ -1667,7 +1670,7 @@ def apply_voice_eq(voice):
     voice = Path(voice)
     eq = voice.with_name("voice_eq_float.wav")
     curve = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ)
-    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4",
+    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=120:makeup=2,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4",
          "-c:a", "pcm_f32le", eq])
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(eq), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
     m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
@@ -6018,15 +6021,14 @@ def build_source(style, p, seed):
         mk = ("underline", (222, 30, 40), 2)
     elif style == "s23":    # 26:02 source line with a white bar under it, caps title, small body
         head = txt(f"source : {lab}", "pop_sb", 25, WH)
-        tb = TB([{"t": " ", "role": "pop_sb", "size": 33, "fill": WH},
-                 {"t": (title or lab).upper(), "role": "pop_b", "size": 14, "fill": WH, "gap": 4},
-                 {"t": body, "role": "pop_r", "size": 13, "fill": WH, "mark": True, "gap": 3}], int(0.94 * W))
-        x, y = 0.03 * W, 0.965 * H - tb.h
-        st.append((head, x, y - 1))
+        tb = TB([{"t": (title or lab).upper(), "role": "pop_b", "size": 20, "fill": WH},
+                 {"t": body, "role": "pop_r", "size": 19, "fill": WH, "mark": True, "gap": 8}], int(0.62 * W))
+        x, y = 0.04 * W, 0.955 * H - tb.h
+        st.append((head, x, y - head.height - 18))
         bar = fx_blank(head.width, 6)
         ImageDraw.Draw(bar).rectangle([0, 0, head.width, 4], fill=(255, 255, 255, 240))
-        st.append((bar, x, y + 40))
-        fb("b", 1.0, 0.32, 235, "b")
+        st.append((bar, x, y - 14))
+        fb("b", 1.0, 0.45, 235, "b")
         mk = ("underline", (222, 30, 40), 2)
     else:  # card_tr: the small paper card in the top right corner (comes with a place name)
         tb = TB([{"t": f"Source: {title or lab}", "role": "serif_b", "size": 13, "fill": (20, 20, 20), "align": "right"},
@@ -7424,32 +7426,8 @@ FX_ANCH = {"tl": (0.06, 0.10), "tc": (0.5, 0.10), "tr": (0.94, 0.10), "ml": (0.0
            "bl": (0.06, 0.86), "bc": (0.5, 0.86), "br": (0.94, 0.86)}
 FX_SZ = {"xl": 1.0, "l": 0.8, "m": 0.62, "s": 0.46}
 FX_PAL = {"red": (222, 30, 40), "yellow": (255, 205, 40), "blue": (20, 70, 235), "orange": (255, 150, 0), "white": (255, 255, 255), "green": (60, 235, 90), "black": (15, 15, 15)}
-FX_ELEMS = ("patti", "tag", "card", "polaroid", "circle", "glow", "text", "line_label", "bubble", "arrow", "mark")
 FX_INS = ("wipe", "pop", "slide_l", "slide_r", "slide_u", "slide_d", "fade", "fly", "draw")
 
-FX_DESIGN_HELP = """DESIGN OF A NEW OVERLAY ("custom"): {"elements": [ ... 2 to 5 elements ...], "dim": 0.0-0.5, "fade": "none|bottom|left|right", "picture": "image prompt of the main thing the sentence is about"}
-The new overlay EXPLAINS the sentence on top of the scene picture: it CONNECTS things (arrow / line), LABELS them and shows the key number or fact. Never add a picture element: the scene picture is already on screen.
-Every element: {"t": type, "at": anchor, "in": animation, "delay": seconds (0-2), ...type fields...}.
- anchors: tl tc tr / ml mc mr / bl bc br (top, middle, bottom x left, centre, right).   animations: wipe pop slide_l slide_r slide_u slide_d fade fly draw.
- types and their fields (all text in English, max 5 words unless a card):
-  "card":    {"title": "..", "body": "a short fact (max 30 words)", "hl": "words of the body to underline"}   torn paper card with serif text
-  "arrow":   {"to": anchor, "text": ".."}                                        curved white arrow from "at" to "to" with a label (cause -> effect, journey, change)
-  "line_label": {"text": "..", "to": anchor}                                      small caps label joined by a thin line with a dot to a point (names a part of the picture)
-  "bubble":  {"text": "..", "tail": "down|up"}                                    comic speech bubble (what somebody says or thinks)
-  "mark":    {"kind": "x|v|q", "size": "l|m"}                                      red X, green tick or white question mark (false / true / unknown)
-  "glow":    {"text": "..", "size": "xl|l|m", "color": "red|white|yellow"}        big heavy text with a soft glow (a number, a date, a key word)
-  "patti":   {"text": "..", "size": "l|m|s"}                                      red brush label with white heavy text (a name or a title)
-  "tag":     {"text": "..", "color": "yellow|blue|orange|white"}                  small coloured tag box
-  "text":    {"text": "..", "size": "l|m|s", "color": "white|yellow"}             heavy white text with a shadow
-LAYOUT RECIPES (pick the one that explains THIS sentence best, keep it simple and clean, nothing overlapping):
- - cause -> effect: polaroid at ml + arrow ml->mr + polaroid at mr + patti at bc (what led to what)
- - one thing explained: polaroid at mr + line_label pointing at it + card at bl (an object, a person, a place with its fact)
- - number / count: glow (the number) at mr + circle photos of the things at ml + tag below (how many of what)
- - true or false / choice: two circles with v and x + tag between (what is right and what is wrong)
- - steps / sequence: three circles at ml, mc, mr + arrows between + glow "1" "2" "3" (what happened one after another)
- - comparison: two polaroids side by side + patti in the middle (A vs B, before vs after)
- - statement / thought: polaroid + bubble above it (who says what)
-Everything shown is taken only from the sentence or the passages: no invented facts."""
 
 
 def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
@@ -7460,177 +7438,8 @@ def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
     return min(max(px, 0.02 * W), max(0.02 * W, 0.98 * W - spr.width)), min(max(py, 0.03 * H), max(0.03 * H, 0.97 * H - spr.height))
 
 
-def fx_custom_zones(p):
-    z = set()
-    d = p.get("design") or {}
-    for e in d.get("elements") or []:
-        at = str(e.get("at") or "mc")
-        if at in ("tl", "tc", "tr"):
-            z.add("top")
-        if at in ("bl", "bc", "br"):
-            z.add("bottom")
-            z.add({"bl": "bl", "br": "br"}.get(at, "bottom"))
-        if at in ("ml", "mr", "mc"):
-            z.add("center" if at == "mc" else ("left" if at == "ml" else "right"))
-    if float(d.get("dim") or 0) >= 0.4:
-        z.add("full")
-    return z or {"center"}
 
 
-def prep_custom(ov):
-    d = ov["p"].get("design") or {}
-    els = []
-    for i, e in enumerate((d.get("elements") or [])[:5]):
-        t = str(e.get("t") or "")
-        at = str(e.get("at") or "mc")
-        at = at if at in FX_ANCH else "mc"
-        anim = str(e.get("in") or "pop")
-        anim = anim if anim in FX_INS else "pop"
-        delay = max(0.0, min(2.0, float(e.get("delay") if e.get("delay") is not None else 0.3 * i)))
-        sz = FX_SZ.get(str(e.get("size") or "m"), 0.62)
-        spr = None
-        extra = {}
-        text = clean_short(str(e.get("text") or ""), 60)
-        img = ov["assets"].get(f"c{i}") or ov["img"]
-        if t == "patti" and text:
-            spr = patti(text.upper(), size=int(26 + 40 * sz), seed=ov["seed"] + i, max_w=int(0.5 * W))
-        elif t == "tag" and text:
-            spr = tag_label(text, "white" if str(e.get("color")) == "white" else "yellow", int(18 + 8 * sz))
-            col = str(e.get("color") or "yellow")
-            if col in ("blue", "orange"):
-                tt = txt(text, "pop_b", int(18 + 8 * sz), (255, 255, 255) if col == "blue" else (20, 20, 20))
-                spr = fx_blank(tt.width + 22, tt.height + 8)
-                ImageDraw.Draw(spr).rectangle([0, 0, spr.width, spr.height], fill=FX_PAL[col] + (255,))
-                spr.alpha_composite(tt, (11, 4))
-        elif t == "card":
-            paras = [{"t": clean_short(str(e.get("title") or ""), 60), "role": "serif_b", "size": 24, "fill": (20, 20, 20)},
-                     {"t": clean_short(str(e.get("body") or ""), 220), "role": "serif_r", "size": 21, "fill": (30, 30, 30), "mark": True, "gap": 4}]
-            if paras[0]["t"].strip().lower() == paras[1]["t"].strip().lower():
-                paras = paras[:1]
-            tb = TB([p_ for p_ in paras if p_["t"]], int(0.36 * W))
-            card, pad = paper_sprite(tb.w + 40, tb.h + 34, ov["seed"] + i, amp=6)
-            spr = card
-            extra = {"tb": tb, "pad": pad, "rng": tb.find(str(e.get("hl") or ""))}
-        elif t == "polaroid":
-            w_ = int(float(e.get("w") or 0.22) * W)
-            spr = polaroid(img, max(120, min(int(0.5 * W), w_)), 0.035, rot=float(e.get("rot") or -4), caption=(text or clean_short(str(e.get("caption") or ""), 40)).upper() or None, cap_role="pop_b", cap_size=17, ratio=0.78)
-        elif t == "circle":
-            dd = int(float(e.get("d") or 0.16) * W)
-            spr = circle_photo(img, max(90, min(int(0.3 * W), dd)), (255, 255, 255), 3, poly=14)
-            extra = {"mark": str(e.get("mark") or "none"), "dd": dd}
-        elif t == "glow" and text:
-            col = FX_PAL.get(str(e.get("color") or "red"), FX_PAL["red"])
-            spr = glow_text(text.upper(), "heavy", int(40 + 90 * sz), col if str(e.get("color")) != "white" else (255, 255, 255), glow=(255, 40, 40) if str(e.get("color") or "red") == "red" else col, blur=6, ga=0.30, stroke=2 if str(e.get("color") or "red") == "red" else 0, stroke_fill=(255, 255, 255))
-        elif t == "text" and text:
-            spr = txt(text.upper(), "heavy", int(34 + 50 * sz), FX_PAL.get(str(e.get("color") or "white"), (255, 255, 255)), shadow=(2, 3, 5, 0.8), spacing=-2)
-        elif t == "line_label" and text:
-            spr = txt(text.upper(), "pop_sb", 28, (255, 255, 255), shadow=(1, 2, 3, 0.9))
-            to = str(e.get("to") or "mc")
-            extra = {"to": to if to in FX_ANCH else "mc"}
-        elif t == "bubble" and text:
-            spr, _pad = bubble_sprite(text, 20, 52 if str(e.get("tail")) != "up" else -52, seed=ov["seed"] + i)
-        elif t == "arrow":
-            to = str(e.get("to") or "mr")
-            extra = {"to": to if to in FX_ANCH else "mr", "label": text}
-            spr = txt(text, "pop_b", 34, (255, 255, 255), shadow=(3, 4, 5, 0.8)) if text else None
-            els.append({"t": t, "at": at, "dx": 0, "dy": 0, "in": "draw", "delay": delay, "spr": spr, "extra": extra, "i": i})
-            continue
-        elif t == "mark":
-            extra = {"kind": str(e.get("kind") or "x"), "size": int(120 * (FX_SZ.get(str(e.get("size") or "m"), 0.62) + 0.3))}
-            spr = fx_blank(2, 2)
-        if spr is None:
-            continue
-        els.append({"t": t, "at": at, "dx": float(e.get("dx") or 0), "dy": float(e.get("dy") or 0), "in": anim, "delay": delay, "spr": spr, "extra": extra, "i": i})
-    dim = max(0.0, min(0.5, float(d.get("dim") or 0)))
-    side = str(d.get("fade") or "none")
-    bg_fade = fade_sprite(OW, int(0.4 * OH), "b", 190, 1.0) if side == "bottom" else (fade_sprite(int(0.55 * OW), OH, "l", 200, 1.0) if side == "left" else (fade_sprite(int(0.55 * OW), OH, "r", 200, 1.0) if side == "right" else None))
-    dimspr = fx_dim(int(255 * dim)) if dim > 0.03 else None
-    cache = {}
-
-    def fn(tl, dur):
-        out = []
-        a0 = ease_out(prog(tl, 0.0, 0.4))
-        if dimspr is not None:
-            out.append(It(dimspr, 0, 0, a0))
-        if bg_fade is not None:
-            fx0 = OW - bg_fade.width if side == "right" else 0
-            fy0 = OH - bg_fade.height if side == "bottom" else 0
-            out.append(It(bg_fade, fx0, fy0, a0))
-        for e in els:
-            lt = tl - e["delay"]
-            if lt <= 0:
-                continue
-            spr, at, ex = e["spr"], e["at"], e["extra"]
-            if e["t"] == "arrow":
-                p0 = FX_ANCH[at]
-                p1 = FX_ANCH[ex["to"]]
-                pts = draw_arrow_plane(OW, OH, C(p0[0] * W, p0[1] * H), C(p1[0] * W, p1[1] * H), 12)
-                out.append(It(render_arrow(pts, (OW, OH), ease_out(prog(lt, 0, 0.9)), 12), 0, 0, 1.0))
-                if spr is not None and lt > 0.7:
-                    mx, my = pts[len(pts) // 2]
-                    out.append(It(spr, mx - spr.width / 2, my - spr.height - 16, ease_out(prog(lt, 0.7, 1.1))))
-                continue
-            if e["t"] == "mark":
-                mk, _pad = draw_mark(ex["kind"] if ex["kind"] in ("x", "v") else "x", ex["size"], prog(lt, 0, 0.5))
-                if ex["kind"] == "q":
-                    q = crop_alpha(txt("?", "pop_b", int(ex["size"] * 1.5), (255, 255, 255), shadow=(4, 8, 12, 0.7)))
-                    mk = scale_spr(q, max(0.05, ease_back(prog(lt, 0, 0.4))))
-                px, py = _fx_anchor_pos(mk, at, e["dx"], e["dy"], float(ov["p"].get("lift") or 0))
-                out.append(It(mk, *C(px, py), 1.0))
-                continue
-            base = spr
-            if e["t"] == "card":
-                tb, pad, rng = ex["tb"], ex["pad"], ex["rng"]
-                pp = round(prog(lt, 0.6, max(1.6, dur - 0.9)) * 240) / 240.0
-                un, ov_ = tb.marks(rng, pp, "underline", (205, 30, 45), 2)
-                base = spr.copy()
-                base.alpha_composite(un, (pad + 20, pad + 17))
-                base.alpha_composite(tb.sprite, (pad + 20, pad + 17))
-                base.alpha_composite(ov_, (pad + 20, pad + 17))
-            if e["t"] == "circle":
-                mkk = ex["mark"]
-                if mkk in ("x", "v"):
-                    m, mp = draw_mark(mkk, ex["dd"] * 0.95, prog(lt, 0.3, 0.7))
-                    base = base.copy()
-                    base.alpha_composite(m, (max(0, (base.width - m.width) // 2), max(0, (base.height - m.height) // 2)))
-            px, py = _fx_anchor_pos(base, at, e["dx"], e["dy"], float(ov["p"].get("lift") or 0))
-            an = e["in"]
-            kk = ease_out(prog(lt, 0, 0.45))
-            al = 1.0
-            if an == "wipe":
-                s = wipe_x(base, ease_out(prog(lt, 0, 0.55)))
-            elif an == "pop":
-                k2 = ease_back(prog(lt, 0, 0.35))
-                s = scale_spr(base, max(0.05, k2))
-                px, py = px + (base.width - s.width) / 2, py + (base.height - s.height) / 2
-            elif an in ("slide_l", "slide_r", "slide_u", "slide_d"):
-                s = base
-                px += {"slide_l": -0.14 * W, "slide_r": 0.14 * W}.get(an, 0) * (1 - kk)
-                py += {"slide_u": -0.12 * H, "slide_d": 0.12 * H}.get(an, 0) * (1 - kk)
-                al = kk
-            elif an == "fly":
-                s = rot_spr(base, -10 * (1 - kk)) if kk < 0.97 else base
-                px += -0.12 * W * (1 - kk) - (s.width - base.width) / 2
-                py += -0.05 * H * (1 - kk) - (s.height - base.height) / 2
-                al = kk
-            else:
-                s = base
-                al = kk
-            if s is not None:
-                out.append(It(s, *C(px, py), al))
-            if e["t"] == "line_label":
-                ax, ay = FX_ANCH[ex["to"]]
-                x0 = px + (s.width if ex["to"][1] in "rc" and at.endswith("l") else 0)
-                tx, ty = ax * W, ay * H
-                ln = fx_blank(OW, OH)
-                dd_ = ImageDraw.Draw(ln)
-                sx_, sy_ = px + s.width / 2, py + s.height + 4
-                k3 = ease_out(prog(lt, 0.3, 0.8))
-                dd_.line([C(sx_, sy_), C(lerp(sx_, tx, k3), lerp(sy_, ty, k3))], fill=(235, 40, 40, 255), width=2)
-                dd_.ellipse([C(lerp(sx_, tx, k3) - 5, lerp(sy_, ty, k3) - 5), C(lerp(sx_, tx, k3) + 5, lerp(sy_, ty, k3) + 5)], fill=(255, 70, 70, 255))
-                out.append(It(ln, 0, 0, 1.0))
-        return out
-    return fn
 
 
 # =====================================================================================================================
@@ -7644,7 +7453,7 @@ FX_PREP = {
     "media_report": prep_media_report, "table_reports": prep_table_reports, "char_reports": prep_char_reports,
     "map_travel": prep_map_travel, "multi_map": prep_multi_map, "enumerate": prep_enumerate, "many_images": prep_many_images,
     "crowd_images": prep_crowd_images, "connection": prep_connection, "attributes": prep_attributes, "right_wrong": prep_right_wrong,
-    "gather": prep_gather, "research_center": prep_research_center, "person_fact": prep_person_fact, "custom": prep_custom,
+    "gather": prep_gather, "research_center": prep_research_center, "person_fact": prep_person_fact,
 }
 FX_ZONES = {
     "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
@@ -7922,9 +7731,8 @@ def fx_annotate(rows, seen_names, force=None, cover=False):
         ids = {r["src"] for r in part if r["src"] in SRC_PARAS}
         ptxt = "\n".join(f'[{i}] {trim_words(SRC_PARAS[i]["text"], 110)}' for i in sorted(ids))
         sents = "\n".join(f'{r["id"]} (passage {r["src"] or "none"}): {r["text"]}' + (f'   >>> A second editor found these situations here, so fill them: {", ".join(force[r["id"]])}' if force and r["id"] in force else "") for r in part)
-        cover_note = ("COVERAGE MODE: none of the sentences below matched a situation of the catalogue. Every sentence should still have an editing overlay that helps the viewer UNDERSTAND it. "
-                      "For EACH sentence: if one of the catalogue situations clearly fits, fill it; otherwise DO NOT force-fit a wrong one: DESIGN a NEW overlay under the key \"custom\" from the building blocks below "
-                      "(they are the building blocks of all the library overlays, so the new overlay has the same look and the same animations). Use only facts of the sentence or the passages.\n" + FX_DESIGN_HELP + "\n") if cover else ""
+        cover_note = ("COVERAGE MODE: none of the sentences below matched a situation yet. EVERY sentence must get at least one key of the catalogue above: pick the closest one that "
+                      "is true to the sentence (source, question, past, before_after, time, place, list, traits, person_fact are often possible). Use ONLY the catalogue keys, never invent facts.\n") if cover else ""
         prompt = f"""You are the editor of a Hindi true-story documentary. For EACH sentence below decide which editing situations it contains.
 Story characters: {', '.join(sorted(seen_names["known"])) or 'none'}. Already introduced in earlier sentences (never flag them again as intro_person): {', '.join(sorted(seen_names["intro"])) or 'none'}.
 {FX_CATALOG}
@@ -8079,19 +7887,6 @@ def fx_specs(row, a, last):
         its = [x for x in _lst(d.get("items")) if isinstance(x, dict)][:3]
         if len(its) >= 2:
             out.append(("gather", {"items": [{"label": str(x.get("label") or "")} for x in its], "final": str(d.get("final") or "REPORT"), "people_label": str(d.get("people_label") or "")}, {f"i{j}": x.get("prompt") or x.get("label") for j, x in enumerate(its)}, aw(d)))
-    if a.get("custom"):      # a NEW overlay designed by the AI from the same building blocks (only made when none of the library techniques fits)
-        d = a["custom"] if isinstance(a["custom"], dict) else {}
-        els = [e for e in _lst(d.get("elements")) if isinstance(e, dict) and str(e.get("t")) in FX_ELEMS][:5]
-        els = [e for e in els if str(e.get("t")) not in ("polaroid", "circle")]   # no inset copy of the scene on top of the scene
-        if els:
-            assets_ = {f"c{j}": (e.get("prompt") or e.get("caption") or e.get("text")) for j, e in enumerate(els) if str(e.get("t")) in ("polaroid", "circle") and (e.get("prompt") or e.get("caption") or e.get("text"))}
-            mx_ = 0.0
-            for j, e in enumerate(els):
-                try:
-                    mx_ = max(mx_, float(e.get("delay") if e.get("delay") is not None else 0.3 * j))
-                except Exception:
-                    pass
-            out.append(("custom", {"design": {"elements": els, "dim": d.get("dim") or 0, "fade": d.get("fade") or "none"}, "_el": mx_ + 0.9}, assets_, aw(d)))
     for key_, builder_ in FX_SPEC_BUILDERS.items():      # techniques added later with register_fx()
         if a.get(key_):
             try:
@@ -8179,7 +7974,7 @@ def fx_plan(rows, ann, seed=0):
         for kind, p, assets, w in specs:
             w = max(0, min(len(row["words"]) - 1, int(w))) if row["words"] else 0
             t0 = row["words"][w][1] if row["words"] else row["t0"]
-            zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else (fx_custom_zones(p) if kind == "custom" else FX_ZONES.get(kind, {"full"}))
+            zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else FX_ZONES.get(kind, {"full"})
             if kind == "source" and p.get("style") == "card_tr":
                 zones = {"tr"}
             t_start = max(row["t0"], t0)
@@ -8257,30 +8052,13 @@ def fx_passage_sentences(sid):
     return [s_.strip() for s_ in re.split(r"(?<=[.!?])\s+", txt_) if len(s_.split()) >= 5]
 
 
-def fx_cover_fallback(rows, ann, plan):
-    """Sentences that still have no overlay after the AI pass: they get a source card made from the passage of their scene (the passage is read through in order,
-    so every card shows another part of it). Needs no AI. Returns the number of sentences that were filled."""
-    have = {o["row"] for o in plan}
-    cursor, n = {}, 0
-    for r in rows:
-        sid = r["src"]
-        if r["id"] in have or sid not in SRC_PARAS:
-            continue
-        sents = fx_passage_sentences(sid)
-        if not sents:
-            continue
-        i = cursor.get(sid, 0)
-        cursor[sid] = i + 1
-        ann.setdefault(r["id"], {"id": r["id"]})["source"] = {"src": sid, "quote": sents[i % len(sents)], "w": 0}
-        n += 1
-    return n
 
 
 # =====================================================================================================================
 # EXTRA PICTURES, PREPARATION AND THE RENDER ENGINE
 # =====================================================================================================================
 FX_STATE = {"plan": []}
-FX_KEY_KIND = {"intro_person": {"name_patti"}, "compare": {"split_compare"}, "past": {"past_green"}, "source": {"source", "person_fact"}, "person_fact": {"person_fact"}, "custom": {"custom"}, "travel": {"map_travel"},
+FX_KEY_KIND = {"intro_person": {"name_patti"}, "compare": {"split_compare"}, "past": {"past_green"}, "source": {"source", "person_fact"}, "person_fact": {"person_fact"}, "travel": {"map_travel"},
                "relation": {"relation_names"}, "time": {"year_slider"}, "place": {"place_corner"}, "report": {"table_reports"}, "dialogue": {"talk_bubbles"},
                "before_after": {"split_ba"}, "yes_no": {"tick_cross"}, "report_person": {"char_reports"}, "new_old": {"new_old"}, "span": {"month_slider"},
                "question": {"question"}, "list": {"enumerate"}, "many": {"many_images"}, "media": {"media_report"}, "notable": {"famous_person"},
@@ -8330,6 +8108,33 @@ FX_COVER = os.environ.get("FX_COVER", "1") != "0"   # 1 = every sentence gets an
 FX_NOTE = [""]   # a short warning that goes to Telegram when the editing overlays could not be made / drawn
 
 
+def fx_fill_bare(rows, plan):
+    """Last guarantee: a sentence that still has no overlay gets one from the library (a question mark for a question, otherwise a source card
+    with the passage of this sentence or of the nearest sentence that has one)."""
+    have = {o["row"] for o in plan}
+    with_src = [i for i, r in enumerate(rows) if r["src"] in SRC_PARAS]
+    hist, added, rng = [], 0, random.Random(len(rows))
+    for i, row in enumerate(rows):
+        if row["id"] in have:
+            continue
+        if row["text"].strip().endswith("?"):
+            spec = ("question", {}, {}, 0)
+        elif with_src or SRC_PARAS:
+            sid = rows[min(with_src, key=lambda j: abs(j - i))]["src"] if with_src else next(iter(SRC_PARAS))
+            quote = " ".join(SRC_PARAS[sid]["text"].split()[:22])
+            spec = fx_source_spec(row, {"source": {"src": sid, "quote": quote}}, hist, set(), rng)
+        else:
+            spec = None
+        if not spec:
+            continue
+        kind, p, assets, _w = spec
+        zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else FX_ZONES.get(kind, {"full"})
+        plan.append({"kind": kind, "p": p, "assets_req": assets, "t0": row["t0"], "t1": row["t1"], "zones": zones, "row": row["id"], "w": 0})
+        added += 1
+    plan.sort(key=lambda o: o["t0"])
+    return added
+
+
 def fx_prepare(scenes, topic, imgdir):
     """Plans (and prepares the pictures of) every editing technique of the video. Returns the overlay list for build_video.
     Every stage can fail on its own: what fails is logged loudly and the stages that still work are used (never a silent plain video)."""
@@ -8376,9 +8181,7 @@ def fx_prepare(scenes, topic, imgdir):
                 plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
             except Exception as e:  # noqa
                 log("edit fx: coverage pass failed:", type(e).__name__, str(e)[:120])
-        n_fb = 0 if GEMINI_KEY else fx_cover_fallback(rows, ann, plan)   # the passage cards are only a no-AI emergency; with the AI every uncovered sentence gets a NEWLY DESIGNED overlay
-        if n_fb:
-            plan, audit = fx_plan(rows, ann, seed=sum(ord(c) for c in str(topic)) % 9973)
+        n_fb = fx_fill_bare(rows, plan)
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
     placed = {}
@@ -8437,8 +8240,6 @@ FX_SRC_OUT = {"s10": "fly_out", "s16": "fly_out", "s21": "fly_out", "card_tr": "
 
 
 def fx_out_for(ov):
-    if ov["kind"] == "custom":
-        return "rev", float(ov["p"].get("_el") or 1.2), 0.40
     if ov["kind"] == "source":
         return FX_SRC_OUT.get(ov["p"].get("style"), "slide_blur"), 0, 0.40
     return FX_OUT.get(ov["kind"], ("fade", 0, 0.40))
@@ -8512,7 +8313,7 @@ def fx_exit_items(items, style, xo, seed):
 FX_MIN_SHOW = {"map_travel": 5.5, "multi_map": 5.5, "many_images": 5.5, "crowd_images": 5.0, "gather": 5.5, "enumerate": 5.5, "attributes": 5.5, "connection": 5.0, "research_center": 4.5,
                "tick_cross": 5.0, "table_reports": 5.5, "char_reports": 5.5, "person_fact": 5.0, "media_report": 4.5, "right_wrong": 5.0, "year_slider": 4.2, "month_slider": 4.2,
                "diary_book": 4.5, "split_compare": 4.5, "new_old": 4.0, "past_green": 4.0, "split_ba": 3.5, "question": 3.0, "talk_bubbles": 3.2, "place_corner": 3.5, "name_patti": 3.5,
-               "relation_names": 4.0, "famous_person": 4.5, "source": 5.0, "custom": 5.0}
+               "relation_names": 4.0, "famous_person": 4.5, "source": 5.0}
 FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (coming in + staying + going out): it must not vanish the moment it has come
 
 
@@ -8531,8 +8332,6 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         need = FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT)
         if o["kind"] == "source" and (o.get("p") or {}).get("style") in ("s10", "s16", "s21", "card_tr"):
             need = 4.0
-        if o["kind"] == "custom":
-            need = max(need, float((o.get("p") or {}).get("_el") or 0) + 3.2)
         seg_start = segs[k - 1]["t1"] if k > 0 else 0.0
         floor_t = max(seg_start, o.get("rt0", seg_start))
         if end_abs - t0 < need:                                          # 1) start a little earlier (not before the sentence begins)
@@ -8544,7 +8343,10 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": glide,
                    "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
         style, el, ol = fx_out_for(ov)
-        if end_abs - t0 < 1.2:                                           # not even this much room
+        if end_abs - t0 < 1.2 and glide:                                 # short sentence: stay until the glide starts
+            end_abs = gs - 0.05
+            t0 = max(seg_start, min(t0, end_abs - 1.2))
+        if end_abs - t0 < 0.6:                                           # not even this much room
             ov["dead"] = True
             ov["skipped"] = True
             log(f"edit fx: {o['kind']} at {t0:.1f}s has only {end_abs - t0:.1f}s before its picture glides away, skipped")
@@ -8861,8 +8663,6 @@ FX_SFX_IN = {
 }
 FX_SFX_SRC = {"paper": [(0.0, "paper", 0.7)], "type": [(0.12 + 0.045 * i, "type", 0.55) for i in range(16)]}
 FX_SFX_OUT = {"slide_blur": ("whoosh", 0.5), "fly_out": ("paper", 0.45), "curl": ("flip", 0.7), "glitch": ("glitch", 0.8), "shrink": ("pop", 0.5), "slide_page": ("whoosh", 0.55), "rev": ("whoosh", 0.35)}
-FX_SFX_CUSTOM = {"patti": ("stamp", 0.8), "glow": ("thud", 0.7), "card": ("paper", 0.7), "polaroid": ("shutter", 0.6), "circle": ("pop", 0.7), "bubble": ("pop", 0.8),
-                 "arrow": ("swish", 0.7), "tag": ("pop", 0.5), "text": ("stamp", 0.6), "line_label": ("tick", 0.6), "mark": ("ding", 0.6)}
 
 
 def fx_sfx_events(fxs):
@@ -8875,8 +8675,6 @@ def fx_sfx_events(fxs):
         if k == "source":
             st = (ov["p"].get("style") or "")
             lst = FX_SFX_SRC["paper"] if st in ("s10", "s16", "s21", "card_tr", "paper_full", "page_flip", "s19") else FX_SFX_SRC["type"]
-        elif k == "custom":
-            lst = [(float(e.get("delay") if e.get("delay") is not None else 0.3 * i) + 0.05, *FX_SFX_CUSTOM.get(str(e.get("t")), ("pop", 0.5))) for i, e in enumerate((ov["p"].get("design") or {}).get("elements") or [])]
         else:
             lst = FX_SFX_IN.get(k, [(0.0, "whoosh", 0.5)])
         for off, name, g in lst:
