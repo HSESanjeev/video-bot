@@ -1317,6 +1317,18 @@
    "voice": "gemini Charon",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-26T07:01:09+00:00",
+   "topic_en": "Kolhapur Sisters Mystery",
+   "title_hi": "कोल्हापुर की दो बहनें: अपहरण और अपराध की जांच",
+   "category": "custom",
+   "style": "investigation",
+   "mood": "tense",
+   "seconds": 134,
+   "voice": "gemini Charon",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }

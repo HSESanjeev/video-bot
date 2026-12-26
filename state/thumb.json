@@ -1,7 +1,4 @@
 {
- "layout": "bottom",
- "accent": 3,
- "styles": [
-  "banner_zoom"
- ]
+ "layout": "side",
+ "accent": 0
 }
