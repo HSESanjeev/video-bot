@@ -1230,53 +1230,26 @@ def passages_block(limit=150):
 
 
 STORY_VOICE = """
-=== THE STORYTELLING CRAFT OF THIS CHANNEL (a close study of the owner's favourite video: learn HOW it keeps people watching, then do the same with THIS story, in your own words; never copy its sentences) ===
-
-VOICE: a smart friend telling a shocking TRUE story face to face, in Hindi mixed with the English words people really say (written in Devanagari). Fast, direct, a little informal. Mostly short spoken lines (6-14 words), and after a heavy moment a very short line (3-6 words) that lands. Background and explanation run in longer flowing lines with "और", "लेकिन", "क्योंकि", "यानी कि". Every new term is explained in the same breath ("रीइनकार्नेशन यानी पुनर्जन्म"). Never news-reader, never textbook.
-
-THE SKELETON OF THE FAVOURITE VIDEO (follow this order; every part is made from the real facts of THIS story):
- A. THE HOOK (first 30-40 seconds, no greeting): ONE big stark claim line about the case ("the case that shook not only India but the world" type), then 2-3 FLASH TEASERS: sharp, physical, unexplained single moments taken from LATER in the story (what a body did, a sound, how a witness's hands and feet went cold, who had to travel to a small village), then ONE unanswered question that sounds impossible. Nothing is explained. These teasers are promises: each of them MUST come back later, at its own place, told in full.
- B. THE BACKGROUND THAT MAKES YOU CARE (about 10-15% of the video): exact place, district, year, family; then the hard facts of the person's early life one after the other, each with a date or place (a parent lost at a young age, being left with relatives, married young, a husband working far away, long loneliness). Tell it plainly, no melodrama. Let one small happiness appear (a child, a friend) so the viewer relaxes... and then turn with one line: "at the very same time something happened that changed the life for ever" and, in the same breath, say what it will cost or who will have to come because of it (a FORESHADOWING line: nobody dreamed that later ...).
- C. THE FIRST STRANGE EVENT, told through the senses: exactly where she/he was, what the body did, what was heard (sounds), what the eyes did, how long it lasted, who watched and how they reacted (nobody dared to go near, hands and feet went cold, children taken inside). Then the person comes back normal and remembers nothing. Everyone says it was a one-off... and the next line is a short blow: "everybody was wrong, this was only the beginning".
- D. REPEAT AND ESCALATE: the same thing happens again, "exactly the same as last time", but now a new witness sees it, then it happens more often; show normal life between the attacks (laughing, cooking, feeding the child) and the sudden break in the middle of an ordinary act; show the family trying everything (healers, rituals) and slowly getting used to a life that is not normal. Each repetition adds ONE new detail or ONE new witness.
- E. THE COUNTDOWN: a prediction, a deadline or a ticking date with an exact calendar date. Then: two quiet days (false calm) -> the day comes -> the precautions people take (avoid stairs, water, fire) -> by evening they relax ("half the day is gone, maybe it will not come true") -> and then it happens. The false relief just before the hit is the most important beat of the video.
- F. THE EVENT AND THE PROOF: the crowd, who checked what (breath, pulse), the expert who declared it, the rituals already started (bathing, dressing, wood being collected) and then a SMALL HUMAN DETAIL during the ritual that breaks everything (someone combing the hair, a hand that moves). Slow down here, short lines, present tense for the 4-6 key lines. When the sources give two versions of a number (5 minutes or 45 minutes) say BOTH and say which one the paper documents.
- G. THE TWIST OF IDENTITY: after that, the person is not the same: new clothes, new habits, does not recognise the husband / parents / child, says a different name and place and asks for people nobody knows. The family first gives the sensible explanation (shock, mental balance) -> weeks and months pass (say how many) -> evidence quietly piles up (letters from a person who cannot write, a story spreading to nearby villages).
- H. THE ARRIVAL AND THE TEST: an outsider comes on an exact date. The first meeting is the emotional peak (she runs and hugs him, he does not know her). Then the TEST: question after question, EACH answered correctly (names, objects, places, details), in ESCALATING difficulty ("six out of six", "seventeen faces in all"), and the hardest one comes LAST (the final photograph) where the person breaks down and reveals the buried secret (who did what, when). Then the line of the one person who can confirm it. Then the village's one big question on every face, "who is this person?" - and only NOW you go back and tell the other side of the story (the flashback), with its own dates (and do the date arithmetic out loud: "exactly two months later").
- I. THE INSTITUTIONS ARRIVE: how the news reached the experts (a newspaper report on an exact date), who they are (name, university, post, how many cases they had studied in how many years), what they did (towns visited, old papers collected, photographs re-tested, number of people interviewed, letters studied), the exact years of the investigation, where it was published and what they concluded, then more researchers with their own angle, and the last follow-up with the final fate of the person. Numbers everywhere.
- J. THE OTHER SIDE (when the sources have one: science, police, doubters): turn the viewer's attention with ONE line ("now listen carefully to what comes next"), name the trick that made the story so convincing, explain the doubters' two or three tests in plain words, APPLY them to this case as a checklist ("five out of five match") and then say the question the viewer is surely asking ("fine, but how did she know ...?") and answer it with a NEW fact that is itself a small twist. The critical part must never turn into a lecture: every point is a new question or a new reveal.
-Adapt the letters to the kind of story (crime, accident, disaster, scam, discovery, a person's life): keep the order cold-hook -> care -> first event -> escalation -> countdown -> event -> twist -> proof -> institutions -> other side. Do not invent a supernatural element, a countdown or a test that the sources do not have; use only what is really there and make the most of it.
-
-LINE-LEVEL HABITS TO COPY:
- - FORESHADOW WITH A COST: "nobody ever thought that later ... would have to come to this village" - say what will happen later, not how.
- - REACTION LINES: after every strange or shocking act, one line on how the witnesses reacted (what they did with their bodies).
- - THE ANSWER IS KEPT BACK: the viewer is made to ask the question first; the cause or name comes a few lines later or in the next scene.
- - TIME STITCHES: always say how much time passed ("a week later", "exactly two months after", "three months went by like this") and give exact dates for the key days.
- - NUMBERS AS PROOF: "X out of Y", the count of people, photos, years, cases, pages. Say them plainly.
- - QUOTE THE PAPER: now and then say where a fact is written (a named university, report, journal, newspaper) and that the viewer can check it; say it as one short natural line, not a source list.
- - ANTICIPATE THE VIEWER: 2-3 times in the video say what the viewer is surely thinking right now ("here your question will be ...") and then answer it later with something new.
- - SMALL ODD HUMAN DETAILS: a changed way of wearing clothes, asking for people by name, a handwriting that changed. They give goosebumps; use only the ones the sources report.
- - RE-HOOK AT EVERY ACT: the last line before each big part hangs on something unfinished ("but this was only the start", "the real problem began on ..."), each time in different words.
- - Never invent dialogue, thoughts, names or facts; quote a spoken line only when the sources give it. If a detail is not in the sources, leave it out.
- - Never read out any sponsor, link or advertisement. Say where things stand NOW at the end and close on ONE strong line that fits this story (a fact, an honest open question, a small human detail), never a summary of the whole video.
-
-PACE: a new fact, person, date or small twist at least every 5-6 lines; a bigger turn about every 45-60 seconds; the first strange event within the first quarter of the video; the climax is told slowest, the explanations quickest.
-
-=== VARIETY (very important) ===
-Every video must sound different. Do NOT use any fixed hook, catch phrase, re-hook or closing line that could appear in every video. Never copy any sentence of the owner's sample video; copy only the CRAFT above.
-BANNED PHRASES (never write these or close variants): "यह कोई मूवी की कहानी नहीं है", "आप किस्मत देखिए", "ये इंपॉर्टेंट पार्ट है इसको याद रखिएगा", "आगे जानेंगे", "लेकिन असली राज़ अभी बाक़ी है",
-"आपको क्या लगता है? कमेंट में बताइए", "थैंक यू", "तो टॉपिक पे वापस आते हैं", "अब देखिए", "सबके लिंक डिस्क्रिप्शन में हैं", "कुछ भी मैं अपने मन से नहीं बोल रहा".
-Use your own new words each time for the hook, for the middle remarks and for the ending.
+=== STORYTELLING: A NETFLIX-STYLE TRUE-STORY DOCUMENTARY, IN SPOKEN HINDI ===
+VOICE: one calm, confident narrator. Cinematic but plain: concrete images, short sentences, then a longer one. The tension comes from facts and timing, never from shouting or hype words. No greeting, no talk to the viewer about the video, no "friends".
+SHAPE (use only what the sources really have):
+ 1. COLD OPEN: drop into one precise moment (date, place, a person doing something) and cut away just before we learn what it means.
+ 2. THE WORLD BEFORE: who these people were and what an ordinary day looked like, through two or three concrete details.
+ 3. THE BREAK: the event that changed everything, told moment by moment.
+ 4. THE SEARCH: each new clue, witness, record or expert raises a sharper question. Cross-cut between what people believed then and what the records show.
+ 5. THE TURN: the strongest documented reveal, held back until here and set up fairly earlier.
+ 6. THE OTHER ACCOUNT: doubts, contradictions and competing explanations, each given fairly.
+ 7. AFTERMATH: where the people are now, ending on one quiet, exact image or fact.
+CRAFT: every scene is a scene (someone, somewhere, doing something), not a summary. Let a number or a quote stand alone in its own short line. End each act on an unresolved fact. Never invent dialogue, thoughts, weather, sounds or details for atmosphere: if the sources do not say it, leave it out.
 """
 
 
 SCRIPT_RULES = """RULES FOR THE SCRIPT
-- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
+- Narration language: simple, spoken Hindi in Devanagari, like a Netflix true-story documentary narrator. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is THE HOOK (A in the skeleton below): 35-50 words = ONE stark claim line about the case + 2-3 flash teasers (sharp physical moments from LATER in the story, unexplained) + ONE unanswered impossible-sounding question. It does NOT reveal how it ends; every teaser is told in full later in the video. Fresh words, no stock phrase.
-- Scene 2 goes back to the beginning of the story (who, where, when) and starts the background (B), then follow the skeleton below.
-- At the end of every big act add ONE short re-hook line (something unfinished, true to what follows), each in new words for THIS story, never a stock phrase.
-- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the ending habit in the craft section below.
+- Scene 1 is the COLD OPEN: 35-50 words, one precise real moment, nothing explained yet, the ending not revealed.
+- Scene 2 goes back to the beginning (who, where, when), then follow the documentary shape given below.
+- NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the AFTERMATH step below.
 - Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
 - Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
 - Neutral on religion and politics; report what happened and what the sources say, never mock or promote any belief.
@@ -1300,27 +1273,20 @@ MOOD_NAMES = ["mystery", "epic", "wonder", "calm", "tense", "life", "space"]
 
 
 HOOK_FORMS = [
-    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story (sharp physical moments or sounds), then one impossible-sounding question - exactly the hook of the owner's favourite video",
-    "ONE stark claim line about the case, then 2-3 unexplained flash teasers from LATER in the story, then one impossible-sounding question - exactly the hook of the owner's favourite video",
-    "a cold open inside the most violent / tense real moment (sharp physical detail), then one line saying it is real, then go back to the start",
-    "a cold open made of a single real sound, object or sentence said at the key moment, then a short pause line, then go back to the start",
-    "start with the final consequence in one stark line (who is dead / jailed / missing today), then ask how it ever came to that, then go back to the start",
-    "start with an ordinary morning of the main person (place, date, small habit) and let one odd detail break it in the 4th line, then go on",
-    "start with a surprising number or fact of the case, one line that makes it feel real, then jump to the day it all began",
+    "a cold open on one dated real moment, cut off before its meaning is clear",
+    "a cold open on one real object or record, and the question it raises",
+    "a cold open on the sentence or finding that does not fit, then back to the beginning",
 ]
 MID_FORMS = [
-    "one short remark to the viewer that the next part is the turning point",
-    "one short line pointing out an ironic coincidence in the real facts",
-    "one short line saying what nobody around the person knew at that moment",
-    "one short line that explains a rule or system the viewer needs to understand the next scene",
-    "one short question the viewer is surely asking right now, answered a few lines later",
+    "a time jump with an exact date",
+    "a contrast between what was believed and what a record shows",
+    "one short line on what the people in the story did not yet know",
+    "a single number or quote left alone in its own line",
 ]
 END_FORMS = [
-    "end on where each main person is today, in two short lines, then one calm closing line",
-    "end on the one rule / system / mistake this case exposed, in plain words, then stop",
-    "end on the strongest documented fact, with no comment at all",
-    "end on one honest open question that the investigation has not answered yet",
-    "end on a small human detail about the main person after the event, then stop",
+    "a quiet present-day fact about the main person or place",
+    "the one documented question that is still open",
+    "a return to the image of the cold open, now understood",
 ]
 _VARIETY = {}
 
@@ -1708,6 +1674,7 @@ def apply_voice_eq(src, out):
     because boosts of up to +20 dB would otherwise distort. The length of the audio does not change."""
     if os.environ.get("VOICE_EQ", "1").strip().lower() in ("0", "off", "no"):
         shutil.copyfile(src, out)
+        log("VOICE EQ: OFF (variable VOICE_EQ)")
         return
     entries = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ_BANDS)
     tmp = Path(str(out) + ".f32.wav")
@@ -1719,6 +1686,23 @@ def apply_voice_eq(src, out):
     run(["ffmpeg", "-y", "-i", tmp, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false:attack=5:release=60:latency=true",
          "-c:a", "pcm_s16le", out])
     tmp.unlink(missing_ok=True)
+    log(f"VOICE EQ: applied ({len(VOICE_EQ_BANDS)} bands, level gain {gain:+.1f} dB)")
+
+
+def log_eq_proof(before, after):
+    """Writes into the log how much the sound really changed: treble (1-8 kHz) compared with the 250 Hz area."""
+    try:
+        np = _np()
+
+        def tilt(p):
+            r = subprocess.run(["ffmpeg", "-v", "error", "-t", "90", "-i", str(p), "-ac", "1", "-ar", "44100", "-f", "f32le", "-"], capture_output=True, check=True)
+            x = np.frombuffer(r.stdout, np.float32)
+            f = np.fft.rfftfreq(len(x), 1 / 44100)
+            e = np.abs(np.fft.rfft(x)) ** 2
+            return 10 * np.log10((e[(f >= 1000) & (f < 8000)].mean() + 1e-12) / (e[(f >= 200) & (f < 320)].mean() + 1e-12))
+        log(f"VOICE EQ check on the final voice: treble changed by {tilt(after) - tilt(before):+.1f} dB against 250 Hz (screenshot: about +13)")
+    except Exception as e:  # noqa
+        log("VOICE EQ check not possible:", type(e).__name__)
 
 
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
@@ -1788,7 +1772,7 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts), encoding="utf-8")
     raw, voice = tdir / "voice_raw.wav", tdir / "voice.wav"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", raw])
-    apply_voice_eq(raw, voice)
+    shutil.copyfile(raw, voice)   # the equaliser is applied at the final mix (mux_final)
     total = ffprobe_dur(voice)
     V = [0.0] + cuts + [total]  # sentence k owns [V[k], V[k+1]]
     for k in range(1, len(V)):
@@ -2041,43 +2025,6 @@ def camera_look(path):
     a = np.asarray(im, np.float32)
     a = a + np.random.default_rng(len(str(path))).normal(0, 4.5, a.shape[:2])[..., None]
     Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(path)
-
-
-def img_cloudflare_ref(prompt, out, refs, size=(1920, 1080)):
-    """Cloudflare FLUX.2 klein with reference portraits: the SAME faces in a new scene (up to 4 people)."""
-    model = os.environ.get("CF_REF_MODEL", "@cf/black-forest-labs/flux-2-klein-4b")
-    if not (CF_ACCOUNTS and refs) or CF_STATE["dead"] or CF_STATE.get("noref") or model in ("0", "off"):
-        return False
-    who = {str(v): CAST["chars"][c]["name"] for c, v in CAST["refs"].items() if c in CAST["chars"]}
-    files, legend = {}, []
-    for i, p in enumerate(refs[:4]):
-        im = Image.open(p).convert("RGB")
-        im.thumbnail((500, 500))   # the model takes inputs below 512x512
-        buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=90)
-        files[f"input_image_{i}"] = (f"r{i}.jpg", buf.getvalue(), "image/jpeg")
-        legend.append(f"image {i} is {who.get(str(p), 'a person of the story')}")
-    text = ("Reference portraits: " + ", ".join(legend) + ". Keep exactly the same face, hair, skin tone and age for each of them, "
-            "with the expression and pose of this new real photograph: " + prompt)
-    acc, tok = CF_ACCOUNTS[min(CF_STATE["i"], len(CF_ACCOUNTS) - 1)]
-    try:
-        r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{model}", headers={"Authorization": f"Bearer {tok}"},
-                          data={"prompt": text[:2000], "width": "1024", "height": "576"}, files=files, timeout=150)
-    except requests.RequestException as e:
-        note_fail("cloudflare-ref", type(e).__name__)
-        return False
-    if not r.ok:
-        note_fail("cloudflare-ref", f"HTTP {r.status_code} {(r.text or '')[:120]}")
-        if r.status_code in (400, 401, 403, 404):
-            CF_STATE["noref"] = True
-            log("same-face model not usable (", r.status_code, "): faces may differ between pictures")
-        return False
-    b64 = (r.json().get("result") or {}).get("image")
-    if not b64:
-        return False
-    fit_image(base64.b64decode(b64), out, size)
-    camera_look(out)
-    return True
 
 
 def img_cloudflare(prompt, out, size=(1920, 1080), dims=None):
@@ -2570,9 +2517,9 @@ def english_search(txt):
     return en
 
 
-def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, refs=()):
-    if ai_only:  # true-story cast pictures: AI only, built from the story bible (see CAST)
-        return gen_image_cast(prompt, out, refs)
+def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False):
+    if ai_only:
+        return gen_image_ai(prompt, out)
     query, entity = english_search(query), english_search(entity)
     suffix = {"photo": STYLE_PHOTO, "thumb": STYLE_THUMB}[kind]
     size = (1920, 1080)
@@ -3076,6 +3023,10 @@ def empty_side(img):
 
 def mux_final(silent, voice, music, out, max_mb=None, sfx=None):
     """Voice (only one constant gain) + quiet music that fades in at the start and out at the end. No ducking, no compressor, no processing of the voice."""
+    eq = Path(str(out) + ".voice_eq.wav")
+    apply_voice_eq(voice, eq)
+    log_eq_proof(voice, eq)
+    voice = eq
     dur = ffprobe_dur(voice)
     g = _voice_gain_db(voice)
     log(f"voice level: constant gain {g:+.1f} dB (EQ was already applied to the speech)")
@@ -3752,228 +3703,24 @@ def fmt_time(sec):
 
 CLIPS_MAX = [int(os.environ.get("MAX_CLIPS", "8" if TEST_SEC else "30"))]
 
-CAST_ON = os.environ.get("CAST", "1") != "0"
-
-CAST = {"on": False, "style": "", "chars": {}, "locs": {}, "refs": {}, "gem_dead": False, "gem_fail": 0, "gem_ok": 0}
-
-GEMINI_IMG_MODELS = [m.strip() for m in os.environ.get("GEMINI_IMAGE_MODELS", "gemini-2.5-flash-image").split(",") if m.strip()]
-
-CAST_REF_MAX = int(os.environ.get("CAST_REF_MAX", "4"))
-
-CAST_REF_USE = os.environ.get("CAST_REF_USE", "1") != "0"
-
-ANATOMY = "natural human proportions, well formed faces and hands, calm natural posture, animals with their true body shape"
-CAST_SUFFIX = (REAL_LOOK + ", natural real human faces, no text, no letters, no watermark, no logo, " + ANATOMY)
-
-CAST_FRAMING = ("close-up", "medium", "wide", "over-the-shoulder", "low-angle", "detail")
+ANATOMY = "natural human proportions, well formed faces and hands, animals with their true body shape"
+AI_SUFFIX = (REAL_LOOK + ", natural real human faces, no text, no letters, no watermark, no logo, " + ANATOMY)
 
 
-def _slug(s):
-    return re.sub(r"[^a-z0-9_]+", "_", str(s or "").lower()).strip("_")[:24]
-
-
-def cast_build(script):
-    """One Gemini call: the visual bible of the story. Does nothing unless the story is about people (STORY_CTX) and a Gemini key exists."""
-    CAST.update({"on": False, "style": "", "chars": {}, "locs": {}, "refs": {}, "gem_dead": False, "gem_fail": 0, "gem_ok": 0})
-    if not (CAST_ON and GEMINI_KEY):
-        log("cast: off (CAST=0 or no Gemini key)")
-        return CAST
-    text = " ".join(sc["narration_hi"] for sc in script["scenes"])
-    prompt = f"""A true-story documentary will be illustrated with AI pictures. To keep EVERY picture consistent (same people, same village), write the VISUAL BIBLE once.
-Story setting: {STORY_CTX.get('text', '')}
-Story (Hindi or English):
-{text[:7000]}
-
-Return ONLY JSON:
-{{"style": "ONE English line (max 30 words): the look of every picture, e.g. 'muted warm film colours, soft window light, grainy 35mm documentary, rural Uttar Pradesh 1980s'",
- "characters": [{{"id": "short_lowercase_slug", "name_en": "name as in the story, English letters", "name_hi": "the same name in Devanagari", "desc": "ONE English sentence of 25-40 words, always the same: age, build, skin tone, face shape, hair, the exact clothes with colours, one distinguishing feature. Everyday people of this culture and era."}}],
- "locations": [{{"id": "short_lowercase_slug", "desc": "20-35 English words: building material, colours, objects, light. Same words will be pasted into every picture there."}}]}}
-Rules: only people who really appear or are named in the story, the main person first, at most 6 characters and 5 locations. Never write real famous people's names. No text or letters in any description."""
-    try:
-        out = gemini_json(prompt, 0.3)
-    except Exception as e:  # noqa
-        log("cast: bible failed, normal pictures are used:", str(e)[:120])
-        return CAST
-    chars, locs = {}, {}
-    for c in (out.get("characters") or [])[:6]:
-        if isinstance(c, dict) and _slug(c.get("id")) and len(str(c.get("desc") or "").split()) >= 8 and str(c["desc"]).isascii():
-            chars[_slug(c["id"])] = {"name": clean_short(c.get("name_en"), 30) or _slug(c["id"]), "name_hi": clean_short(c.get("name_hi"), 30), "desc": clean_short(c["desc"], 330)}
-    for l_ in (out.get("locations") or [])[:5]:
-        if isinstance(l_, dict) and _slug(l_.get("id")) and len(str(l_.get("desc") or "").split()) >= 6 and str(l_["desc"]).isascii():
-            locs[_slug(l_["id"])] = clean_short(l_["desc"], 260)
-    style = clean_short(out.get("style"), 220)
-    if not chars or not style.isascii():
-        log("cast: bible unusable, normal pictures are used")
-        return CAST
-    CAST.update({"on": True, "style": style, "chars": chars, "locs": locs})
-    log(f"cast: {len(chars)} characters, {len(locs)} locations, style: {style[:80]}")
-    return CAST
-
-
-def cast_apply(sh, r):
-    """Rebuild one picture prompt from the fixed descriptions + what happens in this sentence (who, how many people, the feeling)."""
-    named = named_characters(str(sh.get("text_hi") or ""))
-    ids = list(dict.fromkeys(named + [c for c in (r.get("chars") or []) if c in CAST["chars"]]))[:3]
-    loc = r.get("loc") if r.get("loc") in CAST["locs"] else (next(iter(CAST["locs"]), "") if not ids else "")
-    act = clean_short(r.get("action_en"), 260) or clean_short(sh.get("prompt_en"), 260) or "a quiet moment of the story"
-    fr = str(r.get("framing") or "medium").lower()
-    fr = fr if fr in CAST_FRAMING else "medium"
-    try:
-        crowd = int(float(r.get("crowd") or 0))
-    except Exception:  # noqa
-        crowd = 0
-    crowd = crowd if crowd >= 4 else 0
-    crowd = min(crowd, 12)
-    if crowd:
-        fr = fr if fr in ("medium", "wide") else "wide"      # a group needs room
-    if talking_pair(str(sh.get("text_hi") or "")) and len(named) >= 2:
-        fr = "medium"
-        act = (f"{CAST['chars'][named[0]]['name']} is speaking to {CAST['chars'][named[1]]['name']}, both in the same frame, face to face; "
-               f"{CAST['chars'][named[0]]['name']} has the mouth open, {CAST['chars'][named[1]]['name']} is listening. {act}")
-    parts = [f"{fr} shot, {act}"]
-    if crowd:
-        parts.append(f"a loose group of {crowd + len(ids)} clearly separate people in total standing side by side (not overlapping, most faces visible), the named characters among them, the others ordinary villagers of the same region")
-    emo = clean_short(r.get("emotion_en"), 160)
-    sh["need_people"], sh["need_emotion"] = (crowd + len(ids) if crowd else 0), emo
-    if emo:
-        parts.append("The feeling must be clearly visible in the faces and the body language: " + emo)
-    for c in ids:
-        parts.append(f"{CAST['chars'][c]['name']}: {CAST['chars'][c]['desc']}")
-    if loc:
-        parts.append("Setting: " + CAST["locs"][loc])
-    parts.append(CAST["style"])
-    sh["prompt_en"] = clean_short(". ".join(p_.rstrip(". ") for p_ in parts), 1100)
-    sh["query_en"] = sh["entity_en"] = sh["clip_en"] = ""
-    sh["motion"] = False
-    sh["ai_only"] = True
-    sh["cast_ids"] = ids
-
-
-def cast_plan(scenes, topic=""):
-    """After the shots exist: tell which characters / location / action / framing each NEW picture needs, then rebuild its prompt."""
-    if not CAST["on"]:
-        return 0
-    rows = []
-    for i, sc in enumerate(scenes):
-        if sc.get("type") != "photo":
-            continue
-        for k, sh in enumerate(sc.get("shots") or []):
-            if str(sh.get("prompt_en") or "").strip() or sh.get("clip_en"):
-                rows.append((i, k, sh))
-    bible = "\n".join(f"{cid}: {c['name']} - {c['desc']}" for cid, c in CAST["chars"].items())
-    places = "\n".join(f"{lid}: {d}" for lid, d in CAST["locs"].items())
-    n = 0
-    for a in range(0, len(rows), 20):
-        part = rows[a:a + 20]
-        listing = "\n".join(f"S{i}.{k}: {sh.get('text_hi', '')}" for i, k, sh in part)
-        prompt = f"""Hindi narration sentences of a true-story documentary (topic: {topic}). For each sentence decide the ONE picture that shows what the sentence says.
-CHARACTERS (use only these ids):
-{bible}
-LOCATIONS (use only these ids):
-{places}
-For each sentence return: "chars": ids of the main characters visible (0-3; [] for an empty place, an object or a detail), "crowd": how many ADDITIONAL unnamed people are in the picture (0 normally; 5 to 11 when the sentence is about villagers, a family, witnesses, a crowd, a gathering, "everyone"), "loc": a location id or "", "action_en": what is visible, one English sentence (max 30 words: pose, action, objects; never repeat the characters' looks, they are added automatically), "emotion_en": the feeling that is spoken, shown as face + body (e.g. "furious: deep frown, clenched teeth, shouting open mouth, pointing hand, leaning forward" / "terrified: wide eyes, pale, backing away" / "grieving: crying, hands on the face"); "" only when no feeling is spoken, "framing": one of {', '.join(CAST_FRAMING)}.
-Vary the framing from sentence to sentence. Show only what the sentence says, never invent events.
-Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"crowd":0,"loc":"","action_en":"","emotion_en":"","framing":"medium"}}]}}
-{listing}"""
-        try:
-            out = gemini_json(prompt, 0.3)
-        except Exception as e:  # noqa
-            log("cast: tagging failed for a batch:", str(e)[:100])
-            out = {}
-        got = {str(r.get("id")): r for r in (out.get("shots") or []) if isinstance(r, dict)}
-        for i, k, sh in part:
-            cast_apply(sh, got.get(f"S{i}.{k}", {}))
-            n += 1
-    log(f"cast: {n} picture prompts rebuilt from the story bible")
-    return n
-
-
-def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
-    """Gemini image model with the reference portraits attached: the same face in a new scene. Switches itself off after repeated failures."""
-    if CAST["gem_dead"] or not (GEMINI_KEY and CAST_REF_USE and ref_paths and GEMINI_IMG_MODELS):
-        return False
-    parts = []
-    for p in ref_paths[:2]:
-        im = Image.open(p).convert("RGB")
-        im.thumbnail((768, 768))
-        buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=88)
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
-    parts.append({"text": "The reference photos show the people of this story. Keep each person's face, hair, skin tone and build EXACTLY the same as in their reference photo. "
-                          "Create a NEW 16:9 picture of this moment that looks like a real unedited, slightly imperfect smartphone photo (flat natural light, grain, real skin texture, not cinematic, not illustrated). Keep the same people (face, age, clothes) as in the reference photos, but their FACIAL EXPRESSION and BODY LANGUAGE must show exactly the feeling described below (anger, fear, grief ... ), do NOT copy the neutral expression of the reference, and show exactly the number of people described: " + prompt + " No text or letters in the picture."})
-    for model in GEMINI_IMG_MODELS:
-        for with_ratio in (True, False):
-            gc = {"responseModalities": ["IMAGE"]}
-            if with_ratio:
-                gc["imageConfig"] = {"aspectRatio": "16:9"}
-            try:
-                r = requests.post(f"{GBASE}/models/{model}:generateContent", headers={"x-goog-api-key": gkey()},
-                                  json={"contents": [{"parts": parts}], "generationConfig": gc}, timeout=150)
-            except requests.RequestException as e:
-                note_fail("gemini-image", type(e).__name__)
-                CAST["gem_fail"] += 1
-                break
-            if r.status_code == 400 and with_ratio:
-                continue  # this model does not know imageConfig: retry without
-            if not r.ok:
-                note_fail("gemini-image", f"HTTP {r.status_code} {re.sub(chr(10), ' ', r.text or '')[:110]}")
-                if r.status_code == 429 and rotate_key(429, r.text):
-                    break  # next picture tries the backup key; this one falls back to Cloudflare
-                CAST["gem_fail"] += 1
-                if r.status_code in (403, 404) or CAST["gem_fail"] >= 3 and CAST["gem_ok"] == 0 or CAST["gem_fail"] >= 8:
-                    CAST["gem_dead"] = True
-                    log("cast: Gemini image model switched off for this run (", r.status_code, ")")
-                break
-            try:
-                for pt in ((r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])):
-                    d_ = pt.get("inlineData") or pt.get("inline_data")
-                    if d_ and d_.get("data"):
-                        fit_image(base64.b64decode(d_["data"]), out, size)
-                        CAST["gem_ok"] += 1
-                        return True
-            except Exception as e:  # noqa
-                note_fail("gemini-image", "bad image: " + type(e).__name__)
-            CAST["gem_fail"] += 1
-            break
-    return False
-
-
-def gen_image_cast(prompt, out, refs=(), suffix=None):
-    """AI only (never a stock photo of a stranger): Gemini with reference portraits -> Cloudflare Flux -> local SD-Turbo."""
+def gen_image_ai(prompt, out):
+    """AI only (never a stock photo of a stranger): Cloudflare Flux -> local SD-Turbo."""
     size = (1920, 1080)
-    full = f"{prompt}, {suffix or CAST_SUFFIX}"
-    chain = []
-    if refs:
-        chain.append(("gemini-ref", lambda: img_gemini_ref(prompt, out, list(refs), size)))
-        chain.append(("cloudflare-ref", lambda: img_cloudflare_ref(full, out, list(refs), size)))
-    chain.append(("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))))
-    chain.append(("local-sd", lambda: img_local_sd(prompt + ", a real smartphone photo, natural light, real skin texture", out, size)))
+    full = f"{prompt}, {AI_SUFFIX}"
+    chain = [("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))),
+             ("local-sd", lambda: img_local_sd(prompt + ", a real smartphone photo, natural light, real skin texture", out, size))]
     for name, fn in chain:
         try:
             if fn() and Path(out).exists():
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
-            log(f"  cast image source {name} failed: {type(e).__name__}: {str(e)[:120]}")
+            log(f"  image source {name} failed: {type(e).__name__}: {str(e)[:120]}")
     return False
-
-
-def cast_refs(scenes, imgdir):
-    """One reference portrait per main character (the ones that appear most), made before the story pictures."""
-    if not CAST["on"]:
-        return
-    freq = {}
-    for sc in scenes:
-        for sh in sc.get("shots") or []:
-            for c in sh.get("cast_ids") or []:
-                freq[c] = freq.get(c, 0) + 1
-    for cid in sorted(freq, key=lambda c: -freq[c])[:CAST_REF_MAX]:
-        p = imgdir / f"cast_{cid}.png"
-        pr = (f"front-facing head-and-shoulders portrait, neutral calm expression, plain soft background. "
-              f"{CAST['chars'][cid]['name']}: {CAST['chars'][cid]['desc']}. {CAST['style']}")
-        if gen_image_cast(pr, p):
-            CAST["refs"][cid] = p
-    log(f"cast: reference portraits made for {sorted(CAST['refs'])}")
 
 
 IMG_NOTE = [""]
@@ -4030,17 +3777,6 @@ def talking_pair(text):
     return (m.group(1), m.group(2)) if m else None
 
 
-def named_characters(text):
-    """Ids of the story characters whose name stands in the sentence, in the order they are named."""
-    found = []
-    for cid, c in CAST["chars"].items():
-        first = (c.get("name_hi") or "").split()
-        m = re.search(r"(?<![\u0900-\u097F])" + re.escape(first[0]), text) if first else None
-        if m:
-            found.append((m.start(), cid))
-    return [c for _, c in sorted(found)]
-
-
 TOGETHER_RE = ((r"तीनों|तीन लोग", 3), (r"दोनों|दो लोग|पति[- ]पत्नी|माँ[- ]बेट|बाप[- ]बेट|भाई[- ]बहन", 2), (r"चारों|चार लोग", 4))
 
 
@@ -4060,7 +3796,7 @@ def plan_people(scenes):
                 "(speaker and listener, people named or meant by he / she / they, both sides of an action such as police and the arrested man; 0 for places and objects, "
                 "6 for a crowd or everyone), and \"action_en\": one vivid English description (max 45 words) of exactly what the camera sees: WHO does WHAT to WHOM, "
                 "which way each one faces, the hand gesture and body posture that the verb needs (e.g. Rani shouting at Raju: mouth wide open, angry frown, index finger "
-                "pointed at Raju; Raju leaning back, looking startled) and EACH person's own facial expression. Use the person's name where the sentence names one.\n"
+                "pointed at Raju; Raju leaning back, looking startled) and EACH person's own facial expression. Use the person's name where the sentence names one. Judge the feeling of THIS sentence only: a plain factual sentence gets relaxed, ordinary faces; describe a feeling with concrete face muscles and a fitting strength (mild, clear or intense); different people react differently, and neighbouring sentences must not repeat the same expression unless the story does.\n"
                 f"Earlier sentences (context only): {before}\n{lines}\n"
                 'Return ONLY JSON: {"s": [{"i": 0, "people": 2, "action_en": "..."}]}', 0.1)
             for r in out.get("s") or []:
@@ -4124,7 +3860,7 @@ def inspect_picture(path, sentence, people, emotion):
         return 0, []
 
 
-def make_checked_picture(sh, out, refs=()):
+def make_checked_picture(sh, out):
     """One picture for one sentence: the number of people and the feeling are written first into the prompt, and a faulty result is made again."""
     people, emotion = picture_needs(sh)
     base = sh["prompt_en"]
@@ -4142,17 +3878,17 @@ def make_checked_picture(sh, out, refs=()):
     if people in (2, 3):
         lead.append(f"all {people} people together in one single photograph, each face clearly visible")
     elif people > 3:
-        lead.append(f"a wide group shot of at least {people} different people, every face clearly visible" + (", all of them " + emotion if emotion and action else ""))
+        lead.append(f"a wide group shot of at least {people} different people, every face clearly visible" + (""))
     prompt = ". ".join(lead + [base])
     ai_only = bool(sh.get("ai_only") or people or emotion)   # a stock photo cannot follow these
     prompt += ". " + SAFE_POSE
     if int(os.environ.get("IMG_RETRY", "0")) <= 0:   # one picture per sentence, no second try, no checking calls: saves quota
-        return gen_image(prompt, out, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=ai_only, refs=refs)
+        return gen_image(prompt, out, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=ai_only)
     best, best_score = None, -1
     keep = Path(str(out) + ".best.png")
     fix = ""
     for attempt in range(1 + int(os.environ.get("IMG_RETRY", "0"))):
-        if not gen_image(prompt + fix, out, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=ai_only, refs=refs):
+        if not gen_image(prompt + fix, out, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=ai_only):
             break
         score, faults = inspect_picture(out, sh.get("text_hi", ""), people, emotion)
         if score > best_score:
@@ -4172,6 +3908,9 @@ def make_checked_picture(sh, out, refs=()):
 
 
 def make_visuals(scenes, imgdir):
+    for sc_ in scenes:
+        for sh_ in sc_.get("shots") or []:
+            sh_.update(ai_only=True, motion=False, query_en="", entity_en="", clip_en="")
     plan_people(scenes)
     """Generate the picture / clip of every shot (one per spoken sentence). Returns (failed, requested)."""
     failed = requested = 0
@@ -4219,7 +3958,7 @@ def make_visuals(scenes, imgdir):
                 continue
             requested += 1
             CF_STATE["used"] += 1
-            if make_checked_picture(sh, p, refs=[CAST["refs"][c_] for c_ in (sh.get("cast_ids") or []) if c_ in CAST["refs"]]):
+            if make_checked_picture(sh, p):
                 sh["image"] = p
                 prev_img = p
                 pool.append(p)
@@ -4227,8 +3966,6 @@ def make_visuals(scenes, imgdir):
             else:  # the picture could not be made (quota used up): the video is still made - a picture of this video is used again
                 failed += 1
                 fill = pick_fill(pool, uses, prev_img, scene_imgs)
-                if fill is None and CAST["refs"]:
-                    fill = list(CAST["refs"].values())[0]
                 if fill is None:
                     fill = emergency_picture(p, i)
                 sh["image"] = fill
@@ -4337,12 +4074,6 @@ def pipeline():
         apply_context(scenes)
     except Exception as e:  # noqa
         log("apply_context failed:", type(e).__name__, str(e)[:100])
-    try:
-        cast_build(script)
-        cast_plan(scenes, topic_en)
-    except Exception as e:  # noqa
-        CAST["on"] = False
-        log("cast failed, normal pictures are used:", type(e).__name__, str(e)[:120])
     prov = "gemini" if VOICE_USED[0].startswith("gemini") else "edge"
     measured = round(word_count(script) / (total / 60), 1)
     if WPM_MIN <= measured <= WPM_MAX:  # only a normal full-length video teaches the speed
@@ -4351,10 +4082,6 @@ def pipeline():
 
     imgdir = WORK / "img"
     imgdir.mkdir()
-    try:
-        cast_refs(scenes, imgdir)
-    except Exception as e:  # noqa
-        log("cast refs failed:", type(e).__name__, str(e)[:120])
     failed, requested = make_visuals(scenes, imgdir)
     abort_pct = float(os.environ.get("IMAGE_ABORT_PCT") or "0")  # 0 = the video is ALWAYS made; e.g. 35 = cancel when more than 35% of the pictures are missing
     if failed:
@@ -8036,7 +7763,11 @@ SENTENCES (Hindi):
 {sents}
 Return ONLY JSON: {{"s": [{{"id": "S0.1", "w": 0, "intro_person": null, ... only the keys that apply}}]}}  (give an entry for every sentence, an empty object when nothing applies)."""
         try:
-            out = gemini_json(prompt, 0.1)
+            try:
+                out = gemini_json(prompt, 0.1)
+            except Exception:  # noqa  (usually a rate limit: wait and ask once more, or these sentences get no overlay)
+                time.sleep(30)
+                out = gemini_json(prompt, 0.1)
         except Exception as e:  # noqa
             log("fx annotate failed:", type(e).__name__, str(e)[:100])
             ok = False
@@ -8285,6 +8016,9 @@ def fx_plan(rows, ann, seed=0):
                 if o["t1"] - mid >= max(FX_MIN_LEN.get(o["kind"], 1.4), 1.2) and mid - q["t0"] >= 1.2:
                     q["t1"] = min(q["t1"], mid)
                     o["t0"] = mid
+                elif o["t1"] - q["t0"] >= 2.0:   # short sentence: the two share its time equally
+                    mid = (q["t0"] + o["t1"]) / 2
+                    q["t1"], o["t0"] = min(q["t1"], mid), mid
                 else:
                     audit.append(f'{row["id"]}: {o["kind"]} has no room next to {q["kind"]}')
                     o["dropped"] = True
@@ -8383,8 +8117,6 @@ def fx_gen(prompt, out):
     if not pr:
         return False
     try:
-        if CAST.get("on"):
-            return gen_image_cast(pr + ", " + CAST.get("style", ""), out)
         return bool(gen_image(pr + ", no text, no letters", out, "photo", ai_only=True))
     except Exception as e:  # noqa
         log("fx picture failed:", type(e).__name__, str(e)[:90])
@@ -8411,6 +8143,8 @@ def fx_make_assets(plan, imgdir):
         return 0
     with ThreadPoolExecutor(max_workers=3) as ex:
         n = sum(ex.map(one, jobs))
+    again = [j for j in jobs if j[1] not in j[0]["assets"]]
+    n += sum(one(j) for j in again)   # a missing picture would cost the whole overlay: one more try
     log(f"edit fx: {n}/{len(jobs)} extra pictures made")
     return n
 
@@ -8428,10 +8162,6 @@ def fx_prepare(scenes, topic, imgdir):
         return []
     rows = fx_rows(scenes)
     seen = {"known": set(), "intro": set()}
-    try:
-        seen["known"] = {str(c.get("name", "")) for c in (CAST.get("chars") or {}).values() if isinstance(c, dict)}
-    except Exception:  # noqa
-        pass
     ann, ok = ({}, False)
     if GEMINI_KEY:
         try:
