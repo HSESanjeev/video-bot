@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-core fonts-liberation libraqm0 libfribidi0
-          pip install -r requirements.txt numpy scipy opencv-python-headless pypdf
+          pip install -r requirements.txt numpy scipy "opencv-python-headless<5" pypdf
           # person cut-out for the editing overlays (outline glow, name behind the head). If it cannot be installed the bot uses GrabCut (opencv) instead.
           pip install rembg onnxruntime || echo "rembg not installed (GrabCut is used)"
           ffmpeg -version | head -1
@@ -106,12 +106,6 @@ jobs:
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
           VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
-          CF_STEPS: ${{ vars.CF_STEPS || '6' }}        # Cloudflare picture quality steps (4 = cheaper, up to 8)
-          IMG_RETRY: ${{ vars.IMG_RETRY || '0' }}      # 0 = every picture is made only once (saves quota)
-          IMG_CHECK_MAX: ${{ vars.IMG_CHECK_MAX || '150' }}   # most pictures Gemini inspects in one run
-          CAMERA_LOOK: ${{ vars.CAMERA_LOOK || '1' }}   # 1 = AI pictures get a plain camera finish
-          YT_RESEARCH_MAX: ${{ vars.YT_RESEARCH_MAX || '4' }}   # YouTube videos / podcasts watched for research (0 = none, faster)
-          VOICE_EQ: ${{ vars.VOICE_EQ || '1' }}   # 1 = the equaliser (Lexis settings) is applied to the voice; 0 = off
           VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
           SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
           # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
@@ -136,6 +130,7 @@ jobs:
           TREND_SHARE: ${{ vars.TREND_SHARE || '1' }}           # 1 = every video is made on a trending topic (0.5 = half of them)
           TREND_STRICT: ${{ vars.TREND_STRICT || '1' }}         # 1 = never fall back to an old / evergreen story: if nothing trending can be verified, the run stops with a Telegram message
           CAST: ${{ vars.CAST || '1' }}                         # 1 = same people / same village in every picture (AI-only pictures for stories)
+          SRC_PHOTO: ${{ vars.SRC_PHOTO || 'all' }}              # photo on source cards: all / wiki / off
           TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = facts only from trusted organisations
         run: |
           if [ "${{ github.event.inputs.mode }}" = "check" ]; then
