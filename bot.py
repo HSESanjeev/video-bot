@@ -6173,12 +6173,26 @@ def ink_photo(img, w, h, seed=4):
     return sep
 
 
+def story_print(first=""):
+    """The small print of a page: this story's own researched text (this card's passage first, then the other passages). No dummy words."""
+    out, seen = [], set()
+    for t in [str(first or "")] + [v["text"] for v in SRC_PARAS.values()]:
+        t = re.sub(r"\[[^\]]{0,20}\]", "", t).strip()
+        # the print fonts are Latin: paragraphs in other scripts would show as empty boxes
+        if t and t not in seen and sum(c < "\u0250" for c in t) > 0.8 * len(t):
+            seen.add(t)
+            out.append(t)
+        if len(out) >= 40:
+            break
+    return " ".join(out)
+
+
 def paper_page(label, title, body, quote, seed, img=None, filler=""):
     """A full page of parchment; returns (page RGBA OWxOH, TB, tb position (panel coords))."""
     pg = parchment(OW, OH, seed).convert("RGBA")
     d = ImageDraw.Draw(pg)
     ff = FX_F("serif_r", 13)
-    words = (filler or body).split() or ["page"]
+    words = story_print(filler or body).split() or str(title or label or "-").split() or ["-"]
     lines, pos = [], 0
     while len(lines) < 18:
         line = []
@@ -7148,7 +7162,7 @@ def paper_news(w, h, headline, body_tb=None, photo=None, seed=1, label="", fille
     d.line([(14, y), (w - 14, y)], fill=(60, 50, 40, 255), width=2)
     y += 8
     ff = FX_F("serif_r", 11)
-    words = (filler or "").split() or ["lorem"]
+    words = story_print(filler).split() or headline.split() or ["-"]
     cw = (w - 40) // 3
     pos = 0
     if photo is not None:
@@ -7204,8 +7218,10 @@ def prep_media_report(ov):
              {"t": body, "role": "serif_r", "size": 22, "fill": (30, 24, 20), "mark": True, "gap": 8}], int(0.7 * W))
     news, _tp = paper_news(pw_, ph_, "", seed=ov["seed"], filler=p.get("filler") or body, mast=True)
     h2 = txt(str(p.get("headline") or p.get("title") or "").upper(), "heavy", 54, (18, 18, 18), max_w=int(0.7 * W), spacing=-3)
-    news.alpha_composite(h2, (30, 44))
     ty = 44 + h2.height + 10
+    # a clean band for the headline and the marked text, so the small print never runs under them
+    ImageDraw.Draw(news).rectangle([14, 34, news.width - 14, ty + tb.h + 12], fill=(238, 232, 214, 255))
+    news.alpha_composite(h2, (30, 44))
     news.alpha_composite(tb.sprite, (30, ty))
     rng = tb.find(p.get("quote") or "")
     bg = fx_dim()
@@ -7256,7 +7272,7 @@ def prep_table_reports(ov):
             a = txt(str(p.get("author") or ""), "serif_r", 11, (20, 20, 20), align="center", max_w=pw_ - 50)
             pg.alpha_composite(a, (14 + (pw_ - a.width) // 2, y))
             y += a.height + 8
-        words = (p.get("filler") or p.get("body") or "research report").split()
+        words = (story_print(p.get("filler") or p.get("body")).split() or ["-"])
         pos = seed
         while y < ph_ - 10:
             line = []
@@ -7303,7 +7319,7 @@ def prep_char_reports(ov):
     bg = fx_dim()
     d = ImageDraw.Draw(Image.new("RGBA", (OW, OH)))
     ff = FX_F("serif_r", 12)
-    words = (p.get("filler") or p.get("body") or "news").split()
+    words = (story_print(p.get("filler") or p.get("body")).split() or ["-"])
     for i in range(40):
         line, pos = [], i * 7
         while d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < OW:
@@ -7368,7 +7384,7 @@ def prep_person_fact(ov):
     bg = fx_dim()
     d = ImageDraw.Draw(Image.new("RGBA", (OW, OH)))
     ff = FX_F("serif_r", 12)
-    words = (p.get("filler") or p.get("body") or "news").split() or ["news"]
+    words = (story_print(p.get("filler") or p.get("body")).split() or ["-"])
     for i in range(44):
         line, pos = [], i * 5
         while d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < OW:
