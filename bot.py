@@ -16,6 +16,7 @@ The voice always gets the owner's 10-band equaliser (VOICE_EQ) and is then broug
 """
 import asyncio
 import base64
+import threading
 import difflib
 import glob
 import io
@@ -33,12 +34,12 @@ import traceback
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import requests
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
-BOT_VERSION = "round-17 deep research, documentary storytelling, voice EQ, overlay fixes"
+BOT_VERSION = "round-18 thriller script, everyday words, calm voice, free photos with source, length fix"
 
 ROOT = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("WORK_DIR", str(ROOT / "work")))
@@ -64,10 +65,10 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi explainer with a deep, warm baritone voice. Style: energetic explanation, like an enthusiastic presenter who is "
-    "making the viewer understand something fascinating: lively, engaged and confident, with natural rise and fall in every sentence and light stress on "
-    "names, numbers, dates and key facts. Very clear articulation. Speak at a normal speed, not rushed, with only short pauses between sentences. "
-    "The same voice, pitch, speed and energy from the first word to the last; no shouting, no whispering, no acting out characters"))
+    "Speak as ONE single male Hindi storyteller with a deep, warm voice. Style: calm but energetic explanation, like a friend telling a gripping mystery. "
+    "Smooth, even and relaxed delivery: do NOT punch, stress or over-emphasise words, names or numbers, do not push the voice, no dramatic jumps in pitch or volume. "
+    "Keep the energy in the interest and the flow, not in loudness. Clear articulation, normal speed, short natural pauses. "
+    "The same voice, pitch and speed from the first word to the last; no shouting, no whispering, no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = (os.environ.get("GEMINI_VOICE") or "Algieba").strip().strip("'\"").capitalize()
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
@@ -1133,8 +1134,14 @@ def passages_block(limit=220):
 
 
 STORY_VOICE = """
-=== STORYTELLING: A PREMIUM STREAMING TRUE-STORY DOCUMENTARY ===
-VOICE: one serious, calm narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences with the key word placed where the voice can stress it; no hype words, no chatty asides.
+=== STORYTELLING: A TRUE STORY THAT PLAYS LIKE A SUSPENSE THRILLER FILM ===
+THRILLER CRAFT (all of it only with real, documented facts; never fake a twist):
+ - Open inside the most tense moment and leave one clear question open. Keep the answer hidden until late.
+ - Every scene ends with a small hook (an odd detail, a door about to open, a fact that does not fit) that the next scene picks up.
+ - Always keep at least one unanswered question running; when one is answered, open the next.
+ - In tense moments use very short sentences, then slow down before a reveal.
+ - REWATCH: show one small real detail early as if it were ordinary; near the end reveal what it actually meant, so the viewer wants to watch again.
+VOICE: one calm narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences that read smoothly in a calm voice; no hype words, no chatty asides.
 STRUCTURE (follow the real material; skip what the sources do not have):
  1. COLD OPEN: drop the viewer into one concrete, documented moment (date, place, what was seen or heard). Stop just before it is explained. End on the central question.
  2. THE WORLD BEFORE: the place, the time, the main people, one telling detail each, so the viewer cares about what they stand to lose.
@@ -1150,6 +1157,8 @@ Do not greet, recap, ask for likes or comments, or say thank you.
 
 
 SCRIPT_RULES = """RULES FOR THE SCRIPT
+- EVERYDAY WORDS ONLY: never use shuddh / bookish Hindi. When the everyday spoken word is English, use that English word, written in Devanagari:
+  एडमिशन (not दाखिला), कैटेगरी (not श्रेणी), सिस्टम (not प्रणाली), ट्रांसफॉर्मेशन (not रूपांतरण), इन्वेस्टिगेशन (not अन्वेषण), गवर्नमेंट or सरकार, रिपोर्ट (not प्रतिवेदन). This also applies to the title and thumbnail text.
 - Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
 - Scene 1 is the COLD OPEN (35-50 words): a concrete documented moment that does not reveal the ending.
@@ -1417,26 +1426,80 @@ def expand_script(script, target_words, facts=""):
     return validate_script(gemini_json(prompt, 0.5))
 
 
-def ensure_length(script, target_words, facts=""):
-    """Up to 3 tries until the script has at least ~90% of the words the chosen length needs."""
-    for attempt in range(1, 4):
-        cur = word_count(script)
-        if cur >= target_words * 0.9:
-            break
-        log(f"script has {cur} words, the selected length needs ~{target_words}: lengthening (try {attempt})")
+def resize_script(script, target_words, facts=""):
+    """Grow / shrink the script a few scenes at a time (one huge JSON rewrite gets cut off and fails)."""
+    cur = word_count(script)
+    ratio = min(2.0, max(0.5, target_words / max(1, cur)))
+    scenes, out = script["scenes"], []
+    whole = " ".join(sc["narration_hi"] for sc in scenes)
+    for a in range(0, len(scenes), 6):
+        block = scenes[a:a + 6]
+        have = sum(len(sc["narration_hi"].split()) for sc in block)
+        want = int(have * ratio)
+        prompt = (f"These are scenes {a + 1}-{a + len(block)} of {len(scenes)} of one Hindi true-story suspense script. Rewrite ONLY these scenes so they have about {want} spoken words (now {have}). "
+                  + ("Add more scenes and real detail from the source passages, without repeating anything told elsewhere in the story. " if ratio > 1 else "Cut the least important details. ")
+                  + "Never invent facts. Keep the order, the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
+                  + 'Return ONLY JSON {"scenes": [...]}.\n'
+                  + f"SOURCE PASSAGES:\n{str(facts)[:45000]}\nWHOLE STORY (context only):\n{whole}\nSCENES TO REWRITE:\n"
+                  + json.dumps({"scenes": block}, ensure_ascii=False, default=str))
         try:
-            new = expand_script(script, target_words, facts)
-            if word_count(new) > cur:
-                script = new
+            part = validate_script(gemini_json(prompt, 0.5), min_scenes=1)["scenes"]
+            got = sum(len(sc["narration_hi"].split()) for sc in part)
+            if (ratio > 1 and got > have) or (ratio < 1 and 0 < got < have):
+                out += part
+                continue
         except Exception as e:  # noqa
-            log("lengthening failed:", str(e)[:100])
+            log("resizing a block failed:", str(e)[:100])
+        out += block
+    return dict(script, scenes=out)
+
+
+def ensure_length(script, target_words, facts=""):
+    """Up to 4 rounds until the script has at least ~95% of the words the chosen length needs."""
+    for attempt in range(1, 5):
+        cur = word_count(script)
+        if cur >= target_words * 0.95:
             break
+        log(f"script has {cur} words, the selected length needs ~{target_words}: lengthening (round {attempt})")
+        script = resize_script(script, target_words, facts)
+        if word_count(script) <= cur:
+            break
+    return script
+
+
+HARD_WORDS = ("दाखिल", "श्रेणी", "प्रणाली", "रूपांतरण", "अन्वेषण", "प्रतिवेदन", "प्रक्रिया", "संस्थान", "विश्वविद्यालय", "चिकित्स", "अधिकारी", "अनुसंधान", "शोधकर्ता",
+              "घटनाक्रम", "संदिग्ध", "साक्ष्य", "प्रमाण", "आश्चर्य", "रहस्योद्घाटन", "तत्पश्चात", "उपरांत", "किंतु", "परंतु", "यद्यपि", "अत्यंत", "व्यतीत", "प्रारंभ", "समाप्त", "उपयोग", "विशेषज्ञ")
+
+
+def simplify_words(script):
+    """Second safety net: scenes that still contain bookish words are reworded."""
+    bad = {str(i): sc["narration_hi"] for i, sc in enumerate(script["scenes"]) if any(w in sc["narration_hi"] for w in HARD_WORDS)}
+    keys = list(bad)
+    for a in range(0, len(keys), 10):
+        part = {k: bad[k] for k in keys[a:a + 10]}
+        try:
+            out = gemini_json("Reword these Hindi narration lines into everyday spoken Hinglish written fully in Devanagari. Replace every bookish / shuddh word with the common word "
+                              "(usually the English word, e.g. दाखिला -> एडमिशन, प्रणाली -> सिस्टम), fix grammar to match. Keep the meaning, facts, sentence count and length. "
+                              "Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
+            for k in part:
+                new = clean_narration(str(out.get(k) or ""))
+                old = part[k].split()
+                if not new or not 0.8 <= len(new.split()) / len(old) <= 1.25:
+                    continue
+                sc, w = script["scenes"][int(k)], new.split()
+                sc["narration_hi"] = new
+                shots = sc.get("shots") or []
+                for j, sh in enumerate(shots):
+                    sh["text_hi"] = " ".join(w[j * len(w) // len(shots):(j + 1) * len(w) // len(shots)]) or new
+        except Exception as e:  # noqa
+            log("simple-words pass failed:", str(e)[:100])
     return script
 
 
 def write_script(topic, cat, style, target_sec, facts, wpm):
     if target_sec > LONG_SCRIPT_SEC:
-        return write_script_long(topic, cat, style, target_sec, facts, wpm)
+        script = write_script_long(topic, cat, style, target_sec, facts, wpm)
+        return ensure_length(script, int(target_sec / 60 * wpm), facts) if FIXED_SEC else script
     words = int(target_sec / 60 * wpm)
     script, last_err = None, ""
     for attempt in (1, 2):
@@ -1456,7 +1519,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the serious documentary tone.
+- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer. Keep the suspense-thriller tension, scene-end hooks and late reveals. Use everyday spoken words; bookish Hindi words become the common English word written in Devanagari.
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -2352,6 +2415,82 @@ def _strip_html(t):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", t or "")).strip()
 
 
+PHOTO_CREDIT = {}   # picture path -> where it came from (shown on the overlay)
+AI_CREDIT = "AI generated image"
+
+
+def commons_credit(file_url):
+    """"Wikimedia Commons · author · licence" of a Commons file, or "" when its licence is not free / unknown."""
+    try:
+        name = unquote(file_url.split("?")[0].split("/")[-2 if "/thumb/" in file_url else -1])
+        r = requests.get("https://commons.wikimedia.org/w/api.php", headers=WIKI_UA, timeout=20, params={
+            "action": "query", "format": "json", "titles": "File:" + name, "prop": "imageinfo", "iiprop": "extmetadata"}).json()
+        meta = (next(iter(r["query"]["pages"].values())).get("imageinfo") or [{}])[0].get("extmetadata", {})
+        if not _lic_ok(meta):
+            return ""
+        who = _strip_html(meta.get("Artist", {}).get("value"))[:30]
+        return " · ".join(x for x in ("Wikimedia Commons", who, meta.get("LicenseShortName", {}).get("value", "")) if x)
+    except Exception:  # noqa
+        return ""
+
+
+def free_photo(query, out, size=(1920, 1080), person=False):
+    """A free-licence photo from the internet for an overlay. Returns its credit line, or "".
+    person=True: a NAMED person, only a Commons file whose title has the full name (never a stranger)."""
+    q = norm_words(query)
+    if not q:
+        return ""
+    need = len(q) if person else min(2, len(q))
+
+    def save(url, credit, page):
+        data = requests.get(url, headers=WIKI_UA, timeout=60).content
+        fit_image(data, out, size)
+        IMG_CREDITS.append(f"{query}: {credit} {page}".strip())
+        PHOTO_CREDIT[str(out)] = credit
+        return credit
+    try:
+        r = requests.get("https://commons.wikimedia.org/w/api.php", headers=WIKI_UA, timeout=25, params={
+            "action": "query", "format": "json", "generator": "search", "gsrsearch": query + " filetype:bitmap", "gsrnamespace": 6, "gsrlimit": 15,
+            "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1920}).json()
+        for pg in sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda x: x.get("index", 99)):
+            ii, title = (pg.get("imageinfo") or [{}])[0], pg.get("title", "")
+            meta = ii.get("extmetadata", {})
+            if (ii.get("mime") not in ("image/jpeg", "image/png") or (ii.get("width") or 0) < 800 or not _lic_ok(meta)
+                    or len(q & norm_words(title)) < need or any(b in title.lower() for b in BAD_TITLE) or unreal(title, query)):
+                continue
+            who = _strip_html(meta.get("Artist", {}).get("value"))[:30]
+            credit = " · ".join(x for x in ("Wikimedia Commons", who, meta.get("LicenseShortName", {}).get("value", "")) if x)
+            return save(ii.get("thumburl") or ii.get("url"), credit, ii.get("descriptionurl", ""))
+    except Exception as e:  # noqa
+        log("  free photo (commons) failed:", type(e).__name__)
+    if person:
+        return ""
+    try:   # Openverse: openly licensed pictures; only licences that allow commercial use and editing
+        r = requests.get("https://api.openverse.org/v1/images/", headers=WIKI_UA, timeout=25,
+                         params={"q": query, "license": "cc0,pdm,by,by-sa", "category": "photograph", "page_size": 15}).json()
+        for h in r.get("results") or []:
+            words = norm_words((h.get("title") or "") + " " + " ".join(t.get("name", "") for t in h.get("tags") or []))
+            if len(q & words) < need or (h.get("width") or 0) < 800 or unreal(h.get("title") or "", query):
+                continue
+            lic = "CC0 / Public domain" if h.get("license") in ("cc0", "pdm") else f"CC {str(h.get('license')).upper()} {h.get('license_version') or ''}".strip()
+            credit = " · ".join(x for x in (str(h.get("source") or "Openverse").title(), str(h.get("creator") or "")[:30], lic) if x)
+            try:
+                return save(h["url"], credit, h.get("foreign_landing_url") or "")
+            except Exception:  # noqa
+                continue
+    except Exception as e:  # noqa
+        log("  free photo (openverse) failed:", type(e).__name__)
+    for name, fn in (("Pixabay", pixabay_photo), ("Pexels", pexels_photo)):
+        try:
+            if fn(query, out, size):
+                PHOTO_CREDIT[str(out)] = f"{name} · free licence"
+                IMG_CREDITS.append(f"{query}: {name}")
+                return PHOTO_CREDIT[str(out)]
+        except Exception as e:  # noqa
+            log(f"  free photo ({name}) failed:", type(e).__name__)
+    return ""
+
+
 def wiki_real_photo(query, out, size):
     """Find a REAL, openly licensed photo of exactly this thing (Wikipedia article lead image, else Wikimedia Commons search)."""
     q = (query or "").strip()
@@ -2398,7 +2537,14 @@ def wiki_real_photo(query, out, size):
             im = Image.open(io.BytesIO(data))
             if im.width < 900 or green_frac(im) > 0.22:
                 continue
+            if lic == "see Wikipedia":   # a Wikipedia lead image can be non-free: only Commons files with a free licence are used
+                credit = commons_credit(url) if "/wikipedia/commons/" in url else ""
+                if not credit:
+                    continue
+            else:
+                credit = " · ".join(x for x in ("Wikimedia Commons", author[:30], lic) if x)
             fit_image(data, out, size)
+            PHOTO_CREDIT[str(out)] = credit
             IMG_CREDITS.append(f"{title.replace('File:', '')[:60]} — {author[:40] or 'Wikimedia'} ({lic or 'open licence'}) {page}".strip())
             log(f"  real photo found on Wikimedia for '{q}': {title[:50]}")
             return True
@@ -2459,6 +2605,8 @@ def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, ref
                 if name in ("wikimedia", "pexels-real") and kind == "photo" and not verify_image(out, subj):
                     Path(out).unlink(missing_ok=True)
                     continue
+                if name != "wikimedia":
+                    PHOTO_CREDIT[str(out)] = AI_CREDIT if name in ("cloudflare", "local-sd") else ("Pixabay" if "pixabay" in name else "Pexels") + " · free licence"
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -3803,6 +3951,7 @@ def gen_image_cast(prompt, out, refs=(), suffix=None):
     for name, fn in chain:
         try:
             if fn() and Path(out).exists():
+                PHOTO_CREDIT[str(out)] = AI_CREDIT
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -3973,6 +4122,7 @@ def pipeline():
     if passages_block():
         facts = (facts or "") + "\n\n" + passages_block()
     script = write_script(topic_en, cat, style, target, facts, wpm)
+    script = simplify_words(script)
     scenes = script["scenes"]
     mood = script["mood"] or "wonder"
     log(f"script ready: {len(scenes)} scenes, {word_count(script)} words, mood={mood}")
@@ -3982,20 +4132,24 @@ def pipeline():
     total = ffprobe_dur(voice)
     log(f"voice ({VOICE_USED[0]}) length {fmt_time(total)} (target {fmt_time(target)})")
     if FIXED_SEC:
-        for attempt in (1, 2, 3):
+        import copy
+        for attempt in (1, 2, 3, 4):
             if abs(total - target) <= target * 0.06:
                 break
-            new_words = int(word_count(script) * target / max(total, 1) * (1.04 if total < target else 1.0))
-            log(f"selected length {fmt_time(target)}, voice is {fmt_time(total)}: rescaling the script to ~{new_words} words (try {attempt})")
+            new_words = int(word_count(script) * target / max(total, 1))
+            log(f"selected length {fmt_time(target)}, voice is {fmt_time(total)}: resizing the script to ~{new_words} words (round {attempt})")
             try:
-                script = expand_script(script, new_words, facts) if total < target else rescale_script(script, new_words)
-                scenes = script["scenes"]
-                shutil.rmtree(tdir, ignore_errors=True)
-                voice = make_voice_auto(scenes, tdir)
+                new = resize_script(copy.deepcopy(script), new_words, facts)
+                if word_count(new) == word_count(script):
+                    log("the script could not be resized (Gemini limit or not enough facts)")
+                    break
+                new = simplify_words(new)
+                new_voice = make_voice_auto(new["scenes"], WORK / f"voice{attempt}")
+                script, scenes, voice = new, new["scenes"], new_voice
                 total = ffprobe_dur(voice)
                 log(f"new voice length {fmt_time(total)}")
             except Exception as e:  # noqa
-                log("rescale failed, continuing:", e)
+                log("resize failed, continuing:", e)
                 break
         log(f"final voice length {fmt_time(total)} for the selected {fmt_time(target)} ({(total - target) / target * 100:+.1f}%)")
     else:
@@ -4105,7 +4259,7 @@ def pipeline():
     elif sources:
         lines.append("📚 जानकारी के लिए खोज में देखे गए स्रोत: " + ", ".join(sources))
     if IMG_CREDITS:
-        lines += ["🖼 Image credits (Wikimedia Commons / Wikipedia, open licences):"] + ["• " + c for c in IMG_CREDITS[:25]]
+        lines += ["🖼 Image credits (free licences):"] + ["• " + c for c in IMG_CREDITS[:40]]
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
     meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -4127,7 +4281,7 @@ def pipeline():
             note.append("⚠️ " + meta["warn"])
     fb_id = facebook_upload(final, meta)
 
-    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)}\nTopic: {topic_en}\n"
+    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)} (chuni thi: {fmt_time(target)})\nTopic: {topic_en}\n"
             f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nGemini keys: {len(GEMINI_KEYS)} mili, istemal hui: {', '.join(map(str, sorted(_KEYS['used']))) or '-'}\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
@@ -4555,7 +4709,6 @@ def _flat_frame(canvas, x0, y0, ux, uy):
 # The glide itself is not touched.
 # =====================================================================================================================
 import bisect
-import threading
 
 FX_ON = os.environ.get("EDIT_FX", "1") != "0"
 FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "40")    # most extra pictures (for splits, collages, circles...) one video may make
@@ -4645,6 +4798,20 @@ class It:
 
     def __init__(self, s, x, y, a=1.0, f=False):
         self.s, self.x, self.y, self.a, self.f = s, x, y, a, f
+
+
+def with_credit(fn, paths):
+    """Writes the source of the pictures an overlay shows in a small tag at the top left."""
+    names = list(dict.fromkeys(PHOTO_CREDIT[p] for p in paths if p in PHOTO_CREDIT))
+    if not names:
+        return fn
+    t = txt("PHOTO SOURCE: " + "  |  ".join(names[:3]), "pop_m", 14, (255, 255, 255), max_w=int(0.6 * W))
+    tag = Image.new("RGBA", (t.width + 12, t.height + 6), (0, 0, 0, 170))
+    tag.alpha_composite(t, (6, 3))
+
+    def wrapped(tl, dur):
+        return list(fn(tl, dur)) + [It(tag, OX + 14, OY + 12, ease_out(prog(tl, 0.2, 0.6)))]
+    return wrapped
 
 
 def fx_blank(w, h):
@@ -4788,8 +4955,18 @@ def wood_table(w, h, seed=5, dark=0.55, bluish=False):
 
 
 # ---------- photos ----------
-@lru_cache(maxsize=48)
+_USED = threading.local()
+
+
 def fx_load(path, w=0, h=0):
+    used = getattr(_USED, "paths", None)
+    if used is not None:
+        used.append(str(path))
+    return _fx_load(path, w, h)
+
+
+@lru_cache(maxsize=48)
+def _fx_load(path, w=0, h=0):
     im = Image.open(path).convert("RGB")
     return ImageOps.fit(im, (w, h), Image.LANCZOS) if w and h else im
 
@@ -6107,6 +6284,8 @@ def source_photo(url):
         if not m:
             return None
         src = requests.compat.urljoin(url, _html.unescape(m.group(1)))
+        if "/wikipedia/commons/" not in src or not commons_credit(src):
+            return None   # pictures of news sites are not free to use
         if re.search(r"logo|icon|default|placeholder|sprite|\.svg", src, re.I):
             return None
         im = Image.open(io.BytesIO(requests.get(src, headers=hdr, timeout=25).content)).convert("RGB")
@@ -6150,7 +6329,7 @@ def prep_source(ov):
         b["fades"] = [(fs_, 0 if side_ == "l" else OW - fs_.width, 0)]
     photo = source_photo(str(p.get("url") or ""))
     if photo:
-        cap = f"PHOTO: {src_domain(p.get('url') or '')}".upper()
+        cap = "PHOTO: WIKIMEDIA COMMONS"
         pol = polaroid(photo, int(0.24 * W), 0.03, rot=0, caption=cap, cap_role="pop_b", cap_size=13, ratio=0.66)
         boxes = [(b["x"], b["y"], b["x"] + tb.w, b["y"] + tb.h)] + [(x_, y_, x_ + s_.width, y_ + s_.height) for (s_, x_, y_) in b["static"]]
         for px_, py_ in ((W - pol.width - 30, 30), (30, 30)):
@@ -6824,9 +7003,9 @@ def prep_enumerate(ov):
     pols = [polaroid(ims[i], 660, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
     cards = []
     for i, it in enumerate(items):
-        paras = [{"t": f"SOURCE:", "role": "pop_b", "size": 17, "fill": (20, 20, 20), "align": "center"},
-                 {"t": str(ov["p"].get("label") or "").upper(), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center"},
-                 {"t": str(it.get("label") or ""), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center", "gap": 6},
+        paras = [{"t": str(it.get("label") or ""), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center"},
+                 {"t": "PHOTO SOURCE:", "role": "pop_b", "size": 13, "fill": (20, 20, 20), "align": "center", "gap": 8},
+                 {"t": PHOTO_CREDIT.get(str(ims[i]), "not recorded"), "role": "pop_m", "size": 14, "fill": (20, 20, 20), "align": "center"},
                  {"t": str(ov["p"].get("body") or ""), "role": "pop_m", "size": 15, "fill": (30, 30, 30), "align": "center", "mark": True, "gap": 4}]
         tb = TB(paras, 300, "center")
         c, pad = paper_sprite(tb.w + 28, tb.h + 28, ov["seed"] + i, amp=4)
@@ -7919,7 +8098,7 @@ def fx_specs(row, a, last):
             out.append(("enumerate", {"items": [{"label": str(x.get("label") or "")} for x in its]}, {f"i{j}": x.get("prompt") or x.get("label") for j, x in enumerate(its)}, aw(a["list"])))
     if a.get("many"):
         d = a["many"]
-        out.append(("many_images", {"count": int(_fnum(d.get("count"), 8) or 8)}, {"i0": d.get("prompt") or "a portrait photo of an ordinary person", "i1": d.get("prompt") or "a portrait photo of an ordinary person"}, aw(d)))
+        out.append(("many_images", {"count": int(_fnum(d.get("count"), 8) or 8)}, {f"i{j}": d.get("prompt") or "a portrait photo of an ordinary person" for j in range(5)}, aw(d)))
     if a.get("media"):
         d = a["media"]
         out.append(("media_report", {"headline": str(d.get("headline") or ""), "label": str(d.get("outlet") or ""), "variant": "hands" if str(d.get("kind")) == "hands" else "table"}, {}, aw(d)))
@@ -8150,6 +8329,21 @@ def fx_gen(prompt, out):
         return False
 
 
+PEOPLE_RE = re.compile(r"\b(person|people|portrait|man|men|woman|women|girl|boy|child|children|family|villagers?|witness\w*|professor|doctor|officer|police|accused|victim|couple|mother|father|wife|husband)\b", re.I)
+
+
+def photo_queries(prompts):
+    """Picture descriptions -> short search words for a real photo (one Gemini call)."""
+    prompts = list(dict.fromkeys(str(p) for p in prompts))
+    try:
+        out = gemini_json("For each description give 1-3 plain English words to search a photo of the MAIN thing or place in it. Return ONLY JSON {\"q\": [...]} in the same order.\n"
+                          + json.dumps(prompts, ensure_ascii=False), 0.1)
+        return {p: clean_short(q, 50) for p, q in zip(prompts, out["q"])}
+    except Exception as e:  # noqa
+        log("photo search words failed:", str(e)[:90])
+        return {}
+
+
 def fx_make_assets(plan, imgdir):
     from concurrent.futures import ThreadPoolExecutor
     jobs = []
@@ -8162,9 +8356,18 @@ def fx_make_assets(plan, imgdir):
     if not jobs:
         return 0
 
+    queries = photo_queries([j[2] for j in jobs])
+
     def one(j):
         o, name, prompt, out = j
-        if fx_gen(prompt, out) and out.exists():
+        who = str(o["p"].get("name") or "") if name == "portrait" else ""
+        if len(who.split()) >= 2:
+            found = free_photo(who, out, person=True)
+        elif name == "portrait" or PEOPLE_RE.search(str(prompt)):
+            found = ""   # a stranger's photo must not stand for a person of the story
+        else:
+            found = free_photo(queries.get(str(prompt)) or query_from_prompt(str(prompt)), out)
+        if (found or fx_gen(prompt, out)) and out.exists():
             o["assets"][name] = str(out)
             return 1
         return 0
@@ -8433,12 +8636,16 @@ def fx_fn(ov):
         with ov["lock"]:
             if ov["fn"] is None:
                 try:
-                    ov["fn"] = FX_PREP[ov["kind"]](ov)
+                    _USED.paths = []
+                    made = FX_PREP[ov["kind"]](ov)
+                    ov["fn"] = made if ov["kind"] == "enumerate" else with_credit(made, _USED.paths)
                 except Exception as e:  # noqa
                     log(f"edit fx {ov['kind']} could not be prepared: {type(e).__name__}: {str(e)[:120]}")
                     traceback.print_exc()
                     ov["dead"] = True
                     ov["fn"] = lambda tl, dur: []
+                finally:
+                    _USED.paths = None
     return ov["fn"]
 
 
