@@ -63,7 +63,7 @@ jobs:
           ls -la fonts
 
       - name: Local AI pictures (free, no quota) - only used when Cloudflare is out of quota
-        if: vars.LOCAL_SD != '0' && github.event.inputs.mode != 'voices'
+        if: github.event.inputs.mode != 'voices'
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu || echo "torch not installed"
           pip install diffusers transformers accelerate safetensors || echo "diffusers not installed"
@@ -72,7 +72,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: hf-local-dreamshaper-v1
+          key: hf-sd-turbo-v1
 
       - name: Remember the person cut-out model
         uses: actions/cache@v4
@@ -111,7 +111,7 @@ jobs:
           SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
           # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
           EDIT_FX: ${{ vars.EDIT_FX || '1' }}
-          FX_IMAGES_MAX: ${{ vars.FX_IMAGES_MAX || '25' }}   # most extra AI pictures (split screens, circles, collages) for the overlays of one video
+          FX_IMAGES_MAX: ${{ vars.FX_IMAGES_MAX || '40' }}   # most extra AI pictures (split screens, circles, collages) for the overlays of one video
           FX_COVER: ${{ vars.FX_COVER || '1' }}              # 1 = EVERY sentence gets an overlay (closest technique of the library); 0 = only where a situation matches
           FX_NET: ${{ vars.FX_NET || '1' }}                  # 1 = maps use real places (OpenStreetMap) and satellite tiles; 0 = drawn map
           # telegram = video comes to you on Telegram (safe default)
@@ -123,8 +123,6 @@ jobs:
           CUSTOM_STORY: ${{ github.event.inputs.custom_story || vars.CUSTOM_STORY }}
           # speed guards (the job is cancelled after 350 min): optional Gemini calls pause when Gemini is slow, picture work stops early
           OPTIONAL_LLM_MAX: ${{ vars.OPTIONAL_LLM_MAX || '150' }}
-          LOCAL_SD: ${{ vars.LOCAL_SD || '1' }}                  # 0 = switch the runner's own pictures off
-          LOCAL_STEPS: ${{ vars.LOCAL_STEPS || '6' }}            # more = better but slower
           LOCAL_SD_MAX: ${{ vars.LOCAL_SD_MAX || '30' }}
           LOCAL_SD_EMERGENCY: ${{ vars.LOCAL_SD_EMERGENCY || '90' }}   # pictures the runner paints itself once the cloud picture quota is used up
           IMAGE_ABORT_PCT: ${{ vars.IMAGE_ABORT_PCT || '0' }}            # 0 = the video is ALWAYS made, even if many pictures are missing; 35 = the old rule (cancel)
@@ -133,7 +131,7 @@ jobs:
           TREND_SHARE: ${{ vars.TREND_SHARE || '1' }}           # 1 = every video is made on a trending topic (0.5 = half of them)
           TREND_STRICT: ${{ vars.TREND_STRICT || '1' }}         # 1 = never fall back to an old / evergreen story: if nothing trending can be verified, the run stops with a Telegram message
           CAST: ${{ vars.CAST || '1' }}                         # 1 = same people / same village in every picture (AI-only pictures for stories)
-          SRC_PHOTO: wiki              # photo on source cards: all / wiki / off
+          SRC_PHOTO: ${{ vars.SRC_PHOTO || 'all' }}              # photo on source cards: all / wiki / off
           TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = facts only from trusted organisations
         run: |
           if [ "${{ github.event.inputs.mode }}" = "check" ]; then
