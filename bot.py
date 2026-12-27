@@ -146,9 +146,9 @@ def rotate_key(status, text=""):
     return True
 
 
-PEXELS_KEY = os.environ.get("PEXELS_API_KEY", "")
+PEXELS_KEY = ""   # stock photos and clips are not used (owner: only Cloudflare and runner pictures)
 
-PIXABAY_KEY = os.environ.get("PIXABAY_API_KEY", "")
+PIXABAY_KEY = ""   # stock photos and clips are not used (owner: only Cloudflare and runner pictures)
 
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "")
 
@@ -1146,6 +1146,7 @@ STRUCTURE (follow the real material; skip what the sources do not have):
  8. THE AFTERMATH: what happened to each main person, what is still unknown. Close on one quiet, concrete image or documented fact.
 CRAFT: scene before explanation. Every scene answers one question and opens the next. Use exact dates, places, numbers and attributed statements ("... के मुताबिक"). Reveal information in the order that creates suspense without ever misleading. Where sources disagree, say so. Never invent dialogue, thoughts, weather or details.
 Do not greet, recap, ask for likes or comments, or say thank you.
+LANGUAGE: everyday spoken Hindi as city people talk today, never pure or bookish Hindi. Wherever people normally use an English word, use that English word, written in Devanagari: एडमिशन (not दाखिला), कैटेगरी (not श्रेणी), सिस्टम (not प्रणाली), थर्सडे (not गुरुवार), डॉक्टर, पुलिस, रिपोर्ट, कोर्ट, रिसर्च, इन्वेस्टिगेशन, फैमिली, स्कूल. This applies to the narration and the title.
 """
 
 
@@ -1456,7 +1457,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the serious documentary tone.
+- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the serious documentary tone. Replace any pure or bookish Hindi word with the everyday English word written in Devanagari (एडमिशन, कैटेगरी, सिस्टम, थर्सडे).
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -2286,6 +2287,18 @@ def pixabay_photo(query, out, size=(1920, 1080), kind="photo"):
 LOCAL_SD = {"pipe": None, "dead": os.environ.get("LOCAL_SD", "1") == "0", "n": 0}
 
 
+LOCAL_MODEL = os.environ.get("LOCAL_MODEL") or "SimianLuo/LCM_Dreamshaper_v7"
+LOCAL_STEPS = int(os.environ.get("LOCAL_STEPS") or "6")
+
+
+def sharpen(path):
+    """Gives back the edge detail lost by enlarging the runner's small picture."""
+    from PIL import ImageFilter
+    with Image.open(path) as f:
+        im = f.convert("RGB")
+    im.filter(ImageFilter.UnsharpMask(radius=2, percent=80, threshold=3)).save(path, quality=93)
+
+
 def img_local_sd(prompt, out, size):
     """Unlimited free AI pictures made on the GitHub runner itself (SD-Turbo on CPU, ~20-60 s per picture, no quota, no key)."""
     cap = int(os.environ.get("LOCAL_SD_MAX", "30"))
@@ -2297,10 +2310,18 @@ def img_local_sd(prompt, out, size):
         import torch
         if LOCAL_SD["pipe"] is None:
             from diffusers import AutoPipelineForText2Image
-            log("loading local SD-Turbo model (first time ~2 GB download)...")
+            from diffusers import DiffusionPipeline
             torch.set_num_threads(max(1, os.cpu_count() or 2))
-            pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo", torch_dtype=torch.float32, variant="fp16",
-                                                             low_cpu_mem_usage=True)
+            try:  # a realistic-photo model: far better faces than SD-Turbo, but slower (6 steps)
+                log(f"loading local picture model {LOCAL_MODEL} (first time ~4 GB download)...")
+                pipe = DiffusionPipeline.from_pretrained(LOCAL_MODEL, torch_dtype=torch.float32, safety_checker=None, requires_safety_checker=False,
+                                                         low_cpu_mem_usage=True)
+                LOCAL_SD["steps"], LOCAL_SD["cfg"] = LOCAL_STEPS, 8.0
+            except Exception as e:  # noqa
+                log("  better model unavailable, using SD-Turbo:", type(e).__name__, str(e)[:120])
+                pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo", torch_dtype=torch.float32, variant="fp16",
+                                                                 low_cpu_mem_usage=True)
+                LOCAL_SD["steps"], LOCAL_SD["cfg"] = 4, 0.0
             pipe.set_progress_bar_config(disable=True)
             try:
                 pipe.enable_attention_slicing()
@@ -2309,13 +2330,16 @@ def img_local_sd(prompt, out, size):
             LOCAL_SD["pipe"] = pipe
         w, h = 768, 432
         t0 = time.time()
-        img = LOCAL_SD["pipe"](prompt=prompt[:300], num_inference_steps=2, guidance_scale=0.0, width=w, height=h).images[0]
+        # the model reads only about 300 characters, so the photo words come FIRST; a closer shot keeps faces large enough to be drawn properly
+        lead = "sharp realistic photo, medium close shot, clear natural face, few people, "
+        img = LOCAL_SD["pipe"](prompt=(lead + prompt)[:320], num_inference_steps=LOCAL_SD["steps"], guidance_scale=LOCAL_SD["cfg"], width=w, height=h).images[0]
         LOCAL_SD["n"] += 1
         if LOCAL_SD["n"] <= 3 or LOCAL_SD["n"] % 10 == 0:
             log(f"  local picture {LOCAL_SD['n']} made in {time.time() - t0:.0f}s")
         buf = io.BytesIO()
         img.save(buf, "PNG")
         fit_image(buf.getvalue(), out, size)
+        sharpen(out)
         return True
     except Exception as e:  # noqa
         LOCAL_SD["dead"] = True
@@ -2436,29 +2460,11 @@ def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, ref
     size = (1920, 1080)
     full = f"{prompt}, {suffix}, {ANATOMY}"
     chain = [("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756)))]
-    rq = query or query_from_prompt(prompt)
-    if rq and os.environ.get("REAL_PHOTOS") != "0":
-        # REAL free picture of the exact subject first: the named place/animal/thing from Wikipedia & Commons, then stock photos; AI is the last resort
-        real = []
-        if os.environ.get("REAL_WIKI", "1") != "0" and kind == "photo":
-            real.append(("wikimedia", lambda: wiki_real_photo(entity or rq, out, size)))
-        if PIXABAY_KEY:
-            real.append(("pixabay", lambda: pixabay_photo(rq, out, size)))
-        if kind == "photo":
-            real.append(("pexels-real", lambda: pexels_photo(rq, out, size)))
-        chain = real + chain if os.environ.get("REAL_PHOTOS") == "1" else chain + real
     chain.append(("local-sd", lambda: img_local_sd(prompt.split(", no text")[0] + ", " + {"photo": "a real smartphone photo, natural light, real skin texture",
                                                   "thumb": "ultra dramatic hero shot, vivid, highly detailed"}[kind], out, size)))
-    if PIXABAY_KEY:  # last resort when the AI quota is used up: a real photo of the main thing in the prompt
-        chain.append(("pixabay-fallback", lambda: pixabay_photo(rq, out, size, kind)))
-    chain.append(("pexels-photo", lambda: pexels_photo(prompt[:60], out, size)))
-    subj = entity or rq
     for name, fn in chain:
         try:
             if fn() and Path(out).exists():
-                if name in ("wikimedia", "pexels-real") and kind == "photo" and not verify_image(out, subj):
-                    Path(out).unlink(missing_ok=True)
-                    continue
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -3457,27 +3463,9 @@ def pick_thumb_layout(script, topic):
 
 
 def real_thumb_image(script, topic_en, imgdir, fallback):
-    """Real photo of exactly what the story is about (Wikipedia/Commons first, then stock), else the sharpest picture used in the video."""
-    ent = script.get("thumb_entity_en") or ""
-    q = script.get("thumb_query_en") or ""
-    cands = []
-    for k, (e, qq) in enumerate(((ent, q), (q, q), (topic_en, topic_en))):
-        if not (e or qq):
-            continue
-        pth = imgdir / f"thumb_real{k}.png"
-        try:
-            if os.environ.get("REAL_WIKI", "1") != "0" and e and wiki_real_photo(e, pth, (1920, 1080)):
-                cands.append((sharpness(Image.open(pth)), pth))
-                break
-            if PIXABAY_KEY and qq and pixabay_photo(qq, pth, (1920, 1080)):
-                cands.append((sharpness(Image.open(pth)), pth))
-                break
-        except Exception as ex:  # noqa
-            log("  real thumbnail lookup failed:", type(ex).__name__)
-    if cands:
-        return max(cands)[1]
+    """The thumbnail picture: painted by Cloudflare (or the runner), else the given picture of the video."""
     ai = imgdir / "thumb.png"
-    if gen_image(script["thumb_prompt_en"], ai, "thumb", query=q):
+    if gen_image(script["thumb_prompt_en"], ai, "thumb", query=script.get("thumb_query_en") or ""):
         return ai
     return fallback
 
@@ -3796,8 +3784,6 @@ def gen_image_cast(prompt, out, refs=(), suffix=None):
     size = (1920, 1080)
     full = f"{prompt}, {suffix or CAST_SUFFIX}"
     chain = []
-    if refs:
-        chain.append(("gemini-ref", lambda: img_gemini_ref(prompt, out, list(refs), size)))
     chain.append(("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))))
     chain.append(("local-sd", lambda: img_local_sd(prompt + ", a real smartphone photo, natural light, real skin texture", out, size)))
     for name, fn in chain:
@@ -3858,11 +3844,28 @@ def pick_fill(pool, uses, prev_img, same_scene):
     return q
 
 
+REAL_FROM = {}   # story picture -> the source photo it was made from
+CF_BUDGET = int(os.environ.get("CF_BUDGET") or "130")   # story pictures Cloudflare can make in one day (the rest of the free quota is for overlays)
+
+
+def mix_plan(scenes):
+    """Decides BEFORE painting which pictures the runner paints, spread over the whole video. Returns ({}, {(scene, shot)})."""
+    flat = [(i, k, sc, sh) for i, sc in enumerate(scenes) for k, sh in enumerate(sc.get("shots") or [])]
+    real = {}
+    rest = [(i, k) for i, k, _sc, _sh in flat if (i, k) not in real]
+    extra = max(0, len(rest) - CF_BUDGET) if CF_ACCOUNTS and not LOCAL_SD["dead"] else 0
+    extra = min(extra, int(os.environ.get("LOCAL_SD_MAX") or "30"))
+    local = {rest[int((j + 0.5) * len(rest) / extra)] for j in range(extra)} if extra else set()
+    log(f"picture mix: {len(flat)} story pictures = {len(real)} source photos, {len(local)} by the runner (spread out), the rest by Cloudflare")
+    return real, local
+
+
 def make_visuals(scenes, imgdir):
     """Generate the picture / clip of every shot (one per spoken sentence). Returns (failed, requested)."""
     failed = requested = 0
     prev_img = None
     pool, uses = [], {}  # every picture made in this run (to refill missing ones)
+    real_, local_ = mix_plan(scenes)
     for i, sc in enumerate(scenes):
         scene_imgs = []
         el_ = elapsed_min()
@@ -3874,6 +3877,28 @@ def make_visuals(scenes, imgdir):
             log("time guard: slow local AI pictures off")
         for k, sh in enumerate(sc["shots"]):
             p = imgdir / f"{i:03d}_s{k}.png"
+            if (i, k) in real_:
+                photo, url = real_[(i, k)]
+                try:
+                    fit_image(Path(photo).read_bytes(), p, (1920, 1080))
+                    stamp_origin(p, f"PHOTO: {src_domain(url)}".upper(), top=True)
+                    sh["image"] = prev_img = p
+                    sh["real"] = True
+                    REAL_FROM[str(p)] = photo
+                    pool.append(p)
+                    scene_imgs.append(p)
+                    continue
+                except Exception as e:  # noqa
+                    log("source photo could not be used:", type(e).__name__)
+            if (i, k) in local_:
+                try:
+                    if img_local_sd(sh["prompt_en"] or FALLBACK_SCENE, p, (1920, 1080)):
+                        sh["image"] = prev_img = p
+                        pool.append(p)
+                        scene_imgs.append(p)
+                        continue
+                except Exception as e:  # noqa
+                    log("runner picture failed:", type(e).__name__)
             if elapsed_min() > 140 and prev_img:  # out of time: keep the previous picture, finish the video
                 sh["image"] = prev_img
                 continue
@@ -3899,10 +3924,6 @@ def make_visuals(scenes, imgdir):
                 continue
             if not sh["prompt_en"].strip():
                 sh["prompt_en"] = FALLBACK_SCENE
-            if prev_img and CF_STATE["used"] >= MAX_IMAGES and not PIXABAY_KEY:
-                prev_img = pick_fill(pool, uses, prev_img, scene_imgs) or prev_img  # free-quota saver: reuse a picture of this video (the least used one)
-                sh["image"] = prev_img
-                continue
             requested += 1
             CF_STATE["used"] += 1
             if gen_image(sh["prompt_en"], p, "photo", query=sh.get("query_en", ""), entity=sh.get("entity_en", ""), ai_only=bool(sh.get("ai_only")),
@@ -6086,7 +6107,7 @@ def build_source(style, p, seed):
     return {"static": st, "tb": tb, "x": x, "y": y, "mark": mk, "fades": fades, "anim": anim}
 
 
-SRC_PHOTO = os.environ.get("SRC_PHOTO", "all").strip().lower()   # all | wiki (only Wikipedia lead images) | off
+SRC_PHOTO = os.environ.get("SRC_PHOTO", "wiki").strip().lower()   # all | wiki (only Wikipedia lead images) | off
 SRC_IMG = {}
 
 
@@ -6098,7 +6119,7 @@ def source_photo(url):
     try:
         import hashlib
         import html as _html
-        if SRC_PHOTO == "off" or not url.startswith("http") or (SRC_PHOTO == "wiki" and "wikipedia.org" not in url):
+        if SRC_PHOTO == "off" or not url.startswith("http") or not _dom(url).endswith("wikipedia.org"):
             return None
         hdr = {"User-Agent": "Mozilla/5.0 (compatible; story-video-bot/1.0)"}
         h = requests.get(url, headers=hdr, timeout=20).text[:600_000]
@@ -6107,6 +6128,8 @@ def source_photo(url):
         if not m:
             return None
         src = requests.compat.urljoin(url, _html.unescape(m.group(1)))
+        if "upload.wikimedia.org/wikipedia/commons/" not in src:   # other Wikipedia pictures can be non-free "fair use" files
+            return None
         if re.search(r"logo|icon|default|placeholder|sprite|\.svg", src, re.I):
             return None
         im = Image.open(io.BytesIO(requests.get(src, headers=hdr, timeout=25).content)).convert("RGB")
@@ -6116,6 +6139,8 @@ def source_photo(url):
         out = WORK / f"src_{hashlib.md5(url.encode()).hexdigest()[:10]}.jpg"
         im.save(out, quality=90)
         SRC_IMG[url] = str(out)
+        name = re.sub(r"^\d+px-", "", src.split("?")[0].rsplit("/", 1)[-1])
+        IMG_CREDITS.append(f"Wikimedia Commons: https://commons.wikimedia.org/wiki/File:{name}")
     except Exception as e:  # noqa
         log("  source photo failed:", type(e).__name__)
     return SRC_IMG[url]
@@ -6149,8 +6174,8 @@ def prep_source(ov):
         fs_ = fade_sprite(int(0.6 * OW), OH, side_, 190, 1.0)
         b["fades"] = [(fs_, 0 if side_ == "l" else OW - fs_.width, 0)]
     photo = source_photo(str(p.get("url") or ""))
-    if photo:
-        cap = f"PHOTO: {src_domain(p.get('url') or '')}".upper()
+    if photo and REAL_FROM.get(str(ov["img"])) != photo:   # not the background picture once more
+        cap = "PHOTO: WIKIMEDIA COMMONS"
         pol = polaroid(photo, int(0.24 * W), 0.03, rot=0, caption=cap, cap_role="pop_b", cap_size=13, ratio=0.66)
         boxes = [(b["x"], b["y"], b["x"] + tb.w, b["y"] + tb.h)] + [(x_, y_, x_ + s_.width, y_ + s_.height) for (s_, x_, y_) in b["static"]]
         for px_, py_ in ((W - pol.width - 30, 30), (30, 30)):
@@ -6711,7 +6736,7 @@ def prep_map(ov, multi=False):
     km_spr = rot_spr(txt(km_txt, "pop_b", int(66 * U), (255, 255, 255), shadow=(3, 4, 5, 0.8)), 38) if km_txt else None
     src_card = None
     if p.get("source_text"):
-        paras = [{"t": "SOURCE: " + str(p.get("source_label") or "").upper(), "role": "pop_b", "size": 10, "fill": (30, 30, 30), "align": "center"},
+        paras = [{"t": ("SOURCE: " + str(p.get("source_label")).upper()) if p.get("source_label") else "", "role": "pop_b", "size": 10, "fill": (30, 30, 30), "align": "center"},
                  {"t": str(p.get("source_title") or "").upper(), "role": "pop_b", "size": 11, "fill": (20, 20, 20), "align": "center", "gap": 2},
                  {"t": str(p.get("source_text")), "role": "pop_r", "size": 11, "fill": (30, 30, 30), "mark": True, "gap": 3}]
         tb = TB(paras, 250, "center")
@@ -6824,7 +6849,7 @@ def prep_enumerate(ov):
     pols = [polaroid(ims[i], 660, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
     cards = []
     for i, it in enumerate(items):
-        paras = [{"t": f"SOURCE:", "role": "pop_b", "size": 17, "fill": (20, 20, 20), "align": "center"},
+        paras = [{"t": "SOURCE:" if ov["p"].get("label") else "", "role": "pop_b", "size": 17, "fill": (20, 20, 20), "align": "center"},
                  {"t": str(ov["p"].get("label") or "").upper(), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center"},
                  {"t": str(it.get("label") or ""), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center", "gap": 6},
                  {"t": str(ov["p"].get("body") or ""), "role": "pop_m", "size": 15, "fill": (30, 30, 30), "align": "center", "mark": True, "gap": 4}]
@@ -6876,7 +6901,7 @@ def prep_many_images(ov):
         pol = polaroid(ims[i], int(cw), 0.03, rot=random.Random(ov["seed"] + i).uniform(-6, 6), bw=True, ratio=0.82)
         r_, c_ = divmod(i, cols)
         pols.append((pol, 0.03 * W + c_ * (cw + 0.012 * W), 0.10 * H + r_ * (ch + 0.035 * H)))
-    paras = [{"t": "SOURCE:", "role": "pop_b", "size": 17, "fill": (255, 255, 255), "align": "center"},
+    paras = [{"t": "SOURCE:" if ov["p"].get("label") else "", "role": "pop_b", "size": 17, "fill": (255, 255, 255), "align": "center"},
              {"t": str(ov["p"].get("label") or "").upper(), "role": "pop_b", "size": 19, "fill": (255, 255, 255), "align": "center"},
              {"t": str(ov["p"].get("title") or ""), "role": "pop_b", "size": 16, "fill": (255, 255, 255), "gap": 8, "align": "center"},
              {"t": str(ov["p"].get("body") or ""), "role": "pop_m", "size": 15, "fill": (255, 255, 255), "mark": True, "gap": 4, "align": "center"}]
@@ -7743,7 +7768,8 @@ def fx_rows(scenes):
     return rows
 
 
-FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly contains that situation; otherwise leave it out / null. Never invent. English only in values, names in English letters):
+FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly contains that situation; otherwise leave it out / null. Never invent. English only in values, names in English letters).
+Every "prompt" must show exactly what THIS sentence talks about (its real people, action, object and place), so a viewer sees the sentence in the picture. Never ask for a newspaper, document, page, screen or any writing inside a picture:
 - "intro_person": {"name": "..."}   a NAMED person of the story is mentioned for the FIRST time in the video (names already introduced are listed below: do not repeat them).
 - "compare": {"items": [{"label": "short caption <=5 words", "prompt": "what the picture shows"}]}   2 or 3 things (institutions, people, places, groups, reports) are put side by side.
 - "past": {"prompt": "the past moment as a picture"}   the sentence tells about the person's EARLIER life / childhood / an earlier moment (a flashback).
@@ -8150,6 +8176,48 @@ def fx_gen(prompt, out):
         return False
 
 
+PRINTED = r"\b(newspapers?|news ?papers?|clippings?|headlines?|documents?|letters?|reports?|pages?|books?|files?|certificates?|posters?|signboards?|screens?|articles?)\b"
+
+
+def inset_prompt(prompt):
+    """The picture model cannot write: printed matter comes out as nonsense, so show the people and things instead."""
+    p = str(prompt)
+    if re.search(PRINTED, p, re.I):
+        p = re.sub(PRINTED, "", p, flags=re.I) + ", showing the people and real objects involved, plain surfaces without any paper or writing"
+    return p
+
+
+def stamp_origin(path, text, top=False):
+    """Writes where a picture comes from in its lower right corner."""
+    try:
+        with Image.open(path) as f:
+            im = f.convert("RGB")
+        d = ImageDraw.Draw(im)
+        ff = FX_F("pop_b", max(14, im.height // 22))
+        w = d.textlength(text, font=ff)
+        h = int(ff.size * 1.5)
+        x, y = (im.width - w) / 2, (14 if top else im.height - h - 14)   # centred: inset frames crop the sides
+        d.rectangle([x - 10, y, x + w + 10, y + h], fill=(0, 0, 0))
+        d.text((x, y + ff.size * 0.15), text, font=ff, fill=(255, 255, 255))
+        im.save(path)
+    except Exception as e:  # noqa
+        log("  picture credit failed:", type(e).__name__)
+
+
+def real_source_labels(plan, rows):
+    """A "SOURCE:" line may only name a real website: the source of that sentence, or nothing."""
+    import inspect
+    src = {r["id"]: r.get("src") for r in rows}
+    for o in plan:
+        if o["kind"] == "source" or "SOURCE" not in inspect.getsource(FX_PREP[o["kind"]]):   # only overlays that print "SOURCE:"
+            continue
+        for key in ("label", "source_label"):
+            v = str(o["p"].get(key) or "")
+            if key in o["p"] and not re.fullmatch(r"[\w.-]+\.[a-z]{2,}", v.strip().lower()):
+                sp = SRC_PARAS.get(src.get(o["row"]))
+                o["p"][key] = src_domain(sp["url"]) if sp else ""
+
+
 def fx_make_assets(plan, imgdir):
     from concurrent.futures import ThreadPoolExecutor
     jobs = []
@@ -8164,7 +8232,8 @@ def fx_make_assets(plan, imgdir):
 
     def one(j):
         o, name, prompt, out = j
-        if fx_gen(prompt, out) and out.exists():
+        if fx_gen(inset_prompt(prompt), out) and out.exists():
+            stamp_origin(out, "AI IMAGE")
             o["assets"][name] = str(out)
             return 1
         return 0
@@ -8216,7 +8285,7 @@ def fx_prepare(scenes, topic, imgdir):
     for sc in scenes:
         for sh in sc.get("shots") or []:
             pr = str(sh.get("prompt_en") or "")
-            if sh.get("image") and (len(sh.get("cast_ids") or []) > 1 or "loose group" in pr or re.search(
+            if sh.get("image") and (sh.get("real") or len(sh.get("cast_ids") or []) > 1 or "loose group" in pr or re.search(
                     r"\b(group|two|three|four|five|six|people|villagers|family|crowd|men|women|children|couple|witnesses)\b", pr.split(".")[0], re.I)):
                 MULTI_PEOPLE.add(str(sh["image"]))
     rows = fx_rows(scenes)
@@ -8262,6 +8331,7 @@ def fx_prepare(scenes, topic, imgdir):
             if a.get(key) and not (placed.get(rid, set()) & kinds):
                 audit.append(f"{rid}: situation '{key}' found but no technique placed")
     try:
+        real_source_labels(plan, rows)
         fx_make_assets(plan, imgdir)
     except Exception as e:  # noqa
         log("edit fx: extra pictures failed:", type(e).__name__, str(e)[:140])
