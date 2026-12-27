@@ -37,9 +37,39 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 import requests
+_HI_MASK = (("आत्महत्या", "आत्मह@या"), ("हत्या", "ह@या"), ("मर्डर", "म@डर"), ("कत्ल", "क@ल"), ("क़त्ल", "क@ल"), ("सुसाइड", "सु@साइड"),
+            ("बलात्कार", "बल@त्कार"), ("लाश", "ल@श"), ("मौत", "म@त"), ("खून", "ख@न"))
+_EN_MASK = re.compile(r"\b(murder|kill|suicide|rape|harass|dead\b|death|blood|gun\b|drug|sex|abus|terror|kidnap|violen|assault|shoot)(\w*)", re.I)
+
+
+def censor(text):
+    """Masks words that YouTube / Facebook restrict, in everything that is WRITTEN (screen, title, description). Links stay untouched."""
+    if not isinstance(text, str):
+        return text
+    parts = re.split(r"(https?://\S+)", text)
+    for i in range(0, len(parts), 2):
+        t = _EN_MASK.sub(lambda m: re.sub(r"(?<=\w)[aeiouAEIOU]", "@", m.group(), count=1), parts[i])
+        for a, b in _HI_MASK:
+            t = t.replace(a, b)
+        parts[i] = re.sub(r"(?<![\u0900-\u097f])रेप(?![\u0900-\u097f])", "र@प", t)
+    return "".join(parts)
+
+
+def _mask_fonts():
+    from PIL import ImageFont as _F
+    for name in ("getbbox", "getlength", "getmask", "getmask2"):
+        orig = getattr(_F.FreeTypeFont, name)
+
+        def wrapped(self, text, *a, _orig=orig, **k):
+            return _orig(self, censor(text), *a, **k)
+        setattr(_F.FreeTypeFont, name, wrapped)
+
+
+_mask_fonts()
+
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
-BOT_VERSION = "round-19 confident voice, longer overlays, title lock, true stories only, disclaimer"
+BOT_VERSION = "round-20 overlay sync, long hook storytelling, 2s disclaimer, safe words, text-free thumbnail"
 
 ROOT = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("WORK_DIR", str(ROOT / "work")))
@@ -1099,25 +1129,24 @@ def passages_block(limit=220):
 
 
 STORY_VOICE = """
-=== STORYTELLING: A TRUE STORY THAT PLAYS LIKE A SUSPENSE THRILLER FILM ===
-THRILLER CRAFT (all of it only with real, documented facts; never fake a twist):
- - Open inside the most tense moment and leave one clear question open. Keep the answer hidden until late.
- - Every scene ends with a small hook (an odd detail, a door about to open, a fact that does not fit) that the next scene picks up.
- - Always keep at least one unanswered question running; when one is answered, open the next.
- - In tense moments use very short sentences, then slow down before a reveal.
- - REWATCH: show one small real detail early as if it were ordinary; near the end reveal what it actually meant, so the viewer wants to watch again.
-VOICE: one confident, energetic explainer in simple spoken Hindi, talking straight to the viewer. Precise, cinematic and forward-moving. Punchy, direct sentences that flow; no hype words, no chatty asides.
-STRUCTURE (follow the real material; skip what the sources do not have):
- 1. COLD OPEN: drop the viewer into one concrete, documented moment (date, place, what was seen or heard). Stop just before it is explained. End on the central question.
- 2. THE WORLD BEFORE: the place, the time, the main people, one telling detail each, so the viewer cares about what they stand to lose.
- 3. THE BREAK: the first event that does not fit normal life.
- 4. THE SPIRAL: events in order, each raising the stakes and adding one new fact, person or clue.
- 5. THE TURN (midpoint): a discovery that changes what the viewer thought the story was about.
- 6. THE INVESTIGATION: who examined it, how, what they found, told as a search with dead ends, not as a list.
- 7. THE OTHER VERSION: the strongest doubts and alternative explanations, given fairly, with the evidence for and against.
- 8. THE AFTERMATH: what happened to each main person, what is still unknown. Close on one quiet, concrete image or documented fact.
-CRAFT: scene before explanation. Every scene answers one question and opens the next. Use exact dates, places, numbers and attributed statements ("... के मुताबिक"). Reveal information in the order that creates suspense without ever misleading. Where sources disagree, say so. Never invent dialogue, thoughts, weather or details.
-Do not greet, recap, ask for likes or comments, or say thank you.
+=== STORYTELLING: THE WAY TOP HINDI TRUE-STORY EXPLAINERS TELL IT ===
+VOICE: one confident, energetic narrator talking straight to the viewer in simple spoken Hindi. All detail comes only from the sources.
+PART A - THE HOOK (the opening scenes; its exact length is given under HOOK LENGTH; mark each of these scenes "hook": true):
+ 1. Start inside one exact moment: the time, the place, what one person was doing. Go action by action, as a film camera would.
+ 2. Something breaks the calm. Show it in small steps, with what was seen and heard.
+ 3. "But the story is not what it looks like": show how this changed everything.
+ 4. Pile up 2-3 open questions (who, why, how) and tease the answer without giving it. End on the strongest question.
+PART B - THE STORY (starts in the next scene with a short bridge such as "पूरी बात समझने के लिए हमें शुरू से चलना होगा"):
+ 5. Roots: exact date, village / city, district; introduce each person one by one with age, work, family, nature and one telling detail.
+ 6. Build the relationships slowly: how they met or lived, the first small trouble, how it grew. Plant small details that will matter later.
+ 7. The day it happened, minute by minute: ONE action or fact per sentence, in order, with times and places. Never jump over a step.
+ 8. The first reaction, the search, the police or experts: who came, what they asked, what they found, one clue at a time, with the wrong turns.
+ 9. The reveal, held back as long as possible, then the full backstory and motive as the sources report it.
+ 10. The other side: doubts, other explanations, and the questions a viewer would ask ("अब आप सोच रहे होंगे...") answered one by one.
+ 11. Aftermath: where each person is now, what is still unknown, and one short lesson.
+KEEPING THE VIEWER: every 3-4 scenes place a small hook ("लेकिन ये तो बस शुरुआत थी", "और यहीं से कहानी पलट जाती है", "ज़रा सोचिए") and vary the wording. Each scene answers one thing and opens the next.
+Never invent dialogue, thoughts, times or details; if a source gives no time or name, leave it out. No graphic description of wounds or bodies.
+No likes / subscribe requests, no "thank you".
 """
 
 
@@ -1126,8 +1155,8 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT
   एडमिशन (not दाखिला), कैटेगरी (not श्रेणी), सिस्टम (not प्रणाली), ट्रांसफॉर्मेशन (not रूपांतरण), इन्वेस्टिगेशन (not अन्वेषण), गवर्नमेंट or सरकार, रिपोर्ट (not प्रतिवेदन). This also applies to the title and thumbnail text.
 - Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
-- Scene 1 is the COLD OPEN (35-50 words): a concrete documented moment that does not reveal the ending.
-- Scene 2 starts "the world before", then follow the documentary structure below.
+- Begin with the HOOK exactly as PART A below says (several scenes, "hook": true), then tell the story as PART B says.
+- SAFE SPOKEN WORDS (the narration must be safe for YouTube and Facebook): never say मर्डर, हत्या, कत्ल, आत्महत्या, सुसाइड, बलात्कार, रेप, लाश. Say it softly: जान ले ली, जान चली गई, अपनी जान दे दी, गंभीर अपराध, शव -> बेजान शरीर. Never use symbols like @ or # in the narration.
 - NO recap, NO summary, NO call to subscribe/like/comment, no "thank you". Follow the aftermath rule of the structure below.
 - Tell it as a story with real people, places and years: set the scene, build the tension, show what investigators / witnesses / records say, and end on the strongest documented fact or the unanswered question. Name every source organisation the first time its finding is used (e.g. "वर्जीनिया यूनिवर्सिटी के शोधकर्ताओं के अनुसार").
 - Facts: ONLY what the real source passages report. Where it is a claim, a witness account or still debated, say so ("जांचकर्ताओं के अनुसार", "रिपोर्ट्स के मुताबिक", "गाँववालों का दावा था"). Never invent names, dates, dialogue, statistics or quotes. If unsure, leave it out.
@@ -1217,11 +1246,74 @@ def keep_relevant_sources(title, event):
         del SRC_PARAS[k]
 
 
+HOOK = {"lo": 90.0, "hi": 120.0, "words_lo": 250, "words_hi": 330}
+
+
+def set_hook_length(video_sec, wpm):
+    """Hook length grows with the video: 5 min -> 30-40 s, 10 min -> 90-120 s (the same line continues up to 15 min)."""
+    if video_sec <= 300:
+        lo, hi = 30 * video_sec / 300, 40 * video_sec / 300
+    else:
+        x = (min(video_sec, 900) - 300) / 300
+        lo, hi = 30 + 60 * x, 40 + 80 * x
+    HOOK.update(lo=lo, hi=hi, words_lo=int(lo * wpm * HOOK_SPEED / 60), words_hi=int(hi * wpm * HOOK_SPEED / 60))
+
+
+def hook_rule():
+    return (f'\nHOOK LENGTH for this video: the "hook": true scenes together have {HOOK["words_lo"]}-{HOOK["words_hi"]} spoken words '
+            f'({HOOK["lo"]:.0f}-{HOOK["hi"]:.0f} seconds). The story starts only after that.\n')
+
+
+def hook_scenes(scenes):
+    """How many leading scenes form the hook (their marks, else enough scenes for the hook length)."""
+    n = 0
+    while n < len(scenes) - 1 and scenes[n].get("hook"):
+        n += 1
+    if n:
+        return n
+    words = 0
+    while n < len(scenes) - 1 and words < HOOK["words_lo"]:
+        words += len(scenes[n]["narration_hi"].split())
+        n += 1
+    return n
+
+
+def fit_hook(script, facts=""):
+    """Rewrites the opening when its length does not match the video length."""
+    scenes = script["scenes"]
+    n = hook_scenes(scenes)
+    for sc in scenes[:n]:
+        sc["hook"] = True
+    have = sum(len(sc["narration_hi"].split()) for sc in scenes[:n])
+    mid = (HOOK["words_lo"] + HOOK["words_hi"]) // 2
+    for _ in range(2):
+        if HOOK["words_lo"] * 0.92 <= have <= HOOK["words_hi"] * 1.08:
+            break
+        log(f"hook has {have} words, needs {HOOK['words_lo']}-{HOOK['words_hi']}: rewriting it")
+        prompt = (f"Rewrite ONLY the opening HOOK of this Hindi true-story script so it has about {mid} spoken words (now {have}), in scenes of 15-32 words. "
+                  "Moment by moment, building open questions, without revealing the answer. Only facts from the sources; everyday words in Devanagari; "
+                  "no हत्या / मर्डर / आत्महत्या / रेप. Every scene has \"hook\": true and the same JSON shape with shots. " + title_rule()
+                  + 'Return ONLY JSON {"scenes": [...]}.\n' + f"SOURCES:\n{str(facts)[:45000]}\nHOOK NOW:\n"
+                  + json.dumps({"scenes": scenes[:n]}, ensure_ascii=False, default=str))
+        try:
+            part = validate_script(gemini_json(prompt, 0.6), min_scenes=1)["scenes"]
+            got = sum(len(sc["narration_hi"].split()) for sc in part)
+            if abs(got - mid) >= abs(have - mid):
+                continue
+            for sc in part:
+                sc["hook"] = True
+            scenes[:n] = part
+            n, have = len(part), got
+        except Exception as e:  # noqa
+            log("hook rewrite failed:", str(e)[:100])
+    return script
+
+
 def build_script_prompt(topic, cat, style, target_sec, facts, words):
     n_scenes = max(5 if TEST_SEC else (max(6, int(target_sec) // 15) if FIXED_SEC else 14), round(words / 21))
     test_note = ("\nTEST MODE: this is a very short test video. Use only about 5-6 scenes and a hook of 15-18 words. Ignore the minimum counts below.\n") if TEST_SEC else ""
     return f"""You are a script writer for a {CH_DESC} YouTube channel.
-TOPIC: {topic}{title_rule()}
+TOPIC: {topic}{title_rule()}{hook_rule()}
 CATEGORY: {cat}
 STRUCTURE STYLE: {style[1]}
 TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes (each scene 15-32 spoken words).{test_note}
@@ -1247,7 +1339,7 @@ Return ONLY JSON in exactly this shape:
  "description_hi": "3-4 short Hindi lines telling what the viewer will learn",
  "tags": ["8-12 tags mixing Hindi and English"],
  "scenes": [
-  {{"narration_hi": "...", "src": "1.2",
+  {{"narration_hi": "...", "src": "1.2", "hook": true,
     "shots": [{{"text_hi": "first phrase of the narration", "prompt_en": "...", "query_en": "lion", "entity_en": "", "motion": false, "clip_en": ""}},
               {{"text_hi": "next phrase", "prompt_en": "...", "query_en": "...", "entity_en": "", "motion": true, "clip_en": "lion running"}}]}}
  ]
@@ -1387,7 +1479,7 @@ def write_script_long(topic, cat, style, target_sec, facts, wpm):
     words = int(part_sec / 60 * wpm)
     scenes, first, told = [], None, []
     for i in range(1, k + 1):
-        acts = ["1. cold open", "2. the world before", "3. the break", "4. the spiral", "5. the turn", "6. the investigation", "7. the other version", "8. the aftermath"]
+        acts = ["1. the long hook (PART A)", "2. the roots", "3. the break", "4. the spiral", "5. the turn", "6. the investigation", "7. the other version", "8. the aftermath"]
         cover = acts[(i - 1) * len(acts) // k:i * len(acts) // k] or [acts[min(len(acts) - 1, (i - 1) * len(acts) // k)]]
         arc = (f"\nTHIS PART COVERS: {', '.join(cover)} of the documentary structure (only what the sources support). "
                + ("" if i == 1 else "No new opening; continue from the last line. ")
@@ -1431,17 +1523,22 @@ def expand_script(script, target_words, facts=""):
 
 def resize_script(script, target_words, facts=""):
     """Grow / shrink the script a few scenes at a time (one huge JSON rewrite gets cut off and fails)."""
-    cur = word_count(script)
-    ratio = min(2.0, max(0.5, target_words / max(1, cur)))
     scenes, out = script["scenes"], []
+    keep = 0
+    while keep < len(scenes) - 1 and scenes[keep].get("hook"):
+        keep += 1
+    out = list(scenes[:keep])
+    fixed = sum(len(sc["narration_hi"].split()) for sc in out)
+    cur = word_count(script)
+    ratio = min(2.0, max(0.5, (target_words - fixed) / max(1, cur - fixed)))
     whole = " ".join(sc["narration_hi"] for sc in scenes)
-    for a in range(0, len(scenes), 6):
+    for a in range(keep, len(scenes), 6):
         block = scenes[a:a + 6]
         have = sum(len(sc["narration_hi"].split()) for sc in block)
         want = int(have * ratio)
         prompt = (f"These are scenes {a + 1}-{a + len(block)} of {len(scenes)} of one Hindi true-story suspense script. Rewrite ONLY these scenes so they have about {want} spoken words (now {have}). "
                   + ("Add more scenes and real detail from the source passages, without repeating anything told elsewhere in the story. " if ratio > 1 else "Cut the least important details. ")
-                  + "Never invent facts. Keep the order, the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
+                  + "Never invent facts. Keep the order, every 'hook' field, the safe spoken words (no हत्या / मर्डर / आत्महत्या / रेप), the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
                   + title_rule() + 'Return ONLY JSON {"scenes": [...]}.\n'
                   + f"SOURCE PASSAGES:\n{str(facts)[:45000]}\nWHOLE STORY (context only):\n{whole}\nSCENES TO REWRITE:\n"
                   + json.dumps({"scenes": block}, ensure_ascii=False, default=str))
@@ -1474,15 +1571,18 @@ HARD_WORDS = ("दाखिल", "श्रेणी", "प्रणाली", 
               "घटनाक्रम", "संदिग्ध", "साक्ष्य", "प्रमाण", "आश्चर्य", "रहस्योद्घाटन", "तत्पश्चात", "उपरांत", "किंतु", "परंतु", "यद्यपि", "अत्यंत", "व्यतीत", "प्रारंभ", "समाप्त", "उपयोग", "विशेषज्ञ")
 
 
+RISKY_SPOKEN = re.compile(r"(हत्या|मर्डर|कत्ल|क़त्ल|सुसाइड|बलात्कार|(?<![\u0900-\u097f])रेप(?![\u0900-\u097f])|लाश)")
+
+
 def simplify_words(script):
     """Second safety net: scenes that still contain bookish words are reworded."""
-    bad = {str(i): sc["narration_hi"] for i, sc in enumerate(script["scenes"]) if any(w in sc["narration_hi"] for w in HARD_WORDS)}
+    bad = {str(i): sc["narration_hi"] for i, sc in enumerate(script["scenes"]) if any(w in sc["narration_hi"] for w in HARD_WORDS) or RISKY_SPOKEN.search(sc["narration_hi"])}
     keys = list(bad)
     for a in range(0, len(keys), 10):
         part = {k: bad[k] for k in keys[a:a + 10]}
         try:
             out = gemini_json("Reword these Hindi narration lines into everyday spoken Hinglish written fully in Devanagari. Replace every bookish / shuddh word with the common word "
-                              "(usually the English word, e.g. दाखिला -> एडमिशन, प्रणाली -> सिस्टम), fix grammar to match. Keep the meaning, facts, sentence count and length. "
+                              "(usually the English word, e.g. दाखिला -> एडमिशन, प्रणाली -> सिस्टम). Also replace words social platforms restrict (हत्या, मर्डर, कत्ल -> जान ले ली; आत्महत्या, सुसाइड -> अपनी जान दे दी; रेप, बलात्कार -> गंभीर अपराध; लाश -> बेजान शरीर). Fix grammar to match. Keep the meaning, facts, sentence count and length. "
                               "Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
             for k in part:
                 new = clean_narration(str(out.get(k) or ""))
@@ -1522,7 +1622,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:{title_rule()}
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer. Keep the suspense-thriller tension, scene-end hooks and late reveals. Use everyday spoken words; bookish Hindi words become the common English word written in Devanagari.
+- Keep the opening hook scenes (\"hook\": true, {HOOK["words_lo"]}-{HOOK["words_hi"]} words together) truthful and unresolved, and keep the safe spoken words. Keep the suspense-thriller tension, scene-end hooks and late reveals. Use everyday spoken words; bookish Hindi words become the common English word written in Devanagari.
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -1772,8 +1872,34 @@ def apply_voice_eq(voice):
     return out
 
 
+HOOK_SPEED = float(os.environ.get("HOOK_SPEED") or "1.05")   # the hook alone is spoken this much faster than the rest
+
+
+def speed_up_hook(voice, scenes):
+    """Tempo change (same pitch) of the hook part of the narration only; every timing of the hook scenes moves with it."""
+    n = hook_scenes(scenes) if len(scenes) > 1 else 0
+    if not n or abs(HOOK_SPEED - 1.0) < 0.001:
+        return voice
+    end = sum(sc["dur"] for sc in scenes[:n])
+    out = Path(voice).with_name("voice_hook.wav")
+    run(["ffmpeg", "-y", "-i", voice, "-filter_complex",
+         f"[0:a]asplit[a][b];[a]atrim=0:{end:.4f},asetpts=PTS-STARTPTS,atempo={HOOK_SPEED}[h];"
+         f"[b]atrim=start={end:.4f},asetpts=PTS-STARTPTS[r];[h][r]concat=n=2:v=0:a=1[o]", "-map", "[o]", "-c:a", "pcm_s16le", out])
+    k = 1.0 / HOOK_SPEED
+    for sc in scenes[:n]:
+        sc["dur"] *= k
+        if sc.get("speech_dur"):
+            sc["speech_dur"] *= k
+        if sc.get("wt"):
+            sc["wt"] = [(a * k, b * k) for a, b in sc["wt"]]
+        if sc.get("sent"):
+            sc["sent"] = [(a, b, s0 * k, s1 * k) for a, b, s0, s1 in sc["sent"]]
+    log(f"hook voice x{HOOK_SPEED:.2f}: hook is now {end * k:.1f}s")
+    return out
+
+
 def make_voice_auto(scenes, tdir):
-    return apply_voice_eq(_make_voice_raw(scenes, tdir))
+    return speed_up_hook(apply_voice_eq(_make_voice_raw(scenes, tdir)), scenes)
 
 
 def _make_voice_raw(scenes, tdir):
@@ -3083,19 +3209,28 @@ def empty_side(img):
     return side
 
 
-DISCLAIMER_SEC = float(os.environ.get("DISCLAIMER_SEC") or "4")   # 0 = no disclaimer
-DISCLAIMER_TEXT = os.environ.get("DISCLAIMER_TEXT") or ("यह वीडियो पब्लिक रिपोर्ट्स के आधार पर सिर्फ जानकारी के लिए है। "
-                                                        "किसी व्यक्ति, धर्म या संस्था को बदनाम करना हमारा मकसद नहीं है। कुछ तस्वीरें सिर्फ समझाने के लिए हैं।")
+DISCLAIMER_SEC = float(os.environ.get("DISCLAIMER_SEC") or "2")   # 0 = no disclaimer
+DISCLAIMER_TEXT = os.environ.get("DISCLAIMER_TEXT") or (
+    "यह वीडियो सिर्फ जानकारी और जागरूकता के लिए है। इसमें बताई गई बातें न्यूज़ रिपोर्ट्स, पब्लिक रिकॉर्ड और बताए गए सोर्स पर आधारित हैं। "
+    "जब तक कोर्ट किसी को दोषी न माने, तब तक हर आरोपी निर्दोष माना जाता है। "
+    "किसी व्यक्ति, परिवार, धर्म, जाति, समुदाय या संस्था को बदनाम करना हमारा मकसद नहीं है। "
+    "हम किसी भी तरह के अपराध, हिंसा या अंधविश्वास का समर्थन नहीं करते। "
+    "कुछ तस्वीरें सिर्फ समझाने के लिए हैं और AI से बनी हो सकती हैं। दर्शक अपनी समझ से काम लें।")
+
+
+def hook_end(scenes):
+    """Second at which the hook ends (after its last scene): the disclaimer goes here."""
+    return sum(sc["dur"] for sc in scenes[:hook_scenes(scenes)])
 
 
 def disclaimer_card(out):
     im = Image.new("RGB", (W, H), (0, 0, 0))
     d = ImageDraw.Draw(im)
-    head, body = load_font(int(H * 0.11), "thumb"), load_font(int(H * 0.052), "thumb")
-    d.text((W / 2, H * 0.25), "DISCLAIMER", font=head, fill=(225, 25, 35), anchor="mm")
+    head, body = load_font(int(H * 0.11), "thumb"), load_font(int(H * 0.042), "thumb")
+    d.text((W / 2, H * 0.15), "DISCLAIMER", font=head, fill=(225, 25, 35), anchor="mm")
     lines = wrap_text(d, DISCLAIMER_TEXT, body, int(W * 0.8))
     for i, line in enumerate(lines):
-        d.text((W / 2, H * 0.46 + i * H * 0.092), line, font=body, fill=(255, 255, 255), anchor="mm")
+        d.text((W / 2, H * 0.31 + i * H * 0.075), line, font=body, fill=(255, 255, 255), anchor="mm")
     im.save(out)
 
 
@@ -3110,7 +3245,7 @@ def insert_disclaimer(video, at):
     fc = (f"[0:v]split[a][b];[0:a]asplit[c][d];"
           f"[a]trim=0:{at:.3f},setpts=PTS-STARTPTS,fade=t=out:st={at - 0.3:.3f}:d=0.3,format=yuv420p,setsar=1[v0];"
           f"[c]atrim=0:{at:.3f},asetpts=PTS-STARTPTS,{af},afade=t=out:st={at - 0.12:.3f}:d=0.12[a0];"
-          f"[1:v]scale={W}:{H},fps={FPS},trim=0:{D},setpts=PTS-STARTPTS,fade=t=in:d=0.25,fade=t=out:st={D - 0.3:.2f}:d=0.3,format=yuv420p,setsar=1[v1];"
+          f"[1:v]scale={W}:{H},fps={FPS},trim=0:{D},setpts=PTS-STARTPTS,fade=t=in:d=0.12,fade=t=out:st={D - 0.15:.2f}:d=0.15,format=yuv420p,setsar=1[v1];"
           f"[2:a]{af},apad,atrim=0:{D},asetpts=PTS-STARTPTS[a1];"
           f"[b]trim=start={at:.3f},setpts=PTS-STARTPTS,fade=t=in:d=0.4,format=yuv420p,setsar=1[v2];"
           f"[d]atrim=start={at:.3f},asetpts=PTS-STARTPTS,{af},afade=t=in:d=0.12[a2];"
@@ -3637,6 +3772,63 @@ def make_thumbs_ai(script, topic_en, imgdir, outdir):
     return res
 
 
+def thumb_finish(src, out, zx=0.35, zy=0.4, inset=True):
+    """Click-worthy picture WITHOUT any text: punchy colours, dark edges, and (optionally) a red-ringed close-up of the key detail with an arrow."""
+    from PIL import ImageEnhance
+    W_, H_ = 1280, 720
+    im = Image.open(src).convert("RGB")
+    k = max(W_ / im.width, H_ / im.height)
+    im = im.resize((int(im.width * k) + 1, int(im.height * k) + 1), Image.LANCZOS)
+    x, y = (im.width - W_) // 2, (im.height - H_) // 2
+    im = im.crop((x, y, x + W_, y + H_))
+    im = ImageEnhance.Sharpness(ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(1.3)).enhance(1.18)).enhance(1.5)
+    edge = Image.new("L", (W_, H_), 0)
+    ImageDraw.Draw(edge).ellipse((-220, -200, W_ + 220, H_ + 200), fill=255)
+    im = Image.composite(im, ImageEnhance.Brightness(im).enhance(0.35), edge.filter(ImageFilter.GaussianBlur(120)))
+    if inset:
+        d_, r = 300, 95
+        cx, cy = int(zx * W_), int(zy * H_)
+        crop = im.crop((cx - r, cy - r, cx + r, cy + r)).resize((d_, d_), Image.LANCZOS)
+        ix, iy = (W_ - d_ - 50) if zx < 0.5 else 50, 60
+        mask = Image.new("L", (d_, d_), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, d_ - 1, d_ - 1), fill=255)
+        im.paste(crop, (ix, iy), mask)
+        d = ImageDraw.Draw(im)
+        d.ellipse((ix - 6, iy - 6, ix + d_ + 6, iy + d_ + 6), outline=(235, 20, 30), width=14)
+        sx, sy = ix + (40 if zx < 0.5 else d_ - 40), iy + d_ - 10
+        ex, ey = cx + (90 if zx < 0.5 else -90), cy
+        ang = math.atan2(ey - sy, ex - sx)
+        d.line((sx, sy, ex, ey), fill=(235, 20, 30), width=18)
+        d.polygon([(ex + 34 * math.cos(ang), ey + 34 * math.sin(ang))]
+                  + [(ex + 34 * math.cos(ang + t), ey + 34 * math.sin(ang + t)) for t in (2.4, -2.4)], fill=(235, 20, 30))
+    im.save(out, quality=92)
+
+
+def make_thumbs_visual(script, topic_en, imgdir, outdir):
+    """Two text-free thumbnails, each painted for this story."""
+    plan = gemini_json(f"""Plan 2 different YouTube thumbnail PICTURES for this true story. They have NO text at all, so the picture alone must create strong curiosity (click-worthy but honest).
+STORY: {topic_en}
+HOOK: {script['scenes'][0]['narration_hi'][:400]}
+Each: one huge emotional focal point (e.g. a shocked or frightened face of an anonymous person in close-up) plus one mysterious story object or place behind, matching this story's real setting in India; dramatic light, strong colour contrast.
+No gore, no blood, no weapons pointed at people, no bodies, no children in danger, no likeness of a real person, no letters or signs.
+Return ONLY JSON: {{"shots": [{{"prompt": "...", "zx": 0.3, "zy": 0.4}}, {{"prompt": "...", "zx": 0.7, "zy": 0.4}}]}}  (zx, zy = where the most intriguing detail is, 0..1)""", 0.8)
+    res = []
+    for k, sh in enumerate(plan["shots"][:2]):
+        hero = imgdir / f"thumb_visual{k}.png"
+        if not img_cloudflare(str(sh["prompt"])[:600] + ", ultra detailed cinematic photo, dramatic lighting, vivid colours, no text, no watermark", hero, (1920, 1080), (1344, 756)):
+            continue
+        try:
+            zx, zy = min(0.85, max(0.15, float(sh.get("zx")))), min(0.8, max(0.2, float(sh.get("zy"))))
+        except Exception:  # noqa
+            zx, zy = 0.35, 0.4
+        out = outdir / ("thumbnail.jpg" if not res else "thumbnail_alt.jpg")
+        thumb_finish(hero, out, zx, zy, inset=not res)
+        res.append(out)
+    if not res:
+        raise RuntimeError("no thumbnail picture could be painted: " + fail_summary())
+    return res
+
+
 def pick_thumb_layout(script, topic):
     """Different layout and accent colour for different stories (and never the same as last time)."""
     st = load_json(STATE / "thumb.json", {})
@@ -3731,9 +3923,10 @@ def write_subtitles(scenes, outdir):
             n += 1
             srt.append(f"{n}\n{_srt_t(t0 + wt[k][0])} --> {_srt_t(t0 + wt[e - 1][1])}\n{' '.join(wds[k:e])}\n")
             k = e
-        t0 += sc.get("dur", 0) + (DISCLAIMER_SEC if sc is scenes[0] and FX_STATE.get("break_at") else 0)
+        brk, before = FX_STATE.get("break_at") or 0, sum(x.get("dur", 0) for x in scenes[:scenes.index(sc)])
+        t0 += sc.get("dur", 0) + (DISCLAIMER_SEC if brk and before < brk - 0.05 <= before + sc.get("dur", 0) else 0)
     a = Path(outdir) / "subtitles.srt"
-    a.write_text("\n".join(srt), encoding="utf-8")
+    a.write_text(censor("\n".join(srt)), encoding="utf-8")
     return a
 
 
@@ -4164,6 +4357,8 @@ def pipeline():
         cat, topic_en, _ = pick_topic_any(done)
     style = random.choice(STYLES)
     target = FIXED_SEC or random.randint(MIN_SEC, MAX_SEC)
+    set_hook_length(target, wpm)
+    log(f"hook length for this video: {HOOK['lo']:.0f}-{HOOK['hi']:.0f} s")
     log(f"TOPIC: {topic_en} | category={cat} | style={style[0]} | target={target}s | wpm={wpm:.0f} | voice speed x{VOICE_SPEED:.2f}")
 
     GROUND_SRC.clear()
@@ -4183,7 +4378,7 @@ def pipeline():
     if passages_block():
         facts = (facts or "") + "\n\n" + passages_block()
     script = write_script(topic_en, cat, style, target, facts, wpm)
-    script = simplify_words(script)
+    script = simplify_words(fit_hook(script, facts))
     if custom:   # the video carries the owner's title
         own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
         script["title_hi"] = own[:95]
@@ -4274,7 +4469,7 @@ def pipeline():
         log("edit fx failed, the plain glide is used:", type(e).__name__, str(e)[:160])
         traceback.print_exc()
         FX_STATE["plan"] = []
-    FX_STATE["break_at"] = scenes[0]["dur"] if DISCLAIMER_SEC > 0 and len(scenes) > 1 else 0.0   # end of the hook
+    FX_STATE["break_at"] = hook_end(scenes) if DISCLAIMER_SEC > 0 else 0.0
     silent = build_video(scenes, WORK / "build")
     music = WORK / "music.wav"
     make_music(total, music, mood)
@@ -4292,30 +4487,13 @@ def pipeline():
 
     any_img = next((sh["image"] for s in scenes for sh in s["shots"] if sh.get("image")), None)
     outdir.mkdir(exist_ok=True)
-    thumb, thumb_alt = outdir / "thumbnail.jpg", None
-    try:  # AI thumbnail: Gemini plans it for THIS story, Cloudflare paints a clear photo of the subject, one of 4 reference styles
-        made = make_thumbs_ai(script, topic_en, imgdir, outdir)
-        thumb, thumb_alt = made[0][0], (made[1][0] if len(made) > 1 else None)
+    thumb, thumb_alt, thumb2 = outdir / "thumbnail.jpg", None, None
+    try:
+        made = make_thumbs_visual(script, topic_en, imgdir, outdir)
+        thumb, thumb_alt = made[0], (made[1] if len(made) > 1 else None)
     except Exception as e:  # noqa
-        log("AI thumbnail failed, using the classic thumbnail:", type(e).__name__, str(e)[:160])
-        hero = real_thumb_image(script, topic_en, imgdir, any_img)
-        text = script["thumb_text_hi"] or script["title_hi"]
-        layout, accent = pick_thumb_layout(script, topic_en)
-        log("thumbnail layout:", layout)
-        make_thumb_clean(hero, text, thumb, layout, accent)
-    hero = thumb  # (only used by the then/now thumbnail below)
-    hero = real_thumb_image(script, topic_en, imgdir, any_img) if script["thumb_prompt2_en"] else hero
-    text = script["thumb_text_hi"] or script["title_hi"]
-    thumb2 = None
-    if script["thumb_prompt2_en"]:
-        other = imgdir / "thumb2.png"
-        if gen_image(script["thumb_prompt2_en"], other, "thumb", query=script.get("thumb_query2_en") or ""):
-            try:
-                thumb2 = outdir / "thumbnail_thenow.jpg"
-                make_thumb_split(hero, other, text, script["thumb_left_hi"], script["thumb_right_hi"], thumb2)
-            except Exception as e:  # noqa
-                log("split thumbnail failed:", e)
-                thumb2 = None
+        log("AI thumbnail failed, a picture of the story is used:", type(e).__name__, str(e)[:160])
+        thumb_finish(real_thumb_image(script, topic_en, imgdir, any_img), thumb, 0.5, 0.4, inset=False)
 
     tags3 = " ".join("#" + re.sub(r"\s+", "", t) for t in script["tags"][:3])
     lines = [script["description_hi"], ""]
@@ -4327,7 +4505,7 @@ def pipeline():
     if IMG_CREDITS:
         lines += ["🖼 Image credits (free licences):"] + ["• " + c for c in IMG_CREDITS[:40]]
     lines += ["🤖 इस वीडियो में AI आवाज़ और कहीं-कहीं AI से बनी तस्वीरों का उपयोग किया गया है।", "", tags3]
-    meta = {"title": script["title_hi"], "description": "\n".join(lines), "tags": script["tags"]}
+    meta = {"title": censor(script["title_hi"]), "description": censor("\n".join(lines)), "tags": [censor(t) for t in script["tags"]]}
     (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
     refs = outdir / "Research_References.txt"
@@ -8305,7 +8483,7 @@ def fx_plan(rows, ann, seed=0):
                 mid = max(o["t0"], q["t0"] + 3.5)
                 if o["t1"] - mid >= 3.5:
                     q["t1"] = min(q["t1"], mid)
-                    o["t0"] = mid
+                    o["t0"], o["split"] = mid, True
                 else:
                     audit.append(f'{row["id"]}: {o["kind"]} has no room next to {q["kind"]}')
                     o["dropped"] = True
@@ -8660,38 +8838,42 @@ FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "5")   # an overlay stays a
 
 
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
-    """Overlay timing: it stays for the WHOLE sentence and at least FX_HOLD_SEC. When a sentence is too short it stays on into the next one,
-    and the next overlay waits (or is left out) instead of cutting this one off. Nothing runs across the disclaimer (end of the hook)."""
+    """Overlay timing: every overlay comes in WITH its sentence and stays for it (longer when nothing follows). The next one is never delayed:
+    the earlier one simply goes out when the next one comes. A very short sentence keeps the earlier overlay."""
     n, total = len(segs), segs[-1]["t1"]
     brk = FX_STATE.get("break_at") or 0.0
     pool = list(dict.fromkeys(imgs))
-    out, shown = [], []
-    for idx, o in enumerate(sorted(plan, key=lambda x: x["t0"])):
+    live = []
+    for o in sorted(plan, key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
+        t0 = o["t0"] if o.get("split") else max(0.0, rt0 - 0.15)
+        if brk and rt0 >= brk - 0.05:
+            t0 = max(t0, brk)
+        if live and live[-1][0].get("row") != o.get("row") and rt1 - rt0 < 1.8:
+            continue
+        live.append((o, t0, rt1))
+    out = []
+    for idx, (o, t0, rt1) in enumerate(live):
         need = max(FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT), FX_HOLD_SEC)
-        limit = brk - 0.05 if brk and rt0 < brk - 0.05 else total
-        t0 = o["t0"]
-        if min(o["t1"] + 0.35, limit) - t0 < need:       # start earlier, but not before its sentence
-            t0 = max(rt0, min(o["t1"] + 0.35, limit) - need)
         zones = o.get("zones") or {"full"}
-        for q in shown:
-            if q["row"] != o.get("row") or "full" in zones or "full" in q["zones"] or zones & q["zones"]:
-                t0 = max(t0, q["vis_end"])
-        end = min(max(o["t1"] + 0.35, t0 + need), limit)
-        k = min(bisect.bisect_right(tb, t0 + 0.02), n - 1)
+        end = max(o["t1"] + 0.35, t0 + need)
+        for q, qt0, _r in live[idx + 1:]:
+            qz = q.get("zones") or {"full"}
+            if qt0 > t0 + 0.05 and (q.get("row") != o.get("row") or "full" in zones or "full" in qz or zones & qz):
+                end = min(end, qt0)
+                break
+        end = min(end, brk - 0.05 if brk and t0 < brk - 0.05 else total)
+        k = min(bisect.bisect_right(tb, t0 + 0.2), n - 1)
         ov = dict(o)
         ov["t0"] = t0
         ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": False,
-                   "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
+                   "lock": threading.Lock(), "fn": None, "dead": end - t0 < 0.8, "assets": o.get("assets") or {}})
+        if ov["dead"]:
+            ov["skipped"] = True
         style, el, ol = fx_out_for(ov)
-        if t0 > rt1 - 1.0 or end - t0 < min(3.0, need):   # its sentence is already over / no room: the earlier overlay stays
-            ov["dead"] = ov["skipped"] = True
-        ol = max(0.2, min(ol, 0.3 * max(0.6, end - t0)))
+        ol = max(0.15, min(ol, 0.2 * max(0.6, end - t0)))
         ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end - ol, "vis_end": end, "dur": max(1.5, end - t0 - ol + 0.3)})
-        if not ov["dead"]:
-            shown.append({"row": o.get("row"), "zones": zones, "vis_end": end})
         out.append(ov)
-    out.sort(key=lambda x: x["t0"])
     return out
 
 
