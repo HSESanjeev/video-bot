@@ -64,9 +64,10 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi documentary narrator with a DEEP BARITONE voice. Style: serious and calm. Tone: deep, warm and rich. "
-    "Clarity: very high, crisp articulation with every syllable fully pronounced. Speak at a normal, comfortable speed with only short pauses between sentences. "
-    "Stress key words lightly. The same voice, pitch, speed and mood from the first word to the last; no shouting, no excitement, no whispering, no acting out characters"))
+    "Speak as ONE single male Hindi explainer with a deep, warm baritone voice. Style: energetic explanation, like an enthusiastic presenter who is "
+    "making the viewer understand something fascinating: lively, engaged and confident, with natural rise and fall in every sentence and light stress on "
+    "names, numbers, dates and key facts. Very clear articulation. Speak at a normal speed, not rushed, with only short pauses between sentences. "
+    "The same voice, pitch, speed and energy from the first word to the last; no shouting, no whispering, no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = (os.environ.get("GEMINI_VOICE") or "Algieba").strip().strip("'\"").capitalize()
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
@@ -112,7 +113,7 @@ GEMINI_KEYS = _load_keys()
 
 GEMINI_KEY = GEMINI_KEYS[0] if GEMINI_KEYS else ""
 
-_KEYS = {"cur": 0, "dead": {}}  # which key is in use / until when a limited key rests
+_KEYS = {"cur": 0, "dead": {}, "used": set()}  # which key is in use / until when a limited key rests
 
 
 def gkey():
@@ -123,6 +124,7 @@ def gkey():
     ok = [i for i in range(len(GEMINI_KEYS)) if _KEYS["dead"].get(i, 0) <= now]
     cur = _KEYS["cur"] if _KEYS["cur"] in ok else (ok[0] if ok else min(range(len(GEMINI_KEYS)), key=lambda i: _KEYS["dead"].get(i, 0)))
     _KEYS["cur"] = cur
+    _KEYS["used"].add(cur + 1)
     return GEMINI_KEYS[cur]
 
 
@@ -1615,8 +1617,17 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 af += f",silenceremove=stop_periods=-1:stop_duration={MAX_PAUSE}:stop_threshold=-40dB:stop_silence={MAX_PAUSE}"
                 if abs(post_tempo - 1.0) > 0.005:
                     af += f",atempo={post_tempo:.4f}"
-                run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-af", af, "-c:a", "pcm_s16le", wav])
+                # level the piece FIRST: the silence limit (-40 dB) would otherwise cut the speech of a quiet, calm voice
+                pre = tdir / f"c{ci:03d}.pre.wav"
+                run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", pre])
+                match_loudness(pre)
+                run(["ffmpeg", "-y", "-i", pre, "-af", af, "-c:a", "pcm_s16le", wav])
                 d = ffprobe_dur(wav)
+                if d < 0.6 * ffprobe_dur(pre) / post_tempo:  # too much was cut away: keep the pauses rather than lose words
+                    log(f"voice piece {ci + 1}: pause shortening cut too much, keeping the piece as spoken")
+                    plain = f"atempo={post_tempo:.4f}" if abs(post_tempo - 1.0) > 0.005 else "anull"
+                    run(["ffmpeg", "-y", "-i", pre, "-af", plain, "-c:a", "pcm_s16le", wav])
+                    d = ffprobe_dur(wav)
                 if not (0.12 <= d / nwords <= 1.3):  # cut-off or garbled speech: asked again
                     raise RuntimeError(f"voice piece looks wrong ({d / nwords:.2f}s per word)")
                 break
@@ -1705,6 +1716,7 @@ def _make_voice_raw(scenes, tdir):
     if TTS_PROVIDER in ("auto", "gemini") and GEMINI_KEY:
         for model in GEMINI_TTS_MODELS:
             _tts_model[0] = model
+            _KEYS["dead"].clear()
             try:
                 v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=GEMINI_CHUNK_WORDS, post_tempo=VOICE_SPEED)
                 VOICE_USED[0] = "gemini " + GEMINI_VOICE
@@ -4116,7 +4128,7 @@ def pipeline():
     fb_id = facebook_upload(final, meta)
 
     head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)}\nTopic: {topic_en}\n"
-            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
+            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nGemini keys: {len(GEMINI_KEYS)} mili, istemal hui: {', '.join(map(str, sorted(_KEYS['used']))) or '-'}\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
     if fb_id:
