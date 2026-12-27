@@ -103,7 +103,8 @@ jobs:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'auto' }}
-          GEMINI_VOICE: ${{ vars.GEMINI_VOICE || 'Charon' }}
+          GEMINI_VOICE: ${{ vars.GEMINI_VOICE || secrets.GEMINI_VOICE || 'Algieba' }}
+          SETTINGS_CHECK: "Variable VOICE_SPEED=${{ vars.VOICE_SPEED || 'nahi mila' }}, GEMINI_VOICE=${{ vars.GEMINI_VOICE || 'nahi mila' }} | Secret VOICE_SPEED=${{ secrets.VOICE_SPEED != '' && 'hai' || 'nahi' }}, GEMINI_VOICE=${{ secrets.GEMINI_VOICE != '' && 'hai' || 'nahi' }}"
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
           VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
           VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
