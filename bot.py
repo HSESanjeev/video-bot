@@ -39,7 +39,7 @@ from urllib.parse import quote, unquote
 import requests
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
-BOT_VERSION = "round-18 thriller script, everyday words, calm voice, free photos with source, length fix"
+BOT_VERSION = "round-19 confident voice, longer overlays, title lock, true stories only, disclaimer"
 
 ROOT = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("WORK_DIR", str(ROOT / "work")))
@@ -65,10 +65,10 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi storyteller with a deep, warm voice. Style: calm but energetic explanation, like a friend telling a gripping mystery. "
-    "Smooth, even and relaxed delivery: do NOT punch, stress or over-emphasise words, names or numbers, do not push the voice, no dramatic jumps in pitch or volume. "
-    "Keep the energy in the interest and the flow, not in loudness. Clear articulation, normal speed, short natural pauses. "
-    "The same voice, pitch and speed from the first word to the last; no shouting, no whispering, no acting out characters"))
+    "Speak as ONE single male Hindi YouTube explainer with a strong, confident voice. Style: high-energy, self-assured explanation of a true story, "
+    "like a popular Indian explainer channel talking directly to the viewer: brisk, lively, clear and convincing, with natural rise and fall. "
+    "Flow through the sentence; do not stop or hammer on single words. Short pauses, then keep the momentum. "
+    "The same voice, energy and speed from the first word to the last; no shouting, no whispering, no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = (os.environ.get("GEMINI_VOICE") or "Algieba").strip().strip("'\"").capitalize()
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
@@ -589,15 +589,12 @@ TRUSTED_DOMAINS = {
 
 TRUSTED_SUFFIX = (".edu", ".gov", ".gov.in", ".nic.in", ".ac.uk", ".ac.in", ".edu.au", ".gov.uk", ".int")
 
-STORY_CATEGORIES = [  # kinds of true stories
-    "a real incident where one alert officer, pilot or ordinary person stopped a disaster or caught dangerous criminals (a terror plot, a hijack attempt, a smuggling ring), documented by news agencies and official statements",
-    "a real undercover investigation or exposé by a journalist or an officer that shocked a country, documented by news outlets and court or police records",
-    "a real honey-trap, espionage, big scam, corporate fraud or smuggling case that was reported by major news agencies, courts or government agencies",
-    "a famous 'unexplained' or paranormal CASE (a haunted object or place, a reincarnation case, a strange disappearance) that was documented by researchers or the press and that science or officials have also explained",
-    "a place, mountain, river, forest or monument in India that suddenly became big news (a legal fight, a warning, a mystery), explained in simple steps with the real documents behind it",
-    "a shocking real crime or manhunt with court or police records, told without graphic detail",
-    "a real disaster, survival or rescue story that the whole world followed, documented by governments and major news agencies",
-    "a real strange historical mystery or an incredible true event that few people know, documented by historians, museums or encyclopedias",
+STORY_CATEGORIES = [  # the owner's five types of TRUE stories
+    "TRUE CRIME: a wife and her lover who killed the husband; a friend who betrayed a friend; a dangerous crime to get rich; a husband's frightening truth found after marriage; a mysterious case of a whole family; a criminal who fooled police for years; a small quarrel that ended in murder; a relative's betrayal for money; famous Indian murder mysteries; a murder solved by an anonymous letter",
+    "LOVE AND BETRAYAL: cheating after ten years of love; a groom who vanished on the wedding day; someone who left home for love; an online romance that turned dangerous; a hidden truth between husband and wife; a love story with a painful end; a husband who was already married; a fraud of crores in the name of love; one-sided love that turned frightening",
+    "HORROR AND MYSTERY: mysterious places of India; strange night sounds; a house or village whose people disappeared; strange marks found in a jungle; an unsolved train journey; an old hotel's mystery; a whole family that vanished; an incident science has not fully explained; famous Indian paranormal cases",
+    "SCAM AND FRAUD: a big online fraud; a fake godman; a chit fund scam of crores; a fake job racket; an ordinary man who built a cheating empire; a fake marriage gang; a bank fraud; a social media influencer's big cheating; a fake lottery; a scam of crores that started in a small town",
+    "EMOTION AND SURVIVAL: a family reunited after 20 years; from poverty to riches; surviving days in a jungle; coming back from death; an orphan's struggle; a mother's fight for her child; surviving a train accident; someone who never gave up; a lost child who came home years later; a poor person's moving life",
 ]
 
 
@@ -630,15 +627,11 @@ def trusted_domains_for(topic_en):
     return found
 
 
-STORY_SEED = [  # well documented real stories (each has an encyclopedia article and many news / university sources): used when Gemini cannot propose topics
-    ("Apollo 13", "अपोलो 13 का बचाव"), ("Chernobyl disaster", "चेर्नोबिल हादसा"), ("Tunguska event", "तुंगुस्का का विस्फोट"), ("Mary Celeste", "मैरी सेलेस्ट: खाली जहाज़ का रहस्य"),
-    ("Dyatlov Pass incident", "डायटलोव पास हादसा"), ("2010 Copiapó mining accident", "चिली के 33 खनिकों का बचाव"), ("Bhopal disaster", "भोपाल गैस त्रासदी"),
-    ("Thai cave rescue 2018", "थाईलैंड की गुफा का बचाव"), ("Endurance expedition Shackleton", "शैकलटन की एंड्योरेंस यात्रा"), ("Operation Mincemeat", "ऑपरेशन मिंसमीट"), ("Annabelle doll Ed and Lorraine Warren", "एनाबेल गुड़िया का केस"), ("Miracle on the Hudson Sully", "हडसन नदी पर विमान की चमत्कारी लैंडिंग"),
-    ("Charles Sobhraj", "चार्ल्स शोभराज"), ("Bhangarh Fort", "भानगढ़ किले की चेतावनी"), ("Kuldhara village", "कुलधरा गाँव का रहस्य"), ("Hope Diamond curse", "होप डायमंड का श्राप"), ("2008 Mumbai attacks", "मुंबई हमला 2008"),
-    ("D. B. Cooper hijacking", "डी बी कूपर का अपहरण"), ("Roopkund skeleton lake", "रूपकुंड के कंकाल"),
-    ("Dancing plague of 1518", "1518 का नाचने वाला प्लेग"), ("Uruguayan Air Force Flight 571", "एंडीज़ का विमान हादसा"), ("Hindenburg disaster", "हिंडनबर्ग हादसा"),
-    ("Krakatoa 1883 eruption", "क्राकाटोआ का विस्फोट"), ("Disappearance of Amelia Earhart", "अमेलिया इयरहार्ट का रहस्य"), ("1996 Mount Everest disaster", "एवरेस्ट 1996 की त्रासदी"),
-    ("Cottingley Fairies", "कॉटिंगली की परियाँ"), ("Piltdown Man", "पिल्टडाउन मानव का धोखा"), ("Kursk submarine disaster", "कुर्स्क पनडुब्बी हादसा"), ("Lost Colony of Roanoke", "रोअनोक की खोई बस्ती"),
+STORY_SEED = [  # well documented real Indian stories: used when Gemini cannot propose topics
+    ("K. M. Nanavati v. State of Maharashtra", "नानावटी केस"), ("Saroo Brierley", "सालों बाद घर लौटा बच्चा"), ("Dashrath Manjhi", "पहाड़ काटने वाले दशरथ मांझी"),
+    ("Arunima Sinha", "अरुणिमा सिन्हा का हौसला"), ("Harshad Mehta securities scam 1992", "हर्षद मेहता स्कैम"), ("Abdul Karim Telgi stamp paper scam", "तेलगी स्टाम्प पेपर घोटाला"),
+    ("Saradha Group financial scandal", "शारदा चिटफंड घोटाला"), ("Natwarlal", "महाठग नटवरलाल"), ("Charles Sobhraj", "चार्ल्स शोभराज"), ("Stoneman serial killings", "स्टोनमैन का रहस्य"),
+    ("1987 Opera House heist", "ओपेरा हाउस की नकली रेड"), ("Kuldhara village", "कुलधरा गाँव का रहस्य"), ("Bhangarh Fort", "भानगढ़ किले की कहानी"), ("Roopkund skeleton lake", "रूपकुंड के कंकाल"),
 ]
 
 
@@ -817,60 +810,32 @@ English title with name / place / year | Hindi title"""
 
 
 def pick_story_topic(done):
-    if random.random() < TREND_SHARE:
-        for relaxed in (False, True):  # normal try, then a wider one
-            try:
-                tr = pick_trending_topic(done, relaxed)
-            except Exception as e:  # noqa
-                log("trending failed:", type(e).__name__, str(e)[:90])
-                tr = None
-            if tr:
-                return tr
-        try:
-            tr = pick_trending_by_search(done)
-        except Exception as e:  # noqa
-            log("trending (search) failed:", type(e).__name__, str(e)[:90])
-            tr = None
-        if tr:
-            return tr
-        if TREND_STRICT:
-            log("trending: nothing could be verified right now. TREND_STRICT=1, so no old / evergreen story is used instead.")
-            return None
-        log("trending: nothing could be verified; an evergreen documented story is used (TREND_STRICT=0)")
-    cat = random.choice(STORY_CATEGORIES)
+    """An automatic run = a TRUE story that has already happened, of one of the five types, for an Indian audience."""
     covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
-    prompt = f"""You plan videos for a Hindi true-story YouTube channel for general viewers in India. The videos open inside the most shocking moment and are told in very simple spoken Hindi.
-Category: {cat}
-Suggest 10 REAL, specific stories that actually happened. Prefer stories that people search for and talk about, with a hero or a villain, a surprising twist and a lesson. About 6 of 10 should be from India or about Indians. Each must have a well-known name, place and year, be gripping in 5-10 minutes, and be
-documented by SEVERAL trusted organisations (universities, encyclopedias such as Britannica / Wikipedia, major news agencies such as BBC / Reuters / AP,
-governments, scientific journals, museums) so that real source pages exist. No rumours, no legends without records, no invented cases.
-Do NOT repeat or rephrase any of these already-covered topics: {json.dumps(covered, ensure_ascii=False)}
-Return JSON: [{{"topic_en": "...", "topic_hi": "...", "organisations": ["names of 3+ trusted organisations that documented it"]}}]"""
-    try:
-        items = gemini_json(prompt, temperature=1.0)
-    except Exception as e:  # noqa
-        log("Story topic generation failed (Gemini limit?), a documented story from the built-in list is used:", str(e)[:100])
-        items = [{"topic_en": a, "topic_hi": b} for a, b in random.sample(STORY_SEED, len(STORY_SEED))]
-    best = None
-    tried = 0
-    for it in items if isinstance(items, list) else []:
-        t = (it.get("topic_en") or "").strip()
-        if not t or is_dup(t, done):
-            continue
-        tried += 1
-        if tried > 6:
+    for cat in random.sample(STORY_CATEGORIES, len(STORY_CATEGORIES))[:3]:
+        prompt = f"""You plan videos for a Hindi true-story YouTube channel for an Indian audience.
+Type and examples: {cat}
+The examples only show the KIND of story. Suggest 8 REAL, specific cases of this type that really happened and are widely documented (name, place, year), mostly from India, gripping enough that Indian viewers click and watch till the end.
+Rules: no invented or composite stories, no rumours or legends told as fact; a paranormal case only when it is documented and can be told as claims versus findings; prefer closed cases with a court verdict or official record; no sexual crimes, nothing centred on a child victim or on suicide; never name a person as guilty without a conviction.
+Do NOT repeat these already covered topics: {json.dumps(covered, ensure_ascii=False)}
+Return JSON: [{{"topic_en": "name of the real case with place and year", "topic_hi": "..."}}]"""
+        try:
+            items = gemini_json(prompt, temperature=1.0)
+        except Exception as e:  # noqa
+            log("Story topic generation failed:", str(e)[:100])
             break
-        found = trusted_domains_wiki(t)
-        if len(found) < TRUSTED_MIN and not _GEM_LIMITED[0]:
-            found |= trusted_domains_for(t)
-        log(f"  story candidate: {t[:70]} | trusted organisations found: {len(found)} {sorted(found)[:5]}")
-        if best is None or len(found) > best[0]:
-            best = (len(found), t, it.get("topic_hi") or t)
-        if len(found) >= TRUSTED_MIN:
-            return "story", t, (it.get("topic_hi") or t)
-    if best:
-        log(f"  no story reached {TRUSTED_MIN} trusted organisations; the best one ({best[0]}) is still used (this is a story channel)")
-        return "story", best[1], best[2]
+        tried = 0
+        for it in items if isinstance(items, list) else []:
+            t = str(it.get("topic_en") or "").strip()
+            if not t or is_dup(t, done) or tried >= 5:
+                continue
+            tried += 1
+            found = trusted_domains_wiki(t)
+            if len(found) < TRUSTED_MIN and not _GEM_LIMITED[0]:
+                found |= trusted_domains_for(t)
+            log(f"  true story candidate: {t[:70]} | trusted organisations: {len(found)}")
+            if len(found) >= TRUSTED_MIN:   # only a story that can be shown to be real is used
+                return "story", t, (it.get("topic_hi") or t)
     for a, b in random.sample(STORY_SEED, len(STORY_SEED)):
         if not is_dup(a, done):
             return "story", a, b
@@ -878,13 +843,13 @@ Return JSON: [{{"topic_en": "...", "topic_hi": "...", "organisations": ["names o
 
 
 def pick_topic_any(done):
-    """The topic of a run = a story that is trending in India right now (Google Trends + Google News, checked against trusted sources)."""
+    """The topic of a run = a documented true story of one of the five types."""
     if not GEMINI_KEY:
         raise RuntimeError("GEMINI_API_KEY is missing: the bot needs it to choose a trending story")
     r = pick_story_topic(done)
     if r:
         return r
-    raise RuntimeError("Abhi koi trending topic nahi mila jisse bharosemand sources (news agencies / Wikipedia) jude hon, ya Gemini ki limit lag gayi. Bot agle schedule par dobara koshish karega.")
+    raise RuntimeError("Koi nayi sachi kahani nahi mil saki. Thodi der baad workflow dobara chalayein ya custom title dein.")
 
 
 SRC_PARAS = {}   # "1.2" -> {"title","url","text"}
@@ -1141,7 +1106,7 @@ THRILLER CRAFT (all of it only with real, documented facts; never fake a twist):
  - Always keep at least one unanswered question running; when one is answered, open the next.
  - In tense moments use very short sentences, then slow down before a reveal.
  - REWATCH: show one small real detail early as if it were ordinary; near the end reveal what it actually meant, so the viewer wants to watch again.
-VOICE: one calm narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences that read smoothly in a calm voice; no hype words, no chatty asides.
+VOICE: one confident, energetic explainer in simple spoken Hindi, talking straight to the viewer. Precise, cinematic and forward-moving. Punchy, direct sentences that flow; no hype words, no chatty asides.
 STRUCTURE (follow the real material; skip what the sources do not have):
  1. COLD OPEN: drop the viewer into one concrete, documented moment (date, place, what was seen or heard). Stop just before it is explained. End on the central question.
  2. THE WORLD BEFORE: the place, the time, the main people, one telling detail each, so the viewer cares about what they stand to lose.
@@ -1214,11 +1179,49 @@ def variety_note():
             "MIDDLE = once or twice, at different places: " + "; ".join(_VARIETY["m"]) + ". ENDING = " + _VARIETY["e"] + ".\n")
 
 
+TITLE_LOCK = {"t": ""}
+
+
+def title_rule():
+    if not TITLE_LOCK["t"]:
+        return ""
+    return (f'\nTHE OWNER\'S TITLE IS FIXED: "{TITLE_LOCK["t"]}". The whole video is ONLY about the exact event / person this title names. '
+            "Never switch to another or a similar story. Ignore every passage about something else. If sources say less, tell less; if they contradict the title\'s claim, say what is really known about this same event.\n")
+
+
+def custom_brief(title):
+    """Finds out (with a web search) which real event the owner's title means."""
+    text, _ = gemini(f'A Hindi video title about a real, possibly very recent, trending event in India: "{title}"\nUsing web search, identify exactly which event it means. '
+                     'Answer ONLY JSON: {"found": true, "event_en": "one sentence with the names, place and date", "title_hi": "the same title in Devanagari, same meaning"}. '
+                     'Use "found": false if no report about it exists.', search=True, temperature=0.1)
+    return parse_json(text)
+
+
+def keep_relevant_sources(title, event):
+    """Throws out the collected pages that are about something else."""
+    if not SRC_LIST:
+        return
+    keys = {}
+    for k, v in SRC_PARAS.items():
+        keys.setdefault(v["url"], v["text"][:250])
+    rows = [f'{i}: {x["title"][:80]} | {keys.get(x["url"], "")}' for i, x in enumerate(SRC_LIST)]
+    try:
+        out = gemini_json(f'Event: {title} ({event})\nWhich of these pages are about THIS event or directly about its people / place? Return ONLY JSON {{"keep": [numbers]}}\n' + "\n".join(rows), 0.0)
+        keep = {SRC_LIST[int(i)]["url"] for i in out["keep"] if 0 <= int(i) < len(SRC_LIST)}
+    except Exception as e:  # noqa
+        log("source relevance check failed:", str(e)[:100])
+        return
+    log(f"sources about the title: {len(keep)} of {len(SRC_LIST)}")
+    SRC_LIST[:] = [x for x in SRC_LIST if x["url"] in keep]
+    for k in [k for k, v in SRC_PARAS.items() if v["url"] not in keep]:
+        del SRC_PARAS[k]
+
+
 def build_script_prompt(topic, cat, style, target_sec, facts, words):
     n_scenes = max(5 if TEST_SEC else (max(6, int(target_sec) // 15) if FIXED_SEC else 14), round(words / 21))
     test_note = ("\nTEST MODE: this is a very short test video. Use only about 5-6 scenes and a hook of 15-18 words. Ignore the minimum counts below.\n") if TEST_SEC else ""
     return f"""You are a script writer for a {CH_DESC} YouTube channel.
-TOPIC: {topic}
+TOPIC: {topic}{title_rule()}
 CATEGORY: {cat}
 STRUCTURE STYLE: {style[1]}
 TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes (each scene 15-32 spoken words).{test_note}
@@ -1439,7 +1442,7 @@ def resize_script(script, target_words, facts=""):
         prompt = (f"These are scenes {a + 1}-{a + len(block)} of {len(scenes)} of one Hindi true-story suspense script. Rewrite ONLY these scenes so they have about {want} spoken words (now {have}). "
                   + ("Add more scenes and real detail from the source passages, without repeating anything told elsewhere in the story. " if ratio > 1 else "Cut the least important details. ")
                   + "Never invent facts. Keep the order, the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
-                  + 'Return ONLY JSON {"scenes": [...]}.\n'
+                  + title_rule() + 'Return ONLY JSON {"scenes": [...]}.\n'
                   + f"SOURCE PASSAGES:\n{str(facts)[:45000]}\nWHOLE STORY (context only):\n{whole}\nSCENES TO REWRITE:\n"
                   + json.dumps({"scenes": block}, ensure_ascii=False, default=str))
         try:
@@ -1516,7 +1519,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
     if FIXED_SEC:
         script = ensure_length(script, words, facts)
     review = f"""You are (1) a careful fact-checking editor and (2) a Hindi school teacher.
-Improve this true-story script JSON:
+Improve this true-story script JSON:{title_rule()}
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
 - Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer. Keep the suspense-thriller tension, scene-end hooks and late reveals. Use everyday spoken words; bookish Hindi words become the common English word written in Devanagari.
@@ -3080,7 +3083,44 @@ def empty_side(img):
     return side
 
 
-def mux_final(silent, voice, music, out, max_mb=None, sfx=None):
+DISCLAIMER_SEC = float(os.environ.get("DISCLAIMER_SEC") or "4")   # 0 = no disclaimer
+DISCLAIMER_TEXT = os.environ.get("DISCLAIMER_TEXT") or ("यह वीडियो पब्लिक रिपोर्ट्स के आधार पर सिर्फ जानकारी के लिए है। "
+                                                        "किसी व्यक्ति, धर्म या संस्था को बदनाम करना हमारा मकसद नहीं है। कुछ तस्वीरें सिर्फ समझाने के लिए हैं।")
+
+
+def disclaimer_card(out):
+    im = Image.new("RGB", (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    head, body = load_font(int(H * 0.11), "thumb"), load_font(int(H * 0.052), "thumb")
+    d.text((W / 2, H * 0.25), "DISCLAIMER", font=head, fill=(225, 25, 35), anchor="mm")
+    lines = wrap_text(d, DISCLAIMER_TEXT, body, int(W * 0.8))
+    for i, line in enumerate(lines):
+        d.text((W / 2, H * 0.46 + i * H * 0.092), line, font=body, fill=(255, 255, 255), anchor="mm")
+    im.save(out)
+
+
+def insert_disclaimer(video, at):
+    """Puts the black disclaimer card into the finished video at second `at`. On the card there is only a sound effect (no voice, no music)."""
+    video = Path(video)
+    card, hit, tmp = video.with_name("disclaimer.png"), video.with_name("disclaimer.wav"), video.with_name("with_disclaimer.mp4")
+    disclaimer_card(card)
+    write_wav(hit, sfx_impact(0.7, 1.6))
+    D = DISCLAIMER_SEC
+    af = "aresample=44100,aformat=channel_layouts=stereo"
+    fc = (f"[0:v]split[a][b];[0:a]asplit[c][d];"
+          f"[a]trim=0:{at:.3f},setpts=PTS-STARTPTS,fade=t=out:st={at - 0.3:.3f}:d=0.3,format=yuv420p,setsar=1[v0];"
+          f"[c]atrim=0:{at:.3f},asetpts=PTS-STARTPTS,{af},afade=t=out:st={at - 0.12:.3f}:d=0.12[a0];"
+          f"[1:v]scale={W}:{H},fps={FPS},trim=0:{D},setpts=PTS-STARTPTS,fade=t=in:d=0.25,fade=t=out:st={D - 0.3:.2f}:d=0.3,format=yuv420p,setsar=1[v1];"
+          f"[2:a]{af},apad,atrim=0:{D},asetpts=PTS-STARTPTS[a1];"
+          f"[b]trim=start={at:.3f},setpts=PTS-STARTPTS,fade=t=in:d=0.4,format=yuv420p,setsar=1[v2];"
+          f"[d]atrim=start={at:.3f},asetpts=PTS-STARTPTS,{af},afade=t=in:d=0.12[a2];"
+          f"[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][au]")
+    run(["ffmpeg", "-y", "-i", video, "-loop", "1", "-t", str(D), "-i", card, "-i", hit, "-filter_complex", fc, "-map", "[v]", "-map", "[au]",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p"] + _COLOR + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp])
+    tmp.replace(video)
+
+
+def mux_final(silent, voice, music, out, max_mb=None, sfx=None, disclaimer_at=0.0):
     """Voice (only one constant gain) + quiet music that fades in at the start and out at the end. No ducking, no compressor, no processing of the voice."""
     dur = ffprobe_dur(voice)
     g = _voice_gain_db(voice)
@@ -3096,6 +3136,13 @@ def mux_final(silent, voice, music, out, max_mb=None, sfx=None):
         fc += "[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
     run(["ffmpeg", "-y", "-i", silent, "-i", voice, "-i", music] + (["-i", str(sfx)] if sfx else []) + ["-filter_complex", fc,
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
+    if disclaimer_at and DISCLAIMER_SEC > 0:
+        try:
+            insert_disclaimer(out, disclaimer_at)
+            dur += DISCLAIMER_SEC
+        except Exception as e:  # noqa
+            log("disclaimer could not be added:", type(e).__name__, str(e)[:300])
+            FX_NOTE[0] += "⚠️ Disclaimer video me nahi jud saka, log dekho.\n"
     # the full-quality file stays in out/ (GitHub artifact, 3 days). Telegram only takes 50 MB: a smaller copy is made for it, never by lowering the master.
     if max_mb and Path(out).stat().st_size > max_mb * 1024 * 1024:
         log("master is bigger than the Telegram limit: making a smaller Telegram copy (master kept in artifacts)")
@@ -3684,7 +3731,7 @@ def write_subtitles(scenes, outdir):
             n += 1
             srt.append(f"{n}\n{_srt_t(t0 + wt[k][0])} --> {_srt_t(t0 + wt[e - 1][1])}\n{' '.join(wds[k:e])}\n")
             k = e
-        t0 += sc.get("dur", 0)
+        t0 += sc.get("dur", 0) + (DISCLAIMER_SEC if sc is scenes[0] and FX_STATE.get("break_at") else 0)
     a = Path(outdir) / "subtitles.srt"
     a.write_text("\n".join(srt), encoding="utf-8")
     return a
@@ -4102,7 +4149,17 @@ def pipeline():
     if custom:  # the owner's own topic: used instead of the automatic topic
         topic_en = " ".join(custom.split())[:200]  # only a one-line TITLE is given: the bot researches and writes the whole story itself
         cat = "custom"
-        log(f"CUSTOM_STORY is set: the story is made from your title: {topic_en}")
+        TITLE_LOCK["t"] = topic_en
+        brief = {}
+        try:
+            brief = custom_brief(topic_en)
+        except Exception as e:  # noqa
+            log("title could not be looked up first:", str(e)[:100])
+        if brief.get("found") is False:
+            raise RuntimeError(f"Is title ki koi report search me nahi mili: {topic_en}. Title me naam, jagah ya saal jod kar dobara chalayein.")
+        if brief.get("event_en"):
+            topic_en = f'{topic_en} [{str(brief["event_en"])[:300]}]'
+        log(f"CUSTOM_STORY is set: the story is made only from your title: {topic_en}")
     else:
         cat, topic_en, _ = pick_topic_any(done)
     style = random.choice(STYLES)
@@ -4119,10 +4176,17 @@ def pipeline():
         ensure_sources(topic_en)
     except Exception as e:  # noqa
         log("ensure_sources failed:", str(e)[:100])
+    if custom:
+        keep_relevant_sources(TITLE_LOCK["t"], brief.get("event_en", ""))
+        if not SRC_PARAS and not (facts or "").strip():
+            raise RuntimeError("Aapke title ke baare me koi source nahi mila, isliye dusri kahani banane ke bajaye run rok diya.")
     if passages_block():
         facts = (facts or "") + "\n\n" + passages_block()
     script = write_script(topic_en, cat, style, target, facts, wpm)
     script = simplify_words(script)
+    if custom:   # the video carries the owner's title
+        own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
+        script["title_hi"] = own[:95]
     scenes = script["scenes"]
     mood = script["mood"] or "wonder"
     log(f"script ready: {len(scenes)} scenes, {word_count(script)} words, mood={mood}")
@@ -4210,6 +4274,7 @@ def pipeline():
         log("edit fx failed, the plain glide is used:", type(e).__name__, str(e)[:160])
         traceback.print_exc()
         FX_STATE["plan"] = []
+    FX_STATE["break_at"] = scenes[0]["dur"] if DISCLAIMER_SEC > 0 and len(scenes) > 1 else 0.0   # end of the hook
     silent = build_video(scenes, WORK / "build")
     music = WORK / "music.wav"
     make_music(total, music, mood)
@@ -4221,7 +4286,8 @@ def pipeline():
         sfx = make_sfx(FX_STATE.get("fxs"), total, WORK / "sfx.wav")
     except Exception as e:  # noqa
         log("sfx failed, the video gets no sound effects:", type(e).__name__, str(e)[:120])
-    mux_final(silent, voice, music, final, max_mb=44 if UPLOAD_MODE == "telegram" else None, sfx=sfx)
+    mux_final(silent, voice, music, final, max_mb=44 if UPLOAD_MODE == "telegram" else None, sfx=sfx,
+              disclaimer_at=FX_STATE.get("break_at") or 0.0)
     log(f"final video {fmt_time(ffprobe_dur(final))}, {final.stat().st_size / 1e6:.1f} MB")
 
     any_img = next((sh["image"] for s in scenes for sh in s["shots"] if sh.get("image")), None)
@@ -8228,7 +8294,7 @@ def fx_plan(rows, ann, seed=0):
                 zones = {"tr"}
             t_start = max(row["t0"], t0)
             t_end = row["t1"]   # fx_setup stops every overlay (exit finished) exactly 1 s before its picture starts to glide
-            items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "zones": zones, "row": row["id"], "w": w})
+            items.append({"kind": kind, "p": p, "assets_req": assets, "t0": t_start, "t1": t_end, "rt0": row["t0"], "rt1": row["t1"], "zones": zones, "row": row["id"], "w": w})
         # share the time of the sentence between overlays that need the same place
         items.sort(key=lambda o: (o["t0"], FX_PRIO.index(o["kind"]) if o["kind"] in FX_PRIO else 99))
         placed = []
@@ -8236,8 +8302,8 @@ def fx_plan(rows, ann, seed=0):
             clash = [q for q in placed if (("full" in q["zones"] or "full" in o["zones"] or (q["zones"] & o["zones"])) and q["t1"] > o["t0"] + 0.05)]
             if clash:
                 q = clash[-1]
-                mid = max(o["t0"], q["t0"] + max(FX_MIN_LEN.get(q["kind"], 2.0), 1.4))
-                if o["t1"] - mid >= max(FX_MIN_LEN.get(o["kind"], 1.4), 1.2) and mid - q["t0"] >= 1.2:
+                mid = max(o["t0"], q["t0"] + 3.5)
+                if o["t1"] - mid >= 3.5:
                     q["t1"] = min(q["t1"], mid)
                     o["t0"] = mid
                 else:
@@ -8402,7 +8468,7 @@ def fx_fill_bare(rows, plan):
             continue
         kind, p, assets, _w = spec
         zones = SRC_ZONES.get(p.get("style"), {"tr"}) if kind == "source" else FX_ZONES.get(kind, {"full"})
-        plan.append({"kind": kind, "p": p, "assets_req": assets, "t0": row["t0"], "t1": row["t1"], "zones": zones, "row": row["id"], "w": 0})
+        plan.append({"kind": kind, "p": p, "assets_req": assets, "t0": row["t0"], "t1": row["t1"], "rt0": row["t0"], "rt1": row["t1"], "zones": zones, "row": row["id"], "w": 0})
         added += 1
     plan.sort(key=lambda o: o["t0"])
     return added
@@ -8590,42 +8656,40 @@ FX_MIN_SHOW = {"map_travel": 5.5, "multi_map": 5.5, "many_images": 5.5, "crowd_i
 FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (coming in + staying + going out): it must not vanish the moment it has come
 
 
+FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "5")   # an overlay stays at least this long, so it can be read
+
+
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
-    """Glue every overlay to the picture of its sentence. It goes out (own exit animation) BEFORE the picture starts to glide to the next one:
-    completely gone FX_GONE_BEFORE s before the glide, but it is on the screen for at least FX_MIN_SHOW s (it starts a little earlier / goes a little later when the sentence is short)."""
-    n = len(segs)
+    """Overlay timing: it stays for the WHOLE sentence and at least FX_HOLD_SEC. When a sentence is too short it stays on into the next one,
+    and the next overlay waits (or is left out) instead of cutting this one off. Nothing runs across the disclaimer (end of the hook)."""
+    n, total = len(segs), segs[-1]["t1"]
+    brk = FX_STATE.get("break_at") or 0.0
     pool = list(dict.fromkeys(imgs))
-    out = []
-    for idx, o in enumerate(plan):
-        k = min(bisect.bisect_right(tb, o["t0"] + 0.02), n - 1)
-        glide = k < n - 1 and o["t1"] >= segs[k]["t1"] - 0.06
-        gs = (tb[k] - h[k]) if glide else None                          # the picture starts to glide here
-        end_abs = (gs - FX_GONE_BEFORE) if glide else o["t1"]            # the overlay has finished going out 1 s before that
+    out, shown = [], []
+    for idx, o in enumerate(sorted(plan, key=lambda x: x["t0"])):
+        rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
+        need = max(FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT), FX_HOLD_SEC)
+        limit = brk - 0.05 if brk and rt0 < brk - 0.05 else total
         t0 = o["t0"]
-        need = FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT)
-        if o["kind"] == "source" and (o.get("p") or {}).get("style") in ("s10", "s16", "s21", "card_tr"):
-            need = 4.0
-        seg_start = segs[k - 1]["t1"] if k > 0 else 0.0
-        floor_t = max(seg_start, o.get("rt0", seg_start))
-        if end_abs - t0 < need:                                          # 1) start a little earlier (not before the sentence begins)
-            t0 = max(floor_t, end_abs - need)
-        if glide and end_abs - t0 < need:                                # 2) then shorten the gap before the glide (never below 0.3 s)
-            end_abs = min(gs - 0.3, t0 + need)
+        if min(o["t1"] + 0.35, limit) - t0 < need:       # start earlier, but not before its sentence
+            t0 = max(rt0, min(o["t1"] + 0.35, limit) - need)
+        zones = o.get("zones") or {"full"}
+        for q in shown:
+            if q["row"] != o.get("row") or "full" in zones or "full" in q["zones"] or zones & q["zones"]:
+                t0 = max(t0, q["vis_end"])
+        end = min(max(o["t1"] + 0.35, t0 + need), limit)
+        k = min(bisect.bisect_right(tb, t0 + 0.02), n - 1)
         ov = dict(o)
         ov["t0"] = t0
-        ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": glide,
+        ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": False,
                    "lock": threading.Lock(), "fn": None, "dead": False, "assets": o.get("assets") or {}})
         style, el, ol = fx_out_for(ov)
-        if end_abs - t0 < 1.2 and glide:                                 # short sentence: stay until the glide starts
-            end_abs = gs - 0.05
-            t0 = max(seg_start, min(t0, end_abs - 1.2))
-        if end_abs - t0 < 0.6:                                           # not even this much room
-            ov["dead"] = True
-            ov["skipped"] = True
-            log(f"edit fx: {o['kind']} at {t0:.1f}s has only {end_abs - t0:.1f}s before its picture glides away, skipped")
-        ol = max(0.2, min(ol, 0.3 * (end_abs - t0)))
-        ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end_abs - ol, "vis_end": end_abs,
-                   "dur": max(1.5, end_abs - t0 - ol + 0.3)})
+        if t0 > rt1 - 1.0 or end - t0 < min(3.0, need):   # its sentence is already over / no room: the earlier overlay stays
+            ov["dead"] = ov["skipped"] = True
+        ol = max(0.2, min(ol, 0.3 * max(0.6, end - t0)))
+        ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end - ol, "vis_end": end, "dur": max(1.5, end - t0 - ol + 0.3)})
+        if not ov["dead"]:
+            shown.append({"row": o.get("row"), "zones": zones, "vis_end": end})
         out.append(ov)
     out.sort(key=lambda x: x["t0"])
     return out
