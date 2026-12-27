@@ -64,12 +64,11 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi documentary narrator with good energy and a confident, natural delivery. "
-    "Put light, natural stress on the key words: names, numbers, dates and shocking facts, without pushing the voice. Speak at a normal, comfortable speed, clearly and never rushed, with every word fully pronounced; go straight from one sentence into the next, "
-    "with no long or dramatic pauses. Lively rise and fall in every sentence, never sleepy, flat, soft or whispering. "
-    "The same voice, pitch, speed and energy from the first word to the last; no shouting and no acting out characters"))
+    "Speak as ONE single male Hindi documentary narrator with a DEEP BARITONE voice. Style: serious and calm. Tone: deep, warm and rich. "
+    "Clarity: very high, crisp articulation with every syllable fully pronounced. Speak at a normal, comfortable speed with only short pauses between sentences. "
+    "Stress key words lightly. The same voice, pitch, speed and mood from the first word to the last; no shouting, no excitement, no whispering, no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
-GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Charon")
+GEMINI_VOICE = (os.environ.get("GEMINI_VOICE") or "Algieba").strip().strip("'\"").capitalize()
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
     "GEMINI_TTS_MODELS", "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 GEMINI_TTS_GAP = float(os.environ.get("GEMINI_TTS_GAP", "4"))
@@ -163,9 +162,9 @@ TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 
-REAL_LOOK = ("a real candid photo taken on an ordinary mobile phone, natural available light, true-to-life colours, slight sensor noise, casual framing, "
-             "real skin with pores and small blemishes, creased everyday clothes, lived-in background, "
-             "the whole head inside the frame with space above it, faces show the feeling of the moment, relaxed believable body posture")
+REAL_LOOK = ("amateur smartphone snapshot taken by a bystander, unposed and imperfect, flat natural daylight or plain indoor light, muted true-to-life colours, "
+             "deep focus, ordinary-looking people with uneven skin, pores and stray hair, worn creased clothes, cluttered lived-in background, "
+             "the whole head inside the frame, honest everyday expression that fits the moment, relaxed natural posture")
 STYLE_PHOTO = (REAL_LOOK + ", the subject the words talk about is clear (a loose group of separate people when many people are meant, one person when one is meant), no text, no letters, no watermark, no logo, no real person's face")
 
 
@@ -1133,7 +1132,7 @@ def passages_block(limit=220):
 
 STORY_VOICE = """
 === STORYTELLING: A PREMIUM STREAMING TRUE-STORY DOCUMENTARY ===
-VOICE: one energetic, confident narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences with the key word placed where the voice can stress it; no hype words, no chatty asides.
+VOICE: one serious, calm narrator in simple spoken Hindi. Precise, cinematic and forward-moving. Punchy, direct sentences with the key word placed where the voice can stress it; no hype words, no chatty asides.
 STRUCTURE (follow the real material; skip what the sources do not have):
  1. COLD OPEN: drop the viewer into one concrete, documented moment (date, place, what was seen or heard). Stop just before it is explained. End on the central question.
  2. THE WORLD BEFORE: the place, the time, the main people, one telling detail each, so the viewer cares about what they stand to lose.
@@ -1455,7 +1454,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
 Improve this true-story script JSON:
 - Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
 - Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the energetic documentary tone.
+- Keep scene 1 a truthful cold open (35-50 words) that does not reveal the answer, and keep the serious documentary tone.
 - Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
 - Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
 - Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
@@ -1488,7 +1487,7 @@ def tts_one(text, out_path):
     rate = _edge_rate()
 
     async def go():
-        await edge_tts.Communicate(text, VOICE, rate=rate).save(str(out_path))
+        await edge_tts.Communicate(text, VOICE, rate=rate, pitch="-6Hz").save(str(out_path))
 
     err = None
     for a in range(4):
@@ -1914,6 +1913,20 @@ CF_STATE = {"dead": False, "used": 0, "i": 0}
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES", "14" if TEST_SEC else str(max(48, FIXED_SEC // 7))))
 
 
+def phone_finish(path):
+    """Takes away the glossy AI look: a little less colour and contrast, softer detail and fine sensor grain."""
+    try:
+        np = _np()
+        with Image.open(path) as f:
+            im = f.convert("RGB")
+        im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(0.88)).enhance(0.95).filter(ImageFilter.GaussianBlur(0.6))
+        a = np.asarray(im, np.float32)
+        grain = np.random.default_rng(im.width).normal(0, 4.5, a.shape[:2])[..., None]
+        Image.fromarray(np.clip(a + grain, 0, 255).astype(np.uint8)).save(path, quality=92)
+    except Exception as e:  # noqa
+        log("  photo finish failed:", type(e).__name__)
+
+
 def img_cloudflare(prompt, out, size=(1920, 1080), dims=None):
     if not CF_ACCOUNTS or CF_STATE["dead"]:
         return False
@@ -1952,12 +1965,14 @@ def img_cloudflare(prompt, out, size=(1920, 1080), dims=None):
             return False
         if r.headers.get("content-type", "").startswith("image"):
             fit_image(r.content, out, size)
+            phone_finish(out)
             return True
         b64 = (r.json().get("result") or {}).get("image")
         if not b64:
             note_fail("cloudflare", "no image in reply")
             return False
         fit_image(base64.b64decode(b64), out, size)
+        phone_finish(out)
         return True
     return False
 
@@ -4101,7 +4116,7 @@ def pipeline():
     fb_id = facebook_upload(final, meta)
 
     head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)}\nTopic: {topic_en}\n"
-            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
+            f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
     if fb_id:
@@ -6204,23 +6219,38 @@ def story_print(first=""):
     return " ".join(out)
 
 
+def print_column(d, words, pos, x, y, width, bottom, ff, lh, fill, marked):
+    """One column of small print; the first `marked` words of the text get a yellow marker behind them."""
+    while y < bottom:
+        line = [words[pos % len(words)]]
+        start, pos = pos, pos + 1
+        while d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < width:
+            line.append(words[pos % len(words)])
+            pos += 1
+        n = min(len(line), marked - start)
+        if n > 0:
+            d.rectangle([x - 2, y, x + d.textlength(" ".join(line[:n]), font=ff) + 2, y + lh - 2], fill=(255, 214, 40, 255))
+        d.text((x, y), " ".join(line), font=ff, fill=fill)
+        y += lh
+    return pos
+
+
+def marked_print(first, fallback):
+    """(words, how many of the first words are highlighted: this card's own sentence)."""
+    words = story_print(first).split() or str(fallback or "-").split() or ["-"]
+    end = next((i + 1 for i, w in enumerate(words[:30]) if w.endswith((".", "?", "!", "।"))), min(24, len(words)))
+    return words, end
+
+
 def paper_page(label, title, body, quote, seed, img=None, filler=""):
     """A full page of parchment; returns (page RGBA OWxOH, TB, tb position (panel coords))."""
     pg = parchment(OW, OH, seed).convert("RGBA")
     d = ImageDraw.Draw(pg)
-    ff = FX_F("serif_r", 13)
-    words = story_print(filler or body).split() or str(title or label or "-").split() or ["-"]
-    lines, pos = [], 0
-    while len(lines) < 18:
-        line = []
-        while d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < 0.25 * W:
-            line.append(words[pos % len(words)])
-            pos += 1
-        lines.append(" ".join(line))
-    for i, ln in enumerate(lines[:16]):   # the small print of the page: left column, then the right column
-        d.text((OX + 0.035 * W, OY + 0.50 * H + i * 15), ln, font=ff, fill=(95, 85, 72, 150))
-    for i, ln in enumerate(lines[2:18]):
-        d.text((OX + 0.73 * W, OY + 0.50 * H + i * 15), ln, font=ff, fill=(95, 85, 72, 150))
+    ff = FX_F("serif_r", 19)
+    words, marked = marked_print(filler or body, title or label)
+    top_, bot_ = OY + 0.50 * H, OY + 0.95 * H
+    pos = print_column(d, words, 0, OX + 0.03 * W, top_, 0.255 * W, bot_, ff, 25, (70, 60, 48, 255), marked)
+    print_column(d, words, pos, OX + 0.72 * W, top_, 0.255 * W, bot_, ff, 25, (70, 60, 48, 255), marked)
     paras = [{"t": "Source:", "role": "serif_r", "size": 26, "fill": (50, 40, 32), "align": "center"},
              {"t": label, "role": "serif_r", "size": 26, "fill": (50, 40, 32), "align": "center"},
              {"t": title, "role": "pop_b", "size": 25, "fill": (25, 20, 16), "gap": 8, "align": "center"},
@@ -7164,7 +7194,7 @@ def prep_research_center(ov):
     return fn
 
 
-def paper_news(w, h, headline, body_tb=None, photo=None, seed=1, label="", filler="", mast=True):
+def paper_news(w, h, headline, body_tb=None, photo=None, seed=1, label="", filler="", mast=True, top=0):
     """A newspaper page (RGBA, w x h) with headline, photo and columns of small print; returns (sprite, (tbx, tby))."""
     pg = fx_blank(w, h)
     d = ImageDraw.Draw(pg)
@@ -7178,23 +7208,18 @@ def paper_news(w, h, headline, body_tb=None, photo=None, seed=1, label="", fille
     y = 38 + ht.height + 8
     d.line([(14, y), (w - 14, y)], fill=(60, 50, 40, 255), width=2)
     y += 8
-    ff = FX_F("serif_r", 11)
-    words = story_print(filler).split() or headline.split() or ["-"]
-    cw = (w - 40) // 3
+    y = max(y, top)   # columns start below whatever the caller puts at the top
+    ff = FX_F("serif_r", 17)
+    words, marked = marked_print(filler, headline)
+    cols = 2
+    cw = (w - 40) // cols
     pos = 0
     if photo is not None:
-        ph = ImageOps.grayscale(ImageOps.fit(photo, (cw * 2 - 10, int(h * 0.24)), Image.LANCZOS)).convert("RGBA")
-        pg.alpha_composite(ph, (24 + cw // 2, y))
+        ph = ImageOps.grayscale(ImageOps.fit(photo, (cw, int(h * 0.24)), Image.LANCZOS)).convert("RGBA")
+        pg.alpha_composite(ph, ((w - ph.width) // 2, y))
         y += ph.height + 8
-    for c in range(3):
-        yy = y
-        while yy < h - 24:
-            line = []
-            while words and d.textlength(" ".join(line + [words[pos % len(words)]]), font=ff) < cw - 8:
-                line.append(words[pos % len(words)])
-                pos += 1
-            d.text((20 + c * (cw + 6), yy), " ".join(line), font=ff, fill=(58, 52, 46, 255))
-            yy += 14
+    for c in range(cols):
+        pos = print_column(d, words, pos, 20 + c * (cw + 8), y, cw - 10, h - 30, ff, 22, (58, 52, 46, 255), marked)
     tbp = (20, y)
     return pg, tbp
 
@@ -7233,9 +7258,9 @@ def prep_media_report(ov):
     pw_, ph_ = int(0.78 * W), int(1.05 * H)
     tb = TB([{"t": f"SOURCE : {str(p.get('label') or '').upper()}", "role": "pop_b", "size": 15, "fill": (30, 24, 20)},
              {"t": body, "role": "serif_r", "size": 22, "fill": (30, 24, 20), "mark": True, "gap": 8}], int(0.7 * W))
-    news, _tp = paper_news(pw_, ph_, "", seed=ov["seed"], filler=p.get("filler") or body, mast=True)
     h2 = txt(str(p.get("headline") or p.get("title") or "").upper(), "heavy", 54, (18, 18, 18), max_w=int(0.7 * W), spacing=-3)
     ty = 44 + h2.height + 10
+    news, _tp = paper_news(pw_, ph_, "", seed=ov["seed"], filler=p.get("filler") or body, mast=True, top=ty + tb.h + 22)
     # a clean band for the headline and the marked text, so the small print never runs under them
     ImageDraw.Draw(news).rectangle([14, 34, news.width - 14, ty + tb.h + 12], fill=(238, 232, 214, 255))
     news.alpha_composite(h2, (30, 44))
@@ -7874,7 +7899,7 @@ def fx_specs(row, a, last):
         n = int(_fnum(d.get("n"), 0) or 0)
         if n >= 1:
             out.append(("month_slider", {"n": n, "unit": str(d.get("unit") or "month"), "direction": str(d.get("direction") or "after")}, {}, aw(d)))
-    if a.get("question"):
+    if a.get("question") and "?" in str(row.get("text") or ""):
         out.append(("question", {}, {}, w0))
     if a.get("list"):
         its = [x for x in _lst((a["list"] or {}).get("items")) if isinstance(x, dict)][:4]
