@@ -1449,6 +1449,18 @@
    "voice": "edge (Gemini voice f",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-28T03:31:44+00:00",
+   "topic_en": "The Nanavati Murder Case: K.M. Nanavati vs. State of Maharashtra (Mumbai, 1959)",
+   "title_hi": "कमांडेंट नानावटी और वो एक फैसला जिसने भारत का कानून बदल दिया",
+   "category": "story",
+   "style": "chronicle",
+   "mood": "tense",
+   "seconds": 476,
+   "voice": "gemini Orus",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
