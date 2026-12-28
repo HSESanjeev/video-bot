@@ -1461,6 +1461,18 @@
    "voice": "gemini Orus",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-28T07:15:26+00:00",
+   "topic_en": "The Tandoor Murder Case: Sushil Sharma and Naina Sahni (Delhi, 1995)",
+   "title_hi": "तंदूर ह@याकांड: दिल्ली का वो खौफनाक सच",
+   "category": "story",
+   "style": "two-versions",
+   "mood": "tense",
+   "seconds": 150,
+   "voice": "gemini Orus",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
