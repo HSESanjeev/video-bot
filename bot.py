@@ -1129,24 +1129,19 @@ def passages_block(limit=220):
 
 
 STORY_VOICE = """
-=== STORYTELLING: THE WAY TOP HINDI TRUE-STORY EXPLAINERS TELL IT ===
-VOICE: one confident, energetic narrator talking straight to the viewer in simple spoken Hindi. All detail comes only from the sources.
-PART A - THE HOOK (the opening scenes; its exact length is given under HOOK LENGTH; mark each of these scenes "hook": true):
- 1. Start inside one exact moment: the time, the place, what one person was doing. Go action by action, as a film camera would.
- 2. Something breaks the calm. Show it in small steps, with what was seen and heard.
- 3. "But the story is not what it looks like": show how this changed everything.
- 4. Pile up 2-3 open questions (who, why, how) and tease the answer without giving it. End on the strongest question.
-PART B - THE STORY (starts in the next scene with a short bridge such as "पूरी बात समझने के लिए हमें शुरू से चलना होगा"):
- 5. Roots: exact date, village / city, district; introduce each person one by one with age, work, family, nature and one telling detail.
- 6. Build the relationships slowly: how they met or lived, the first small trouble, how it grew. Plant small details that will matter later.
- 7. The day it happened, minute by minute: ONE action or fact per sentence, in order, with times and places. Never jump over a step.
- 8. The first reaction, the search, the police or experts: who came, what they asked, what they found, one clue at a time, with the wrong turns.
- 9. The reveal, held back as long as possible, then the full backstory and motive as the sources report it.
- 10. The other side: doubts, other explanations, and the questions a viewer would ask ("अब आप सोच रहे होंगे...") answered one by one.
- 11. Aftermath: where each person is now, what is still unknown, and one short lesson.
-KEEPING THE VIEWER: every 3-4 scenes place a small hook ("लेकिन ये तो बस शुरुआत थी", "और यहीं से कहानी पलट जाती है", "ज़रा सोचिए") and vary the wording. Each scene answers one thing and opens the next.
-Never invent dialogue, thoughts, times or details; if a source gives no time or name, leave it out. No graphic description of wounds or bodies.
-No likes / subscribe requests, no "thank you".
+=== STORYTELLING: ONE CASE, TOLD FROM THE VERY BEGINNING, IN ORDER ===
+VOICE: one confident narrator telling a friend a true story, in simple spoken Hindi. One case and one main person (or place / thing) from the first word to the last.
+PART A - THE HOOK ("hook": true): one real, striking moment of THIS main person, shown action by action (time, place, what was seen and heard); then why it shocked everyone; then 2 or 3 questions whose answers the story will give. Do not reveal the answer. Do not list unrelated facts.
+PART B - THE STORY, starting with a bridge like "पूरी बात शुरू से समझते हैं":
+ 1. Where: village / city, district, state, year.
+ 2. Who: the main person: birth, age, family, parents, childhood, nature.
+ 3. Daily life: study, work, money, where they live.
+ 4. Married life or closest relations: who, when, children, how things were between them.
+ 5. The first change or trouble, then each next event in date order, one step at a time.
+ 6. The main incident in detail, then who reacted, police / experts, what they found.
+ 7. The truth or the different explanations, what happened to each person, what is still unknown.
+FLOW RULES: every sentence follows from the one before it (उसके बाद, कुछ दिन बाद, इसी बीच, लेकिन, क्योंकि). Never jump to another time, place or person without saying so. Introduce a new person with the relation to the main person before using the name. Never tell the same thing twice. Never add a second case, general history or general knowledge. A step the sources do not cover is skipped, never invented.
+No greeting, no likes / subscribe requests, no "thank you". No graphic description of wounds or bodies.
 """
 
 
@@ -1227,20 +1222,22 @@ def custom_brief(title):
 
 
 def keep_relevant_sources(title, event):
-    """Throws out the collected pages that are about something else."""
+    """Throws out the collected pages that are about something else (they also stay out of the research file)."""
     if not SRC_LIST:
         return
-    keys = {}
-    for k, v in SRC_PARAS.items():
-        keys.setdefault(v["url"], v["text"][:250])
-    rows = [f'{i}: {x["title"][:80]} | {keys.get(x["url"], "")}' for i, x in enumerate(SRC_LIST)]
+    text = {}
+    for v in SRC_PARAS.values():
+        text[v["url"]] = (text.get(v["url"], "") + " " + v["text"])[:600]
+    rows = [f'{i}: {x["title"][:90]} | {text.get(x["url"], "")}' for i, x in enumerate(SRC_LIST)]
     try:
-        out = gemini_json(f'Event: {title} ({event})\nWhich of these pages are about THIS event or directly about its people / place? Return ONLY JSON {{"keep": [numbers]}}\n' + "\n".join(rows), 0.0)
+        out = gemini_json(f'Case: {title} {event}\nKeep ONLY pages that report THIS specific case (the same people / place / event). A page about a similar case, the general subject, '
+                          'or other people is NOT kept. When unsure, do not keep it. Return ONLY JSON {"keep": [numbers]}\n' + "\n".join(rows), 0.0)
         keep = {SRC_LIST[int(i)]["url"] for i in out["keep"] if 0 <= int(i) < len(SRC_LIST)}
     except Exception as e:  # noqa
-        log("source relevance check failed:", str(e)[:100])
-        return
-    log(f"sources about the title: {len(keep)} of {len(SRC_LIST)}")
+        log("source relevance check failed, matching by words:", str(e)[:100])
+        q = norm_words(title)
+        keep = {x["url"] for x in SRC_LIST if len(q & norm_words(x["title"] + " " + text.get(x["url"], ""))) >= min(3, len(q))}
+    log(f"sources about this case: {len(keep)} of {len(SRC_LIST)}")
     SRC_LIST[:] = [x for x in SRC_LIST if x["url"] in keep]
     for k in [k for k, v in SRC_PARAS.items() if v["url"] not in keep]:
         del SRC_PARAS[k]
@@ -1259,7 +1256,24 @@ def set_hook_length(video_sec, wpm):
     HOOK.update(lo=lo, hi=hi, words_lo=int(lo * wpm * HOOK_SPEED / 60), words_hi=int(hi * wpm * HOOK_SPEED / 60))
 
 
+PLAIN_PART = [False]   # True while a later part of the story is written (no hook there)
+CASE = {"beats": []}
+
+
+def case_file(topic, facts):
+    """The timeline of the ONE case, built from the sources. The story is written along it."""
+    out = gemini_json(f"""From the sources below build the timeline of ONE case only: {topic}
+Leave out everything about other cases, other people with similar names and general background.
+Order: place and year; who the main person is (age, family, childhood, work, home); marriage / close relations; the first change; every later event in date order; the incident; reaction, police, experts; truth / other explanations; where things stand.
+Each beat is one short fact the sources actually state. Return ONLY JSON {{"beats": ["...", "..."]}}
+SOURCES:
+{str(facts)[:60000]}""", 0.2)
+    return [str(b).strip() for b in out.get("beats", []) if str(b).strip()]
+
+
 def hook_rule():
+    if PLAIN_PART[0]:
+        return ""
     return (f'\nHOOK LENGTH for this video: the "hook": true scenes together have {HOOK["words_lo"]}-{HOOK["words_hi"]} spoken words '
             f'({HOOK["lo"]:.0f}-{HOOK["hi"]:.0f} seconds). The story starts only after that.\n')
 
@@ -1315,7 +1329,7 @@ def build_script_prompt(topic, cat, style, target_sec, facts, words):
     return f"""You are a script writer for a {CH_DESC} YouTube channel.
 TOPIC: {topic}{title_rule()}{hook_rule()}
 CATEGORY: {cat}
-STRUCTURE STYLE: {style[1]}
+STRUCTURE: strictly chronological, exactly as under STORYTELLING
 TARGET: about {words} Hindi words of narration in total ({target_sec} seconds), around {n_scenes} scenes (each scene 15-32 spoken words).{test_note}
 {SCRIPT_RULES}{variety_note()}
 ARTICLE-FIRST RULE: the REAL ARTICLE PASSAGES below are the truth. Build the story from them: every fact, number, name and date in the narration must come from a passage (or from the bullet facts), told in your own simple Hindi but keeping the claim exactly as the article states it. In each scene put the id of the main passage it is based on in "src" (for example "2.3"; empty string when the scene states no article fact).
@@ -1473,42 +1487,6 @@ LONG_SCRIPT_SEC = 240  # a longer video is written in parts of about PART_SEC se
 PART_SEC = 150
 
 
-def write_script_long(topic, cat, style, target_sec, facts, wpm):
-    k = max(2, math.ceil(target_sec / PART_SEC))
-    part_sec = target_sec / k
-    words = int(part_sec / 60 * wpm)
-    scenes, first, told = [], None, []
-    for i in range(1, k + 1):
-        acts = ["1. the long hook (PART A)", "2. the roots", "3. the break", "4. the spiral", "5. the turn", "6. the investigation", "7. the other version", "8. the aftermath"]
-        cover = acts[(i - 1) * len(acts) // k:i * len(acts) // k] or [acts[min(len(acts) - 1, (i - 1) * len(acts) // k)]]
-        arc = (f"\nTHIS PART COVERS: {', '.join(cover)} of the documentary structure (only what the sources support). "
-               + ("" if i == 1 else "No new opening; continue from the last line. ")
-               + "Questions raised earlier must be answered in the part where they belong.")
-        note = (f"\nLONG VIDEO: this is PART {i} of {k} of ONE continuous video (the parts are joined, the viewer must not notice a seam). "
-                + ("Start with the hook." if i == 1 else "Do NOT write a hook, greeting or intro: continue exactly where the story stopped. ")
-                + (" Do NOT conclude or recap yet: end this part on the next unresolved moment." if i < k else " This is the LAST part: bring the story to its strongest documented ending.")
-                + (("\nSTORY SO FAR (already told, never repeat any of it): " + " ".join(told[-8:])) if told else "") + arc)
-        part = None
-        for attempt in (1, 2):
-            try:
-                more = "" if attempt == 1 else f"\nIMPORTANT: your previous answer was too short. This part must have AT LEAST {words} spoken words (about {max(6, words // 24)} scenes)."
-                part = validate_script(gemini_json(build_script_prompt(topic, cat, style, part_sec, facts, words) + note + more, 0.8), min_scenes=5)
-                if sum(len(sc["narration_hi"].split()) for sc in part["scenes"]) < words * 0.8 and attempt == 1:
-                    log(f"script part {i}/{k} is short ({sum(len(sc['narration_hi'].split()) for sc in part['scenes'])} of {words} words): asking again")
-                    continue
-                break
-            except Exception as e:  # noqa
-                log(f"script part {i}/{k} failed (try {attempt}): {str(e)[:100]}")
-        if part is None:
-            raise ValueError(f"script part {i} could not be written")
-        first = first or part
-        scenes += part["scenes"]
-        told += [sc["narration_hi"] for sc in part["scenes"]]
-        log(f"script part {i}/{k}: {len(part['scenes'])} scenes, {sum(len(sc['narration_hi'].split()) for sc in part['scenes'])} words")
-    first["scenes"] = scenes
-    return first
-
-
 def expand_script(script, target_words, facts=""):
     """The model wrote a script that is too SHORT for the chosen video length: it is lengthened with more real detail from the source passages (never invented), in the same order."""
     cur = word_count(script)
@@ -1538,7 +1516,7 @@ def resize_script(script, target_words, facts=""):
         want = int(have * ratio)
         prompt = (f"These are scenes {a + 1}-{a + len(block)} of {len(scenes)} of one Hindi true-story suspense script. Rewrite ONLY these scenes so they have about {want} spoken words (now {have}). "
                   + ("Add more scenes and real detail from the source passages, without repeating anything told elsewhere in the story. " if ratio > 1 else "Cut the least important details. ")
-                  + "Never invent facts. Keep the order, every 'hook' field, the safe spoken words (no हत्या / मर्डर / आत्महत्या / रेप), the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
+                  + "Never invent facts. Stay with the same case; new detail must belong to the same moment of the story, never to another time. Keep the order, every 'hook' field, the safe spoken words (no हत्या / मर्डर / आत्महत्या / रेप), the hooks, the everyday spoken words (common English words in Devanagari) and the same JSON shape; text_hi of the shots must add up to narration_hi. "
                   + title_rule() + 'Return ONLY JSON {"scenes": [...]}.\n'
                   + f"SOURCE PASSAGES:\n{str(facts)[:45000]}\nWHOLE STORY (context only):\n{whole}\nSCENES TO REWRITE:\n"
                   + json.dumps({"scenes": block}, ensure_ascii=False, default=str))
@@ -1600,43 +1578,64 @@ def simplify_words(script):
 
 
 def write_script(topic, cat, style, target_sec, facts, wpm):
-    if target_sec > LONG_SCRIPT_SEC:
-        script = write_script_long(topic, cat, style, target_sec, facts, wpm)
-        return ensure_length(script, int(target_sec / 60 * wpm), facts) if FIXED_SEC else script
+    """Writes about the number of words the chosen length needs. Long stories are written in parts, each with its own stretch of the timeline."""
     words = int(target_sec / 60 * wpm)
-    script, last_err = None, ""
-    for attempt in (1, 2):
+    k = 1 if words <= 800 else math.ceil(words / 600)
+    beats = CASE["beats"]
+    weights = [max(80, words / k - (HOOK["words_lo"] + HOOK["words_hi"]) / 2)] + [words / k] * (k - 1)
+    scenes, first, done_w = [], None, 0.0
+    for i in range(k):
+        a = round(len(beats) * done_w / sum(weights))
+        done_w += weights[i]
+        mine = beats[a:round(len(beats) * done_w / sum(weights))]
+        part_words = int(words / k)
+        told = " ".join(sc["narration_hi"] for sc in scenes)
+        note = ""
+        if mine:
+            note += ("\nTIMELINE FOR THIS PART (after the hook if there is one, tell these in exactly this order, with all the detail the sources give; "
+                     "nothing from later steps):\n- " + "\n- ".join(mine))
+        if k > 1:
+            note += f"\nThis is PART {i + 1} of {k} of ONE continuous story. " + ("Do not end it yet." if i < k - 1 else "This is the last part: finish the story.")
+        if i:
+            note += "\nNO hook, greeting or restart. Continue from the last sentence and never repeat anything.\nSTORY SO FAR:\n" + told
+        PLAIN_PART[0] = i > 0
+        part = None
         try:
-            more = "" if attempt == 1 else (f"\nIMPORTANT: your previous answer could not be used ({last_err}). Return ONE JSON object with a \"scenes\" list of AT LEAST {max(8, words // 30)} scenes "
-                                          f"(each scene 15-30 spoken words, about {words} words in total).")
-            script = validate_script(gemini_json(build_script_prompt(topic, cat, style, target_sec, facts, words) + more, 0.8))
-            break
-        except Exception as e:  # noqa
-            last_err = str(e)[:90]
-            log(f"script answer unusable (try {attempt}): {last_err}")
-            if attempt == 2:
-                raise
-    if FIXED_SEC:
-        script = ensure_length(script, words, facts)
-    review = f"""You are (1) a careful fact-checking editor and (2) a Hindi school teacher.
-Improve this true-story script JSON:{title_rule()}
-- Remove or soften any claim, detail or quote that the real source passages do not report; keep disputed parts clearly worded as claims; never invent dialogue.
-- Replace difficult words with simple ones; make sure a 15-year-old understands everything on first listen.
-- Keep the opening hook scenes (\"hook\": true, {HOOK["words_lo"]}-{HOOK["words_hi"]} words together) truthful and unresolved, and keep the safe spoken words. Keep the suspense-thriller tension, scene-end hooks and late reveals. Use everyday spoken words; bookish Hindi words become the common English word written in Devanagari.
-- Check that every shot's prompt_en shows exactly what its text_hi says (real photographs only).
-- Keep roughly the same number of scenes (+/-2) and total narration length (never shorter, +/-10%, now about {word_count(script)} words).
-- Keep numbers in narration written in Hindi words, no English letters in narration, keep every field and the exact JSON shape.
-Return ONLY the improved JSON.
+            for attempt in (1, 2):
+                more = "" if attempt == 1 else f"\nIMPORTANT: write about {part_words} spoken words; your last answer was unusable or too short."
+                try:
+                    got = validate_script(gemini_json(build_script_prompt(topic, cat, style, target_sec / k, facts, part_words) + note + more, 0.6),
+                                          min_scenes=3)
+                    if part is None or word_count(got) > word_count(part):
+                        part = got
+                    if word_count(part) >= part_words * 0.85:
+                        break
+                except Exception as e:  # noqa
+                    log(f"script part {i + 1}/{k} failed (try {attempt}): {str(e)[:100]}")
+        finally:
+            PLAIN_PART[0] = False
+        if part is None:
+            raise ValueError(f"script part {i + 1} could not be written")
+        if i:
+            for sc in part["scenes"]:
+                sc.pop("hook", None)
+        first = first or part
+        scenes += part["scenes"]
+        log(f"script part {i + 1}/{k}: {word_count(part)} words, timeline steps {len(mine)}")
+    first["scenes"] = scenes
+    return first
 
-{json.dumps(script, ensure_ascii=False)}"""
-    try:
-        reviewed = validate_script(gemini_json(review, 0.4))
-        if FIXED_SEC and word_count(reviewed) < word_count(script) * 0.9:
-            log(f"the review made the script shorter ({word_count(script)} -> {word_count(reviewed)} words): the longer draft is kept")
-        else:
-            script = reviewed
-    except Exception as e:
-        log("Review pass failed, keeping first draft:", e)
+
+def fit_words(script, words, facts):
+    """The length is settled HERE, in text, so that the voice has to be made only once."""
+    for _ in range(3):
+        have = word_count(script)
+        if abs(have - words) <= words * 0.07:
+            break
+        log(f"script has {have} words, needs ~{words}: adjusting the text")
+        script = resize_script(script, words, facts)
+        if word_count(script) == have:
+            break
     return script
 
 
@@ -1676,7 +1675,26 @@ _tts_last = [0.0]
 _tts_model = [None]   # the speech model of this video: a second model sounds like another voice
 
 
+_TTS_BAD = {}   # text -> how often Gemini gave a broken recording for it
+
+
 def tts_gemini(text, out_path):
+    """A piece that comes out broken is asked again with another seed; the third time it is spoken in two halves."""
+    sents = [x for x in re.split(r"(?<=[।?!])\s+", text.strip()) if x]
+    if _TTS_BAD.get(text, 0) >= 2 and len(sents) > 1:
+        halves = []
+        for n, part in enumerate((sents[:len(sents) // 2], sents[len(sents) // 2:])):
+            p = Path(f"{out_path}.half{n}.wav")
+            _tts_gemini_once(" ".join(part), p)
+            halves.append(p)
+        joined = Path(str(out_path) + ".join.wav")
+        run(["ffmpeg", "-y", "-i", halves[0], "-i", halves[1], "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[a]", "-map", "[a]", joined])
+        joined.replace(out_path)
+        return
+    _tts_gemini_once(text, out_path)
+
+
+def _tts_gemini_once(text, out_path):
     """Gemini speech (more natural, free tier has a small quota). Raises on any problem."""
     if not GEMINI_KEY:
         raise RuntimeError("no GEMINI_API_KEY")
@@ -1686,7 +1704,7 @@ def tts_gemini(text, out_path):
     style = VOICE_STYLE
     prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7,
+            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
     last = None
     for model in ([_tts_model[0]] if _tts_model[0] else GEMINI_TTS_MODELS):
@@ -1731,9 +1749,13 @@ def tts_gemini(text, out_path):
             run(["ffmpeg", "-y", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", raw, "-ar", "44100", wav])
             wav.replace(out_path)
             raw.unlink(missing_ok=True)
-            dur = ffprobe_dur(out_path)
-            spw = dur / max(1, len(text.split()))
+            # judged WITHOUT the silence: long empty stretches are cut later anyway
+            spoken = Path(str(out_path) + ".spoken.wav")
+            run(["ffmpeg", "-y", "-i", out_path, "-af", "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB:stop_silence=0.3", spoken])
+            spw = ffprobe_dur(spoken) / max(1, len(text.split()))
+            spoken.unlink(missing_ok=True)
             if not (0.22 <= spw <= 1.2):
+                _TTS_BAD[text] = _TTS_BAD.get(text, 0) + 1
                 raise RuntimeError(f"Gemini voice length looks wrong ({spw:.2f}s/word)")
             _tts_model[0] = model
             return
@@ -4364,31 +4386,54 @@ def pipeline():
             topic_en = f'{topic_en} [{str(brief["event_en"])[:300]}]'
         log(f"CUSTOM_STORY is set: the story is made only from your title: {topic_en}")
     else:
-        cat, topic_en, _ = pick_topic_any(done)
+        cat, topic_en = "story", ""   # chosen below, together with its sources
     style = random.choice(STYLES)
     target = FIXED_SEC or random.randint(MIN_SEC, MAX_SEC)
     set_hook_length(target, wpm)
     log(f"hook length for this video: {HOOK['lo']:.0f}-{HOOK['hi']:.0f} s")
-    log(f"TOPIC: {topic_en} | category={cat} | style={style[0]} | target={target}s | wpm={wpm:.0f} | voice speed x{VOICE_SPEED:.2f}")
-
-    GROUND_SRC.clear()
-    facts, sources = research(topic_en)
-    try:
-        collect_sources(topic=topic_en)
-    except Exception as e:  # noqa
-        log("collect_sources failed:", str(e)[:100])
-    try:
-        ensure_sources(topic_en)
-    except Exception as e:  # noqa
-        log("ensure_sources failed:", str(e)[:100])
-    if custom:
-        keep_relevant_sources(TITLE_LOCK["t"], brief.get("event_en", ""))
-        if not SRC_PARAS and not (facts or "").strip():
-            raise RuntimeError("Aapke title ke baare me koi source nahi mila, isliye dusri kahani banane ke bajaye run rok diya.")
-    if passages_block():
-        facts = (facts or "") + "\n\n" + passages_block()
+    tried = {"videos": list(done.get("videos", []))}
+    for round_ in range(1, 4):
+        if not custom:
+            cat, topic_en, _ = pick_topic_any(tried)
+        log(f"TOPIC: {topic_en} | category={cat} | target={target}s | wpm={wpm:.0f} | voice speed x{VOICE_SPEED:.2f}")
+        GROUND_SRC.clear()
+        facts, sources = research(topic_en)
+        try:
+            collect_sources(topic=topic_en)
+        except Exception as e:  # noqa
+            log("collect_sources failed:", str(e)[:100])
+        try:
+            ensure_sources(topic_en)
+        except Exception as e:  # noqa
+            log("ensure_sources failed:", str(e)[:100])
+        keep_relevant_sources(TITLE_LOCK["t"] or topic_en, brief.get("event_en", "") if custom else "")
+        block_ = passages_block()
+        CASE["beats"], checked = [], False
+        try:
+            CASE["beats"] = case_file(topic_en, (facts or "") + "\n\n" + block_)
+            checked = True
+        except Exception as e:  # noqa
+            log("timeline could not be made:", str(e)[:100])
+        sites = len({src_domain(x["url"]) for x in SRC_LIST})
+        log(f"this case: {len(SRC_LIST)} pages from {sites} websites, timeline of {len(CASE['beats'])} steps")
+        if custom:
+            if not SRC_PARAS and not (facts or "").strip():
+                raise RuntimeError("Aapke title ke baare me koi source nahi mila, isliye dusri kahani banane ke bajaye run rok diya.")
+            break
+        if sites >= 2 and (not checked or len(CASE["beats"]) >= 10):
+            break
+        log("too little is reported about this case: another topic is chosen")
+        tried["videos"].append({"topic_en": topic_en})
+    else:
+        raise RuntimeError("3 topics try kiye, kisi par poori kahani ke layak source nahi mile. Thodi der baad chalayein ya custom title dein.")
+    if block_:
+        facts = (facts or "") + "\n\n" + block_
     script = write_script(topic_en, cat, style, target, facts, wpm)
-    script = simplify_words(fit_hook(script, facts))
+    script = fit_hook(script, facts)
+    if FIXED_SEC:
+        script = fit_words(script, int(target / 60 * wpm), facts)
+    script = simplify_words(script)
+    log(f"final script: {word_count(script)} words for {fmt_time(target)} at {wpm:.0f} words/min; the voice is made once")
     if custom:   # the video carries the owner's title
         own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
         script["title_hi"] = own[:95]
@@ -4400,27 +4445,8 @@ def pipeline():
     voice = make_voice_auto(scenes, tdir)
     total = ffprobe_dur(voice)
     log(f"voice ({VOICE_USED[0]}) length {fmt_time(total)} (target {fmt_time(target)})")
-    if FIXED_SEC:
-        import copy
-        for attempt in (1, 2, 3, 4):
-            if abs(total - target) <= target * 0.06:
-                break
-            new_words = int(word_count(script) * target / max(total, 1))
-            log(f"selected length {fmt_time(target)}, voice is {fmt_time(total)}: resizing the script to ~{new_words} words (round {attempt})")
-            try:
-                new = resize_script(copy.deepcopy(script), new_words, facts)
-                if word_count(new) == word_count(script):
-                    log("the script could not be resized (Gemini limit or not enough facts)")
-                    break
-                new = simplify_words(new)
-                new_voice = make_voice_auto(new["scenes"], WORK / f"voice{attempt}")
-                script, scenes, voice = new, new["scenes"], new_voice
-                total = ffprobe_dur(voice)
-                log(f"new voice length {fmt_time(total)}")
-            except Exception as e:  # noqa
-                log("resize failed, continuing:", e)
-                break
-        log(f"final voice length {fmt_time(total)} for the selected {fmt_time(target)} ({(total - target) / target * 100:+.1f}%)")
+    if FIXED_SEC:   # no second voice: the measured speed below makes the next video's word count more exact
+        log(f"voice is {(total - target) / target * 100:+.1f}% from the selected {fmt_time(target)}")
     else:
         lo_ok, hi_ok = ((TEST_SEC * 0.4, TEST_SEC * 2.2) if TEST_SEC else (MIN_SEC - 30, MAX_SEC + 45))
         if not (lo_ok <= total <= hi_ok):
