@@ -95,10 +95,10 @@ def _parse_speed(v):
 
 VOICE_SPEED = min(1.6, max(0.7, _parse_speed(os.environ.get("VOICE_SPEED"))))
 VOICE_STYLE = os.environ.get("VOICE_STYLE", (
-    "Speak as ONE single male Hindi YouTube explainer with a strong, confident voice. Style: high-energy, self-assured explanation of a true story, "
-    "like a popular Indian explainer channel talking directly to the viewer: brisk, lively, clear and convincing, with natural rise and fall. "
-    "Flow through the sentence; do not stop or hammer on single words. Short pauses, then keep the momentum. "
-    "The same voice, energy and speed from the first word to the last; no shouting, no whispering, no acting out characters"))
+    "Speak as ONE single male Hindi storyteller with a strong, confident, energetic voice, telling a close friend a gripping true incident. "
+    "This is NOT a news bulletin: never read sentence by sentence like headlines. Let each sentence run into the next with a continuing, curious intonation; "
+    "keep commas light, pauses very short, and slow slightly only before a surprise. Natural rise and fall, no hammering on words. "
+    "The same voice and energy from the first word to the last; no shouting, no whispering, no acting out characters"))
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto").strip().lower()  # auto | gemini | edge
 GEMINI_VOICE = (os.environ.get("GEMINI_VOICE") or "Algieba").strip().strip("'\"").capitalize()
 GEMINI_TTS_MODELS = [m for m in os.environ.get(
@@ -110,7 +110,7 @@ VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two 
 MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.22")  # longest silence left between two sentences (seconds)
 # used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
 BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
-WPM = float(os.environ.get("WPM_ESTIMATE") or "180")
+WPM = float(os.environ.get("WPM_ESTIMATE") or "213")
 WPM_MIN, WPM_MAX = 90.0, 330.0
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.06")
 # the owner's equaliser (Lexis Audio Editor screenshot), (Hz, dB), pre-amplifier 0 dB: always applied to the voice
@@ -1141,6 +1141,11 @@ PART B - THE STORY, starting with a bridge like "पूरी बात शु�
  6. The main incident in detail, then who reacted, police / experts, what they found.
  7. The truth or the different explanations, what happened to each person, what is still unknown.
 FLOW RULES: every sentence follows from the one before it (उसके बाद, कुछ दिन बाद, इसी बीच, लेकिन, क्योंकि). Never jump to another time, place or person without saying so. Introduce a new person with the relation to the main person before using the name. Never tell the same thing twice. Never add a second case, general history or general knowledge. A step the sources do not cover is skipped, never invented.
+TELL IT, DO NOT REPORT IT: the timeline is only your notes; never turn each note into its own sentence.
+ - Join facts into one moving sentence with जब, क्योंकि, लेकिन, और फिर, जिसके बाद; vary sentence length (12-28 words mostly, a very short one only at a shock).
+ - Each sentence starts from where the last one ended. Speak to the listener now and then: "अब हुआ यूँ कि...", "आप सोचिए...", "यहाँ तक सब ठीक था, लेकिन...".
+ - BAD (headlines): "रमेश एक किसान था। उसकी शादी हुई। वह शहर गया।"
+ - GOOD (a story): "तो रमेश गाँव में खेती करता था, और घर ठीक-ठाक चल रहा था, लेकिन शादी के कुछ महीने बाद जब खर्च बढ़ने लगे, तो उसने तय किया कि अब शहर जाना ही पड़ेगा।"
 No greeting, no likes / subscribe requests, no "thank you". No graphic description of wounds or bodies.
 """
 
@@ -1148,7 +1153,7 @@ No greeting, no likes / subscribe requests, no "thank you". No graphic descripti
 SCRIPT_RULES = """RULES FOR THE SCRIPT
 - EVERYDAY WORDS ONLY: never use shuddh / bookish Hindi. When the everyday spoken word is English, use that English word, written in Devanagari:
   एडमिशन (not दाखिला), कैटेगरी (not श्रेणी), सिस्टम (not प्रणाली), ट्रांसफॉर्मेशन (not रूपांतरण), इन्वेस्टिगेशन (not अन्वेषण), गवर्नमेंट or सरकार, रिपोर्ट (not प्रतिवेदन). This also applies to the title and thumbnail text.
-- Narration language: simple, spoken Hindi in Devanagari, like a gripping documentary STORYTELLER who keeps the viewer on edge. Short sentences. One moment of the story per scene, told in the order it happened.
+- Narration language: simple, spoken Hindi in Devanagari, like one person telling a friend what happened, in one unbroken flow, in the order it happened. Never like news headlines.
 - Write every number in Hindi words (e.g. "चार अरब", "तीन हज़ार"). No digits, no English letters, no emojis in narration.
 - Begin with the HOOK exactly as PART A below says (several scenes, "hook": true), then tell the story as PART B says.
 - SAFE SPOKEN WORDS (the narration must be safe for YouTube and Facebook): never say मर्डर, हत्या, कत्ल, आत्महत्या, सुसाइड, बलात्कार, रेप, लाश. Say it softly: जान ले ली, जान चली गई, अपनी जान दे दी, गंभीर अपराध, शव -> बेजान शरीर. Never use symbols like @ or # in the narration.
@@ -1550,6 +1555,31 @@ HARD_WORDS = ("दाखिल", "श्रेणी", "प्रणाली", 
 
 
 RISKY_SPOKEN = re.compile(r"(हत्या|मर्डर|कत्ल|क़त्ल|सुसाइड|बलात्कार|(?<![\u0900-\u097f])रेप(?![\u0900-\u097f])|लाश)")
+
+
+def flow_pass(script):
+    """Turns headline-like lines into one continuous telling (same facts, same order, about the same length)."""
+    scenes = script["scenes"]
+    for a in range(0, len(scenes), 12):
+        part = {str(i): scenes[i]["narration_hi"] for i in range(a, min(a + 12, len(scenes)))}
+        before = " ".join(scenes[i]["narration_hi"] for i in range(max(0, a - 2), a))
+        try:
+            out = gemini_json("These are consecutive parts of one Hindi true story, spoken aloud. They sound like separate news headlines. Rewrite them so ONE person is telling a friend "
+                              "the story in one unbroken flow: join facts with जब, क्योंकि, लेकिन, फिर, जिसके बाद; each part picks up from the one before; keep names, facts, order and about "
+                              "the same number of words; add no new fact. Everyday words in Devanagari; no हत्या / मर्डर / आत्महत्या / रेप. Return ONLY JSON with the same keys.\n"
+                              + f"JUST BEFORE (context, do not return): {before}\n" + json.dumps(part, ensure_ascii=False), 0.5)
+            for k, old in part.items():
+                new = clean_narration(str(out.get(k) or ""))
+                if not new or not 0.8 <= len(new.split()) / max(1, len(old.split())) <= 1.25:
+                    continue
+                sc, w = scenes[int(k)], new.split()
+                sc["narration_hi"] = new
+                shots = sc.get("shots") or []
+                for j, sh in enumerate(shots):
+                    sh["text_hi"] = " ".join(w[j * len(w) // len(shots):(j + 1) * len(w) // len(shots)]) or new
+        except Exception as e:  # noqa
+            log("story flow pass failed:", str(e)[:100])
+    return script
 
 
 def simplify_words(script):
@@ -4432,7 +4462,7 @@ def pipeline():
     script = fit_hook(script, facts)
     if FIXED_SEC:
         script = fit_words(script, int(target / 60 * wpm), facts)
-    script = simplify_words(script)
+    script = simplify_words(flow_pass(script))
     log(f"final script: {word_count(script)} words for {fmt_time(target)} at {wpm:.0f} words/min; the voice is made once")
     if custom:   # the video carries the owner's title
         own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
@@ -5782,42 +5812,71 @@ def draw_mark(kind, d, p, color=None, width=None):
 
 
 # ---------------------------------------------------------------- name_patti
+def person_at(mask, pos):
+    """The part of the cut-out mask that belongs to the person whose face is at pos."""
+    cx = int(pos[0] * OW)
+    window = Image.new("L", mask.size, 0)
+    window.paste(mask.crop((max(0, cx - int(0.15 * OW)), 0, min(OW, cx + int(0.15 * OW)), OH)), (max(0, cx - int(0.15 * OW)), 0))
+    return window if window.getbbox() else None
+
+
 def prep_spotlight(ov):
     """Yellow or red glowing outline around the person the sentence is about."""
     mask = subject_mask(ov["img"])
     items = []
-    if mask is not None and one_person(ov["img"], mask):
+    if mask is not None and not one_person(ov["img"], mask):
+        mask = person_at(mask, ov["p"]["pos"]) if ov["p"].get("pos") else None
+    if mask is not None:
         colour = (255, 40, 40) if ov["p"].get("red") else (255, 205, 40)
-        full = outline_glow(mask, colour, 4, 30, 210)
+        full = outline_glow(mask, colour, 5, 32, 225)
         bb = full.getchannel("A").getbbox()
         if bb:
             items = [(full.crop(bb), bb[0], bb[1])]
 
     def fn(tl, dur):
-        return [It(g, x, y, ease_out(prog(tl, 0.0, 0.45)), True) for g, x, y in items]
+        return [It(g, x, y, ease_out(prog(tl, 0.0, 0.4)), True) for g, x, y in items]
     return fn
 
 
+PEOPLE_COUNT = {}   # picture -> how many people the AI saw in it
+_FEMALE_RE = re.compile(r"\b(woman|girl|female|lady|mother|wife|daughter|bride)\b", re.I)
+_MALE_RE = re.compile(r"\b(man|boy|male|father|husband|son|groom)\b", re.I)
+
+
+def gender_of(desc):
+    """"m" / "f" from a character description, "" when it does not say."""
+    f, m = _FEMALE_RE.search(desc), _MALE_RE.search(desc)
+    if f and (not m or f.start() < m.start()):
+        return "f"
+    return "m" if m else ""
+
+
 def locate_names(img, names):
-    """Where each NAMED person is in the picture: [(x, y) of the face, or None]. All None unless the AI is sure who is who."""
+    """Where each NAMED person is in the picture: [(x, y) of the face, or None]. A man's name never goes to a woman and the other way round."""
     none = [None] * len(names)
     if not (GEMINI_KEY and img and names):
         return none
-    who = []
+    who, want = [], []
     for nm in names:
         c = next((c for c in (CAST.get("chars") or {}).values() if str(c.get("name", "")).split()[:1] and str(c["name"]).split()[0].lower() == nm.split()[0].lower()), None)
-        who.append(f"{nm}: {c['desc'] if c else 'no description'}")
+        desc = c["desc"] if c else ""
+        who.append(f"{nm}: {desc or 'no description'}")
+        want.append(gender_of(desc))
     try:
         im = Image.open(img).convert("RGB")
         im.thumbnail((896, 896))
         buf = io.BytesIO()
         im.save(buf, "JPEG", quality=85)
         txt_, _ = gemini("Match these people of a story to the faces in this picture, using gender, age and clothes:\n" + "\n".join(who)
-                         + '\nIf you cannot tell for certain which face is which person, give null for them. Answer ONLY JSON {"p": [[x, y] or null, ...]} '
+                         + '\nNever give a man\'s name to a woman or a woman\'s name to a man. A person who is not in the picture, or whom you cannot tell for certain, is null. '
+                         'Answer ONLY JSON {"people": number of persons visible, "p": [{"x": 0.3, "y": 0.3, "face": "m" or "f", "name_gender": "m" or "f"} or null, ...]} '
                          "in the same order; x, y = face centre as fractions of width and height.", temperature=0.0, image=base64.b64encode(buf.getvalue()).decode())
-        out = parse_json(txt_)["p"]
-        pos = [(float(p[0]), float(p[1])) if p else None for p in out][:len(names)]
-        pos += [None] * (len(names) - len(pos))
+        d = parse_json(txt_)
+        PEOPLE_COUNT[str(img)] = int(d.get("people") or 0)
+        pos = []
+        for i, p in enumerate((list(d["p"]) + none)[:len(names)]):
+            expected = (want[i] or str((p or {}).get("name_gender") or "")) if p else ""
+            pos.append((float(p["x"]), float(p["y"])) if p and expected and str(p.get("face")) == expected else None)
         found = [p for p in pos if p]
         if any(abs(a[0] - b[0]) < 0.08 for i, a in enumerate(found) for b in found[i + 1:]):   # two names on one face
             return none
@@ -5827,18 +5886,27 @@ def locate_names(img, names):
         return none
 
 
-def neutral_names(names):
-    """Names as one caption in the lower middle: it points at nobody (used when it is not certain who is who)."""
-    spr = txt("  •  ".join(names), "heavy", 54, (240, 240, 240), shadow=(2, 3, 5, 0.8), max_w=int(0.8 * W))
+def neutral_names(names, at=None, ymax=0.82):
+    """One name at a time in the lower middle: used when it is not certain which face is whose."""
+    sprs = [txt(nm, "heavy", 54, (240, 240, 240), shadow=(2, 3, 5, 0.8), max_w=int(0.8 * W)) for nm in names]
     fade = fade_sprite(OW, int(0.32 * OH), "b", 150, 1.0)
 
     def fn(tl, dur):
         out = [It(fade, 0, OH - fade.height, ease_out(prog(tl, 0.0, 0.5)))]
-        s_ = wipe_x(spr, ease_out(prog(tl, 0.35, 0.8)))
+        i, start = name_turn_at(at, len(sprs), tl, dur)
+        s_ = wipe_x(sprs[i], ease_out(prog(tl, start + 0.1, start + 0.5)))
         if s_ is not None:
-            out.append(It(s_, OX + W / 2 - spr.width / 2, OY + 0.82 * H, 1.0))
+            out.append(It(s_, OX + W / 2 - sprs[i].width / 2, OY + ymax * H, 1.0))
         return out
     return fn
+
+
+def name_turn_at(at, n, tl, dur):
+    """Which of n names is on screen at time tl, and since when (at = the share of the overlay at which each name is spoken)."""
+    times = [(at[i] if at and i < len(at) and at[i] is not None else i / n) * dur for i in range(n)]
+    times[times.index(min(times))] = 0.0
+    now = max((t, i) for i, t in enumerate(times) if t <= tl) if tl >= 0 else (0.0, 0)
+    return now[1], now[0]
 
 
 def prep_name_patti(ov):
@@ -5846,7 +5914,7 @@ def prep_name_patti(ov):
     name = str(p.get("name") or "").upper()
     pos = (p.get("pos") or [None])[0]
     if "pos" in p and not pos:
-        return neutral_names([name])
+        return neutral_names([name], ymax=float(p.get("ymax") or 0.82))
     pat = patti(name, size=int(p.get("size") or 62), seed=ov["seed"])
     mask = subject_mask(ov["img"]) if p.get("cutout", True) else None
     glow = None
@@ -5870,6 +5938,8 @@ def prep_name_patti(ov):
     if pos:   # right under the face of exactly this person
         px = min(max(pos[0] * OW - pat.width / 2, OX + 30), OX + W - pat.width - 30)
         py = min(max(pos[1] * OH + 0.2 * H, OY + 0.55 * H), OY + 0.86 * H)
+    if p.get("ymax"):          # stays above the year / month slider
+        py = min(py, OY + float(p["ymax"]) * H - pat.height / 2)
     if p.get("avoid_left"):   # a place name stands in the lower left corner at the same time
         px = max(px, OX + 0.50 * W)
     py -= float(p.get("lift") or 0)      # a year slider is at the bottom: the tag stands above it
@@ -5890,24 +5960,21 @@ def prep_relation_names(ov):
     names = [str(n).upper() for n in (ov["p"].get("names") or [])][:3]
     pos = ov["p"].get("pos")
     if pos is not None:
+        ymax, at = float(ov["p"].get("ymax") or 0.84), ov["p"].get("at")
         if len(pos) != len(names) or not all(pos):
-            return neutral_names(names)
+            return neutral_names(names, at, ymax)
         sprs = [txt(nm, "heavy", 54, (240, 240, 240), shadow=(2, 3, 5, 0.8)) for nm in names]
         fade = fade_sprite(OW, int(0.32 * OH), "b", 120, 1.0)
-        placed = []
-        for i, (spr, (fx_, fy_)) in enumerate(zip(sprs, pos)):
-            x = min(max(fx_ * OW - spr.width / 2, OX + 24), OX + W - spr.width - 24)
-            y = min(max(fy_ * OH + 0.2 * H, OY + 0.55 * H), OY + 0.86 * H) - float(ov["p"].get("lift") or 0)
-            if any(abs(x - qx) < (spr.width + qw) / 2 and abs(y - qy) < spr.height for qx, qy, qw in placed):
-                y -= spr.height + 8
-            placed.append((x, y, spr.width))
+        placed = [(min(max(fx_ * OW - spr.width / 2, OX + 24), OX + W - spr.width - 24),
+                   min(max(fy_ * OH + 0.2 * H, OY + 0.4 * H), OY + ymax * H - spr.height / 2))
+                  for spr, (fx_, fy_) in zip(sprs, pos)]
 
         def fn_pos(tl, dur):
+            i, start = name_turn_at(at, len(sprs), tl, dur)
             out = [It(fade, 0, OH - fade.height, ease_out(prog(tl, 0.0, 0.5)))]
-            for i, (spr, (x, y, _w)) in enumerate(zip(sprs, placed)):
-                s_ = wipe_x(spr, ease_out(prog(tl, 0.35 + 0.45 * i, 0.8 + 0.45 * i)))
-                if s_ is not None:
-                    out.append(It(s_, x, y, 1.0, True))
+            s_ = wipe_x(sprs[i], ease_out(prog(tl, start + 0.1, start + 0.5)))
+            if s_ is not None:
+                out.append(It(s_, placed[i][0], placed[i][1], 1.0, True))
             return out
         return fn_pos
     mask = subject_mask(ov["img"])
@@ -5980,7 +6047,7 @@ def prep_year_slider(ov):
     ppy = (210 / step)          # pixels per year
     direction = -1 if p.get("backward") else 1
     label = slider_label(p)
-    span = 26
+    span = 46
     y0 = year - span
     sw = int(2 * span * ppy) + W
     strip = fx_blank(sw, 90)
@@ -6007,9 +6074,9 @@ def prep_year_slider(ov):
 
     def fn(tl, dur):
         a_in = ease_out(prog(tl, 0.0, 0.45))
-        t_end = max(0.8, min(dur - 0.9, 1.2))      # quick scroll; reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
-        k = ease_io(prog(tl, 0.35, t_end))
-        off = (1 - k) * 11 * ppy * direction   # the strip slides: later years come from the right when going forward
+        t_end = 1.05      # a long, fast scroll; reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
+        k = ease_out(prog(tl, 0.25, t_end))
+        off = (1 - k) * 32 * ppy * direction   # the strip slides: later years come from the right when going forward
         sx = int(W / 2 - (W / 2) + off)
         win = strip.crop((int(sw / 2 - W / 2 - off), 0, int(sw / 2 + W / 2 - off), 90))
         out = [It(fade_b, 0, OH - fade_b.height, a_in), It(fade_l, 0, OH - fade_l.height, a_in), It(fade_r, OW - fade_r.width, OH - fade_r.height, a_in)]
@@ -6351,11 +6418,11 @@ def prep_month_slider(ov):
     n = max(1, min(60, int(p.get("n") or 1)))
     unit = str(p.get("unit") or "month").upper()
     back = str(p.get("direction") or "after") == "before"
-    seq = list(range(1, n + 1)) if n <= 9 else sorted({1, max(1, n // 4), max(1, n // 2), max(1, 3 * n // 4), n})
+    seq = [(n - 1 - i) % max(n, 12) + 1 for i in range(15, -1, -1)]      # a long wheel that stops at n
 
     def mk(text, size):
         return glow_text(text, "heavy", size, (255, 48, 48), glow=(255, 40, 40), blur=6, ga=0.30, stroke=1, stroke_fill=(255, 255, 255))
-    dsp = {v: mk(str(v), 80) for v in seq}
+    dsp = {v: mk(str(v), 80) for v in set(seq)}
     unit_s = mk(unit, 80)
     big_d, big_u = mk(str(n), 124), mk(unit, 124)
     lh = max(s_.height for s_ in dsp.values())
@@ -6364,7 +6431,7 @@ def prep_month_slider(ov):
     col = fx_blank(colw, lh * len(order))
     for i, v in enumerate(order):
         col.alpha_composite(dsp[v], ((colw - dsp[v].width) // 2, i * lh))
-    t_roll = max(0.35, min(0.15 * len(seq), 0.9))
+    t_roll = 0.75
     xr, yc = 0.84 * W, 0.58 * H
     gap = 12
     steps = len(order) - 1
@@ -6374,11 +6441,11 @@ def prep_month_slider(ov):
         tot = colw + gap + unit_s.width
         x0 = xr - tot / 2
         out.append(It(unit_s, *C(x0 + colw + gap, yc - unit_s.height / 2), ease_out(prog(tl, 0.05, 0.4))))
-        r = ease_io(prog(tl, 0.25, 0.25 + t_roll)) if steps else 1.0
+        r = ease_out(prog(tl, 0.15, 0.15 + t_roll)) if steps else 1.0
         off = (steps * (1 - r) if back else steps * r) * lh      # one smooth movement of the whole wheel
         win = col.crop((0, int(off), colw, int(off) + lh))
         out.append(It(win, *C(x0, yc - lh / 2), ease_out(prog(tl, 0.05, 0.4))))
-        end_t = 0.25 + t_roll + 0.2
+        end_t = 0.15 + t_roll + 0.2
         if tl > end_t and dur > end_t + 0.9:
             k = ease_io(prog(tl, end_t, end_t + 0.6))
             sc = lerp(0.65, 1.0, k)
@@ -8581,7 +8648,6 @@ def fx_plan(rows, ann, seed=0):
     """Overlay list. Anchor = the spoken word; window = until the end of the sentence; conflicts are shared out in time (never dropped silently)."""
     rng = random.Random(seed)
     plan, style_hist, last, audit = [], [], {"year": None}, []
-    name_turn = 0
     known = set()
     for c in ann.values():
         for key, field in (("intro_person", "name"), ("relation", "names")):
@@ -8597,13 +8663,8 @@ def fx_plan(rows, ann, seed=0):
         kinds = {x[0] for x in specs}
         if "famous_person" in kinds:                       # that card writes the name itself
             specs = [x for x in specs if x[0] not in ("name_patti", "relation_names")]
-        elif kinds & {"name_patti", "relation_names"}:
-            name_turn += 1
-            if "name_patti" in kinds and "relation_names" in kinds:
-                drop = "name_patti" if name_turn % 2 == 0 else "relation_names"
-                specs = [x for x in specs if x[0] != drop]
-            elif "name_patti" in kinds and name_turn % 2 == 0:   # white text this time instead of the red strip
-                specs = [("relation_names", {"names": [x[1]["name"]]}, x[2], x[3]) if x[0] == "name_patti" else x for x in specs]
+        elif {"name_patti", "relation_names"} <= kinds:    # one name overlay per sentence; the picture decides its style later
+            specs = [x for x in specs if x[0] != "name_patti"]
         taken = set()
         # big pictures first (they decide which zones are taken), then the small ones
         specs.sort(key=lambda s: FX_PRIO.index(s[0]) if s[0] in FX_PRIO else 99)
@@ -8755,6 +8816,7 @@ def fx_make_assets(plan, imgdir):
     if not jobs:
         return 0
 
+    jobs.sort(key=lambda j: j[1] != "pic")
     queries = photo_queries([j[2] for j in jobs])
 
     def one(j):
@@ -8858,11 +8920,24 @@ def fx_prepare(scenes, topic, imgdir):
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
+    card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
-    for o in plan:
-        if o["kind"] in ("name_patti", "relation_names"):
-            nm = [str(o["p"].get("name") or "")] if o["kind"] == "name_patti" else [str(x) for x in o["p"].get("names") or []][:3]
-            o["p"]["pos"] = locate_names(pics.get(o["row"]), [x for x in nm if x.strip()])
+    for o in [x for x in plan if x["kind"] in ("name_patti", "relation_names")]:
+        nm = [str(o["p"].get("name") or "")] if o["kind"] == "name_patti" else [str(x) for x in o["p"].get("names") or []][:3]
+        nm = [x for x in nm if x.strip()]
+        img = pics.get(o["row"])
+        seen_at = [(n, p) for n, p in zip(nm, locate_names(img, nm)) if p]
+        if not seen_at:            # the person is not in this picture: better no name than a name on somebody else
+            plan.remove(o)
+            continue
+        said = dict(named_in(next((r["text"] for r in rows if r["id"] == o["row"]), "")))
+        if len(seen_at) == 1 and PEOPLE_COUNT.get(str(img)) == 1:
+            o["kind"], o["p"] = "name_patti", {"name": seen_at[0][0], "pos": [seen_at[0][1]]}
+        else:
+            o["kind"], o["p"] = "relation_names", {"names": [n for n, _ in seen_at], "pos": [p for _, p in seen_at]}
+            o["p"]["at"] = [next((v for k, v in said.items() if k.split()[:1] == n.split()[:1]), None) for n, _ in seen_at]
+        if any(q["kind"] in ("year_slider", "month_slider") and q["row"] == o["row"] for q in plan):
+            o["p"]["ymax"] = 0.6
     for o in [x for x in plan if x["kind"] == "talk_bubbles"]:
         for line in o["p"]["lines"]:
             line["pos"] = locate_speaker(pics.get(o["row"]), line.get("who", "")) if pics.get(o["row"]) else None
@@ -9004,28 +9079,76 @@ FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (comi
 FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "5")   # an overlay stays at least this long, so it can be read
 
 
+SERIOUS_RE = re.compile(r"(गायब|मौत|जान |पुलिस|हमला|धोखा|अपराध|गिरफ्तार|खतर|डर|चीख|झगड़|धमकी|आरोप|कोर्ट|सज़ा|सजा|राज़|शक)")
+
+
+def named_in(text):
+    """Story characters named in this sentence, in the order spoken: [(English name, share of the sentence where it is said)]."""
+    found = []
+    for c in (CAST.get("chars") or {}).values():
+        hi = str(c.get("name_hi") or "").split()
+        i = text.find(hi[0]) if hi else -1
+        if i >= 0:
+            found.append((i / max(1, len(text)), str(c.get("name") or "")))
+    return [(n, at) for at, n in sorted(found)]
+
+
 def add_spotlights(plan, rows, prompts):
-    """Every sentence whose picture shows ONE person gets that person highlighted, unless another technique needs the screen."""
-    together = {"year_slider", "month_slider", "place_corner", "question", "talk_bubbles"}
-    red = False
+    """The person who is named (or alone in the picture) gets a glowing outline; serious sentences get the red one."""
     for r in rows:
         img = r.get("img")
-        if not img or not PEOPLE_RE.search(prompts.get(str(img), "")):
+        if not img:
             continue
-        here = [o for o in plan if o["row"] == r["id"]]
-        kinds = {o["kind"] for o in here}
-        if kinds & {"name_patti", "relation_names"}:     # these outline the person already
-            continue
-        # no card is ever removed for the highlight; a card that fills the screen simply gets no outline drawn over it
-        if kinds - together - {"source"} or any("full" in (o.get("zones") or {"full"}) for o in here if o["kind"] == "source"):
+        names = named_in(r.get("text", ""))
+        if not names and not PEOPLE_RE.search(prompts.get(str(img), "")):
             continue
         mask = subject_mask(img)
-        if mask is None or not one_person(img, mask):
+        if mask is None:
             continue
-        plan.append({"kind": "spotlight", "p": {"red": red}, "assets": {}, "t0": r["t0"], "t1": r["t1"], "rt0": r["t0"], "rt1": r["t1"],
-                     "zones": {"person"}, "row": r["id"], "w": 0})
-        red = not red
+        here = [o for o in plan if o["row"] == r["id"]]
+        alone = one_person(img, mask)
+        if alone and any(o["kind"] in ("name_patti", "relation_names") for o in here):   # the name card outlines this person itself
+            continue
+        pos = None
+        if not alone:
+            pos = locate_names(img, [names[0][0]])[0] if names else None
+            if not pos:
+                continue
+        start, end = r["t0"], r["t1"]
+        full = [o for o in here if o["kind"] not in ("name_patti", "relation_names", "year_slider", "month_slider", "place_corner", "question", "talk_bubbles")
+                and (o["kind"] != "source" or "full" in (o.get("zones") or {"full"}))]
+        if full:        # nothing is removed: first the outlined person, then the card
+            if not names or end - start < 4.0:
+                continue
+            end = start + min(2.6, (end - start) / 2)
+            for o in full:
+                o["t0"], o["split"] = max(o["t0"], end), True
+        plan.append({"kind": "spotlight", "p": {"red": bool(SERIOUS_RE.search(r.get("text", ""))), "pos": pos}, "assets": {}, "t0": start, "t1": end,
+                     "rt0": start, "rt1": end, "zones": {"person"}, "row": r["id"], "w": 0})
     log(f"character highlights: {sum(o['kind'] == 'spotlight' for o in plan)}")
+
+
+def card_pictures(rows, plan):
+    """For every card that has a picture in it: a description of exactly what ITS sentence says (one Gemini call)."""
+    cards = [o for o in plan if o["kind"] in ("source", "person_fact")]
+    text = {r["id"]: r["text"] for r in rows}
+    ids = list(dict.fromkeys(o["row"] for o in cards))
+    if not (ids and GEMINI_KEY):
+        return
+    who = "\n".join(f"{c['name']}: {c['desc']}" for c in (CAST.get("chars") or {}).values())
+    got = {}
+    for a in range(0, len(ids), 30):
+        part = {i: text.get(i, "") for i in ids[a:a + 30]}
+        try:
+            out = gemini_json("For each Hindi story sentence write one photo description in English (max 35 words) showing exactly the thing, place or action the sentence talks about. "
+                              "When it names a character, show that character using this description:\n" + who + "\nSetting: " + str(STORY_CTX.get("text", ""))
+                              + "\nNo text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
+            got.update({k: clean_short(v, 300) for k, v in out.items() if k in part})
+        except Exception as e:  # noqa
+            log("card pictures could not be described:", str(e)[:80])
+    for o in cards:
+        if got.get(o["row"]):
+            o["assets_req"] = dict(o.get("assets_req") or {}, pic=got[o["row"]])
 
 
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
@@ -9066,8 +9189,8 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end - ol, "vis_end": end, "dur": max(1.5, end - t0 - ol + 0.3)})
         out.append(ov)
     for idx, o in enumerate(x for x in plan if x["kind"] == "spotlight"):
-        t0 = max(o["rt0"], brk if brk and o["rt0"] >= brk - 0.05 else 0.0)
-        end = min(o["rt1"], brk - 0.05 if brk and t0 < brk - 0.05 else total)
+        t0 = max(o["t0"], brk if brk and o["t0"] >= brk - 0.05 else 0.0)
+        end = min(o["t1"], brk - 0.05 if brk and t0 < brk - 0.05 else total)
         k = min(bisect.bisect_right(tb, t0 + 0.2), n - 1)
         ov = dict(o, t0=t0, k=k, img=imgs[k], pool=[], seed=idx + 3, glide=False, lock=threading.Lock(), fn=None, dead=end - t0 < 0.8)
         style, el, ol = fx_out_for(ov)
