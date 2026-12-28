@@ -110,7 +110,7 @@ VOICE_GAP = float(os.environ.get("VOICE_GAP") or "0.12")  # silence between two 
 MAX_PAUSE = float(os.environ.get("MAX_PAUSE") or "0.22")  # longest silence left between two sentences (seconds)
 # used only to estimate how many words a script needs: spoken Hindi words per minute at VOICE_SPEED = 1.0
 BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
-WPM = float(os.environ.get("WPM_ESTIMATE") or (BASE_WPM * VOICE_SPEED))
+WPM = float(os.environ.get("WPM_ESTIMATE") or "180")
 WPM_MIN, WPM_MAX = 90.0, 330.0
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.06")
 # the owner's equaliser (Lexis Audio Editor screenshot), (Hz, dB), pre-amplifier 0 dB: always applied to the voice
@@ -1630,7 +1630,7 @@ def fit_words(script, words, facts):
     """The length is settled HERE, in text, so that the voice has to be made only once."""
     for _ in range(3):
         have = word_count(script)
-        if abs(have - words) <= words * 0.07:
+        if abs(have - words) <= words * 0.05:
             break
         log(f"script has {have} words, needs ~{words}: adjusting the text")
         script = resize_script(script, words, facts)
@@ -2591,7 +2591,7 @@ def free_photo(query, out, size=(1920, 1080), person=False):
     q = norm_words(query)
     if not q:
         return ""
-    need = len(q) if person else min(2, len(q))
+    need = len(q) if person else max(1, len(q) - (len(q) > 2))
 
     def save(url, credit, page):
         data = requests.get(url, headers=WIKI_UA, timeout=60).content
@@ -4366,8 +4366,8 @@ def pipeline():
     if custom.strip().lower() in ("0", "off", "no", "none", "false"):
         custom = ""
     use_g = TTS_PROVIDER in ("auto", "gemini") and bool(GEMINI_KEY)
-    wpm_key = ("gemini" if use_g else "edge") + f"@{VOICE_SPEED:.2f}"  # the measured speed belongs to one voice AND one VOICE_SPEED
-    wpm = float(wpms.get(wpm_key, WPM))
+    wpm_key = ("gemini" if use_g else "edge") + f"@{VOICE_SPEED:.2f}-v2"  # the measured speed belongs to one voice AND one VOICE_SPEED
+    wpm = WPM   # fixed by the owner: a measured speed does not replace it
     if not (WPM_MIN <= wpm <= WPM_MAX):
         log(f"saved speaking speed {wpm:.0f} words/min is outside {WPM_MIN:.0f}-{WPM_MAX:.0f}: {WPM:.0f} is used")
         wpm = WPM
@@ -4481,7 +4481,7 @@ def pipeline():
     prov = "gemini" if VOICE_USED[0].startswith("gemini") else "edge"
     measured = round(word_count(script) / (total / 60), 1)
     if WPM_MIN <= measured <= WPM_MAX:  # only a normal full-length video teaches the speed
-        wpms[f"{prov}@{VOICE_SPEED:.2f}"] = measured
+        wpms[f"{prov}@{VOICE_SPEED:.2f}-v2"] = measured
     save_json(WPM_FILE, wpms)
 
     imgdir = WORK / "img"
@@ -4561,7 +4561,7 @@ def pipeline():
             note.append("⚠️ " + meta["warn"])
     fb_id = facebook_upload(final, meta)
 
-    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)} (chuni thi: {fmt_time(target)})\nTopic: {topic_en}\n"
+    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)} (chuni thi: {fmt_time(target)})\nWords: {word_count(script)} (chahiye the: {int(target / 60 * wpm)}), speed: {word_count(script) / max(total, 1) * 60:.0f} words/min\nTopic: {topic_en}\n"
             f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nGemini keys: {len(GEMINI_KEYS)} mili, istemal hui: {', '.join(map(str, sorted(_KEYS['used']))) or '-'}\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
@@ -4991,7 +4991,7 @@ def _flat_frame(canvas, x0, y0, ux, uy):
 import bisect
 
 FX_ON = os.environ.get("EDIT_FX", "1") != "0"
-FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "40")    # most extra pictures (for splits, collages, circles...) one video may make
+FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "60")    # most extra pictures (for splits, collages, circles...) one video may make
 FX_NET = os.environ.get("FX_NET", "1") != "0"                  # maps: real places / satellite tiles from the internet (falls back to a drawn map)
 OW, OH = int(round(W / 0.84)), int(round(H / 0.84))           # size of one picture panel on the screen (the screen shows 84% of it)
 OX, OY = (OW - W) // 2, (OH - H) // 2                          # where the visible 1280x720 window sits inside the panel
@@ -5782,9 +5782,71 @@ def draw_mark(kind, d, p, color=None, width=None):
 
 
 # ---------------------------------------------------------------- name_patti
+def prep_spotlight(ov):
+    """Yellow or red glowing outline around the person the sentence is about."""
+    mask = subject_mask(ov["img"])
+    items = []
+    if mask is not None and one_person(ov["img"], mask):
+        colour = (255, 40, 40) if ov["p"].get("red") else (255, 205, 40)
+        full = outline_glow(mask, colour, 4, 30, 210)
+        bb = full.getchannel("A").getbbox()
+        if bb:
+            items = [(full.crop(bb), bb[0], bb[1])]
+
+    def fn(tl, dur):
+        return [It(g, x, y, ease_out(prog(tl, 0.0, 0.45)), True) for g, x, y in items]
+    return fn
+
+
+def locate_names(img, names):
+    """Where each NAMED person is in the picture: [(x, y) of the face, or None]. All None unless the AI is sure who is who."""
+    none = [None] * len(names)
+    if not (GEMINI_KEY and img and names):
+        return none
+    who = []
+    for nm in names:
+        c = next((c for c in (CAST.get("chars") or {}).values() if str(c.get("name", "")).split()[:1] and str(c["name"]).split()[0].lower() == nm.split()[0].lower()), None)
+        who.append(f"{nm}: {c['desc'] if c else 'no description'}")
+    try:
+        im = Image.open(img).convert("RGB")
+        im.thumbnail((896, 896))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+        txt_, _ = gemini("Match these people of a story to the faces in this picture, using gender, age and clothes:\n" + "\n".join(who)
+                         + '\nIf you cannot tell for certain which face is which person, give null for them. Answer ONLY JSON {"p": [[x, y] or null, ...]} '
+                         "in the same order; x, y = face centre as fractions of width and height.", temperature=0.0, image=base64.b64encode(buf.getvalue()).decode())
+        out = parse_json(txt_)["p"]
+        pos = [(float(p[0]), float(p[1])) if p else None for p in out][:len(names)]
+        pos += [None] * (len(names) - len(pos))
+        found = [p for p in pos if p]
+        if any(abs(a[0] - b[0]) < 0.08 for i, a in enumerate(found) for b in found[i + 1:]):   # two names on one face
+            return none
+        return pos
+    except Exception as e:  # noqa
+        log("names could not be matched to faces:", str(e)[:80])
+        return none
+
+
+def neutral_names(names):
+    """Names as one caption in the lower middle: it points at nobody (used when it is not certain who is who)."""
+    spr = txt("  •  ".join(names), "heavy", 54, (240, 240, 240), shadow=(2, 3, 5, 0.8), max_w=int(0.8 * W))
+    fade = fade_sprite(OW, int(0.32 * OH), "b", 150, 1.0)
+
+    def fn(tl, dur):
+        out = [It(fade, 0, OH - fade.height, ease_out(prog(tl, 0.0, 0.5)))]
+        s_ = wipe_x(spr, ease_out(prog(tl, 0.35, 0.8)))
+        if s_ is not None:
+            out.append(It(s_, OX + W / 2 - spr.width / 2, OY + 0.82 * H, 1.0))
+        return out
+    return fn
+
+
 def prep_name_patti(ov):
     p = ov["p"]
     name = str(p.get("name") or "").upper()
+    pos = (p.get("pos") or [None])[0]
+    if "pos" in p and not pos:
+        return neutral_names([name])
     pat = patti(name, size=int(p.get("size") or 62), seed=ov["seed"])
     mask = subject_mask(ov["img"]) if p.get("cutout", True) else None
     glow = None
@@ -5805,6 +5867,9 @@ def prep_name_patti(ov):
         py = min(max(py, OY + 0.55 * H), OY + 0.88 * H)
     else:
         px, py = OX + 0.60 * W, OY + 0.79 * H
+    if pos:   # right under the face of exactly this person
+        px = min(max(pos[0] * OW - pat.width / 2, OX + 30), OX + W - pat.width - 30)
+        py = min(max(pos[1] * OH + 0.2 * H, OY + 0.55 * H), OY + 0.86 * H)
     if p.get("avoid_left"):   # a place name stands in the lower left corner at the same time
         px = max(px, OX + 0.50 * W)
     py -= float(p.get("lift") or 0)      # a year slider is at the bottom: the tag stands above it
@@ -5823,6 +5888,28 @@ def prep_name_patti(ov):
 # ---------------------------------------------------------------- relation_names (names next to the people)
 def prep_relation_names(ov):
     names = [str(n).upper() for n in (ov["p"].get("names") or [])][:3]
+    pos = ov["p"].get("pos")
+    if pos is not None:
+        if len(pos) != len(names) or not all(pos):
+            return neutral_names(names)
+        sprs = [txt(nm, "heavy", 54, (240, 240, 240), shadow=(2, 3, 5, 0.8)) for nm in names]
+        fade = fade_sprite(OW, int(0.32 * OH), "b", 120, 1.0)
+        placed = []
+        for i, (spr, (fx_, fy_)) in enumerate(zip(sprs, pos)):
+            x = min(max(fx_ * OW - spr.width / 2, OX + 24), OX + W - spr.width - 24)
+            y = min(max(fy_ * OH + 0.2 * H, OY + 0.55 * H), OY + 0.86 * H) - float(ov["p"].get("lift") or 0)
+            if any(abs(x - qx) < (spr.width + qw) / 2 and abs(y - qy) < spr.height for qx, qy, qw in placed):
+                y -= spr.height + 8
+            placed.append((x, y, spr.width))
+
+        def fn_pos(tl, dur):
+            out = [It(fade, 0, OH - fade.height, ease_out(prog(tl, 0.0, 0.5)))]
+            for i, (spr, (x, y, _w)) in enumerate(zip(sprs, placed)):
+                s_ = wipe_x(spr, ease_out(prog(tl, 0.35 + 0.45 * i, 0.8 + 0.45 * i)))
+                if s_ is not None:
+                    out.append(It(s_, x, y, 1.0, True))
+            return out
+        return fn_pos
     mask = subject_mask(ov["img"])
     cl = person_clusters(mask, len(names)) if mask is not None else []
     glow = None
@@ -5920,7 +6007,7 @@ def prep_year_slider(ov):
 
     def fn(tl, dur):
         a_in = ease_out(prog(tl, 0.0, 0.45))
-        t_end = max(1.2, min(dur - 0.9, 2.4))      # reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
+        t_end = max(0.8, min(dur - 0.9, 1.2))      # quick scroll; reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
         k = ease_io(prog(tl, 0.35, t_end))
         off = (1 - k) * 11 * ppy * direction   # the strip slides: later years come from the right when going forward
         sx = int(W / 2 - (W / 2) + off)
@@ -5994,26 +6081,42 @@ def bubble_sprite(text, tail_dx, tail_dy, size=30, max_w=250, seed=1):
     return cv, pad
 
 
+def locate_speaker(img, who):
+    """Where the head of the speaking man / woman is in this picture, as fractions (x, y). None when no such person is clearly there."""
+    female = who.lower() in ("woman", "girl", "female")
+    if who.lower() not in ("man", "boy", "male", "woman", "girl", "female") or not GEMINI_KEY:
+        return None
+    try:
+        im = Image.open(img).convert("RGB")
+        im.thumbnail((768, 768))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+        txt_, _ = gemini(f'Is there clearly a {"woman or girl" if female else "man or boy"} in this picture whose face is visible? Answer ONLY JSON '
+                         '{"found": true, "x": 0.4, "y": 0.3} with x, y = centre of that face as fractions of width and height.',
+                         temperature=0.0, image=base64.b64encode(buf.getvalue()).decode())
+        d = parse_json(txt_)
+        return (float(d["x"]), float(d["y"])) if d.get("found") else None
+    except Exception as e:  # noqa
+        log("speaker could not be located, no bubble:", str(e)[:80])
+        return None
+
+
 def prep_talk_bubbles(ov):
     lines = ov["p"].get("lines") or []
-    mask = subject_mask(ov["img"])
-    nsp = max(1, len({str(l.get("side") or "") for l in lines}))
-    cl = person_clusters(mask, max(1, min(3, len(lines) if len(lines) > 1 else 1))) if mask is not None else []
     built = []
     for i, l in enumerate(lines[:4]):
-        side = str(l.get("side") or "center")
-        if cl:
-            idx = {"left": 0, "center": len(cl) // 2, "right": len(cl) - 1}.get(side, 0)
-            c = cl[min(idx, len(cl) - 1)]
-            hx, hy = c["cx"] - OX, c["y0"] - OY + 0.1 * (c["y1"] - c["y0"])
-        else:
-            hx, hy = {"left": 0.30, "center": 0.5, "right": 0.72}.get(side, 0.5) * W, 0.34 * H
-        toward = -1 if side == "right" else 1
-        tdx, tdy = toward * 26, 52
-        spr, pad = bubble_sprite(str(l.get("text") or ""), tdx, tdy, seed=ov["seed"] + i)
-        bx = min(max(hx - spr.width / 2 - tdx * 0.2, 12), W - spr.width - 12)
-        by = max(8, hy - spr.height - 30)
-        built.append((spr, bx, by))
+        if not l.get("pos"):
+            continue
+        hx, hy = l["pos"][0] * OW - OX, l["pos"][1] * OH - OY      # the speaker's face
+        text = str(l.get("text") or "")
+        probe, pad = bubble_sprite(text, 0, 52, seed=ov["seed"] + i)
+        half = (probe.width - 2 * pad) / 2
+        cx = hx + half * 0.8 + 30 if hx < W / 2 else hx - half * 0.8 - 30
+        cx = min(max(cx, half + 12), W - half - 12)
+        by = max(8, hy - probe.height - 5)
+        tdx = max(-half - 45, min(half + 45, hx - cx))          # the tail points to the speaker
+        spr, pad = bubble_sprite(text, tdx, 52, seed=ov["seed"] + i)
+        built.append((spr, cx - spr.width / 2, by))
     n = max(1, len(built))
 
     def fn(tl, dur):
@@ -6261,7 +6364,7 @@ def prep_month_slider(ov):
     col = fx_blank(colw, lh * len(order))
     for i, v in enumerate(order):
         col.alpha_composite(dsp[v], ((colw - dsp[v].width) // 2, i * lh))
-    t_roll = max(0.5, min(0.5 * len(seq), (ov["dur"] - 1.5) * 0.8))
+    t_roll = max(0.35, min(0.15 * len(seq), 0.9))
     xr, yc = 0.84 * W, 0.58 * H
     gap = 12
     steps = len(order) - 1
@@ -6607,9 +6710,9 @@ def prep_source(ov):
         side_ = "l" if b["x"] + tb.w / 2 < W / 2 else "r"
         fs_ = fade_sprite(int(0.6 * OW), OH, side_, 190, 1.0)
         b["fades"] = [(fs_, 0 if side_ == "l" else OW - fs_.width, 0)]
-    photo = source_photo(str(p.get("url") or ""))
+    photo = ov["assets"].get("pic") or ov["img"]      # the picture of THIS sentence, not of the web page
     if photo:
-        cap = "PHOTO: WIKIMEDIA COMMONS"
+        cap = ("PHOTO: " + PHOTO_CREDIT.get(str(photo), "").split(" · ")[0]).upper() if PHOTO_CREDIT.get(str(photo)) else ""
         pol = polaroid(photo, int(0.24 * W), 0.03, rot=0, caption=cap, cap_role="pop_b", cap_size=13, ratio=0.66)
         boxes = [(b["x"], b["y"], b["x"] + tb.w, b["y"] + tb.h)] + [(x_, y_, x_ + s_.width, y_ + s_.height) for (s_, x_, y_) in b["static"]]
         for px_, py_ in ((W - pol.width - 30, 30), (30, 30)):
@@ -7269,9 +7372,8 @@ def fx_pool_images(ov, n):
 
 
 def alt_img(ov, i=0):
-    """An inset picture that is NOT the background picture (the background only when the video has no other one)."""
-    pool = [x for x in (ov.get("pool") or []) if str(x) != str(ov["img"])]
-    return pool[(ov["seed"] + i) % len(pool)] if pool else ov["img"]
+    """When a card has no picture of its own it shows the picture of this very sentence, never a random one."""
+    return ov["img"]
 
 
 def prep_enumerate(ov):
@@ -7975,7 +8077,7 @@ def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
 # THE PLANNER: which technique where.  Rule: when a situation of the list is in a sentence, its technique IS used there (strict).
 # =====================================================================================================================
 FX_PREP = {
-    "name_patti": prep_name_patti, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
+    "name_patti": prep_name_patti, "spotlight": prep_spotlight, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
     "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "tick_cross": prep_tick_cross,
     "new_old": prep_new_old, "split_ba": prep_split_ba, "split_compare": prep_split_compare, "past_green": prep_past_green,
     "month_slider": prep_month_slider, "source": prep_source, "diary_book": prep_diary_book, "famous_person": prep_famous_person,
@@ -8206,13 +8308,13 @@ FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly conta
 - "intro_person": {"name": "..."}   a NAMED person of the story is mentioned for the FIRST time in the video (names already introduced are listed below: do not repeat them).
 - "compare": {"items": [{"label": "short caption <=5 words", "prompt": "what the picture shows"}]}   2 or 3 things (institutions, people, places, groups, reports) are put side by side.
 - "past": {"prompt": "the past moment as a picture"}   the sentence tells about the person's EARLIER life / childhood / an earlier moment (a flashback).
-- "source": {"src": "passage id", "quote": "words copied EXACTLY, letter for letter, from that passage"}   the sentence states a fact that is written in one of the REAL PASSAGES (use the id of that passage; quote at most 30 words, the part that says that fact).
+- "source": {"prompt": "one photo showing exactly what THIS sentence talks about", "src": "passage id", "quote": "words copied EXACTLY, letter for letter, from that passage"}   the sentence states a fact that is written in one of the REAL PASSAGES (use the id of that passage; quote at most 30 words, the part that says that fact).
 - "travel": {"places": ["from", "to"], "kinds": ["village|city|district|state|country", ...], "km": null, "country": "India"}   somebody goes / is taken from one named place to another, or a distance between two places is told.
 - "relation": {"names": ["A", "B"]}   2 or more NAMED people and their relationship (husband, wife, mother, brother ...) is told. Order: as they would stand left to right.
 - "time": {"year": 1984, "month": null, "day": null, "year2": null, "month2": null, "backward": false}   a year, month or date is spoken (the narration writes numbers in Hindi words). "backward": true when the sentence jumps back to an earlier time than the story had reached.
 - "place": {"name": "Rampur", "admin": "UTTAR PRADESH"}   a country / state / district / city / village is NAMED as the place of the events (name in English letters, admin = the bigger areas).
 - "report": {"title": "...", "author": "...", "name": "...", "portrait": "an elderly professor ... (no real person)"}   an expert / researcher / institution published, wrote or presented a report, paper, study or book about the subject.
-- "dialogue": [{"side": "left|center|right", "text": "what is said, English, max 9 words"}]   people speak to each other (direct speech, or told as a conversation).
+- "dialogue": [{"who": "man|woman|boy|girl (gender of the SPEAKER)", "side": "left|center|right", "text": "what is said, English, max 9 words"}]   people speak to each other (direct speech, or told as a conversation).
 - "before_after": {"prompt": "the 'now' picture"}   what was BEFORE is set against what is NOW, or a sudden change happens.
 - "yes_no": {"items": [{"label": "...", "ok": false, "prompt": "picture of that thing"}]}   2 to 4 things are told as done / not done, allowed / not allowed, true / not true.
 - "report_person": {"title": "...", "author": "...", "portrait": true}   a report / record / file describes a SPECIFIC person's condition or case.
@@ -8350,7 +8452,7 @@ def fx_specs(row, a, last):
         out.append(("table_reports", {"title": str(d.get("title") or ""), "author": str(d.get("author") or ""), "name": str(d.get("name") or d.get("author") or "")},
                     {"portrait": d.get("portrait") or "portrait of an elderly professor with glasses, grey hair, tweed jacket, plain background"}, aw(d)))
     if a.get("dialogue"):
-        ls = [{"side": str(x.get("side") or "center"), "text": str(x.get("text") or "")} for x in _lst(a["dialogue"]) if isinstance(x, dict) and str(x.get("text") or "").strip()][:4]
+        ls = [{"who": str(x.get("who") or ""), "side": str(x.get("side") or "center"), "text": str(x.get("text") or "")} for x in _lst(a["dialogue"]) if isinstance(x, dict) and str(x.get("text") or "").strip()][:4]
         if ls:
             out.append(("talk_bubbles", {"lines": ls}, {}, w0))
     if a.get("before_after"):
@@ -8472,19 +8574,36 @@ def fx_source_spec(row, a, style_hist, taken_zones, rng):
     st = rng.choices(cands, weights=wts)[0]
     style_hist.append(st)
     p["style"] = st
-    return ("source", p, {}, int(_fnum(d.get("w"), 0) or 0))
+    return ("source", p, {"pic": str(d.get("prompt") or "")}, int(_fnum(d.get("w"), 0) or 0))
 
 
 def fx_plan(rows, ann, seed=0):
     """Overlay list. Anchor = the spoken word; window = until the end of the sentence; conflicts are shared out in time (never dropped silently)."""
     rng = random.Random(seed)
     plan, style_hist, last, audit = [], [], {"year": None}, []
+    name_turn = 0
+    known = set()
+    for c in ann.values():
+        for key, field in (("intro_person", "name"), ("relation", "names")):
+            v = c.get(key) if isinstance(c, dict) else None
+            if isinstance(v, dict):
+                known.update(str(x).split()[0] for x in _lst(v.get(field)) if str(x).strip())
     for row in rows:
         a = dict(ann.get(row["id"]) or {})
         for kf, v in backstop_flags(row["text"]).items():   # sure-fire detectors fill what the AI missed
             if not a.get(kf):
                 a[kf] = v
         specs = fx_specs(row, a, last)
+        kinds = {x[0] for x in specs}
+        if "famous_person" in kinds:                       # that card writes the name itself
+            specs = [x for x in specs if x[0] not in ("name_patti", "relation_names")]
+        elif kinds & {"name_patti", "relation_names"}:
+            name_turn += 1
+            if "name_patti" in kinds and "relation_names" in kinds:
+                drop = "name_patti" if name_turn % 2 == 0 else "relation_names"
+                specs = [x for x in specs if x[0] != drop]
+            elif "name_patti" in kinds and name_turn % 2 == 0:   # white text this time instead of the red strip
+                specs = [("relation_names", {"names": [x[1]["name"]]}, x[2], x[3]) if x[0] == "name_patti" else x for x in specs]
         taken = set()
         # big pictures first (they decide which zones are taken), then the small ones
         specs.sort(key=lambda s: FX_PRIO.index(s[0]) if s[0] in FX_PRIO else 99)
@@ -8616,7 +8735,7 @@ def photo_queries(prompts):
     """Picture descriptions -> short search words for a real photo (one Gemini call)."""
     prompts = list(dict.fromkeys(str(p) for p in prompts))
     try:
-        out = gemini_json("For each description give 1-3 plain English words to search a photo of the MAIN thing or place in it. Return ONLY JSON {\"q\": [...]} in the same order.\n"
+        out = gemini_json("For each description: if its main subject is a SPECIFIC NAMED place, monument, institution or object, give that full proper name (in English) to search its photo; otherwise give \"\". Return ONLY JSON {\"q\": [...]} in the same order.\n"
                           + json.dumps(prompts, ensure_ascii=False), 0.1)
         return {p: clean_short(q, 50) for p, q in zip(prompts, out["q"])}
     except Exception as e:  # noqa
@@ -8646,7 +8765,8 @@ def fx_make_assets(plan, imgdir):
         elif name == "portrait" or PEOPLE_RE.search(str(prompt)):
             found = ""   # a stranger's photo must not stand for a person of the story
         else:
-            found = free_photo(queries.get(str(prompt)) or query_from_prompt(str(prompt)), out)
+            named = queries.get(str(prompt))
+            found = free_photo(named, out) if named else ""
         if (found or fx_gen(prompt, out)) and out.exists():
             o["assets"][name] = str(out)
             return 1
@@ -8737,6 +8857,17 @@ def fx_prepare(scenes, topic, imgdir):
         n_fb = fx_fill_bare(rows, plan)
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
+    add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
+    pics = {r["id"]: r["img"] for r in rows}
+    for o in plan:
+        if o["kind"] in ("name_patti", "relation_names"):
+            nm = [str(o["p"].get("name") or "")] if o["kind"] == "name_patti" else [str(x) for x in o["p"].get("names") or []][:3]
+            o["p"]["pos"] = locate_names(pics.get(o["row"]), [x for x in nm if x.strip()])
+    for o in [x for x in plan if x["kind"] == "talk_bubbles"]:
+        for line in o["p"]["lines"]:
+            line["pos"] = locate_speaker(pics.get(o["row"]), line.get("who", "")) if pics.get(o["row"]) else None
+        if not any(line["pos"] for line in o["p"]["lines"]):
+            plan.remove(o)
     placed = {}
     for o in plan:
         placed.setdefault(o["row"], set()).add(o["kind"])
@@ -8873,6 +9004,30 @@ FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (comi
 FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "5")   # an overlay stays at least this long, so it can be read
 
 
+def add_spotlights(plan, rows, prompts):
+    """Every sentence whose picture shows ONE person gets that person highlighted, unless another technique needs the screen."""
+    together = {"year_slider", "month_slider", "place_corner", "question", "talk_bubbles"}
+    red = False
+    for r in rows:
+        img = r.get("img")
+        if not img or not PEOPLE_RE.search(prompts.get(str(img), "")):
+            continue
+        here = [o for o in plan if o["row"] == r["id"]]
+        kinds = {o["kind"] for o in here}
+        if kinds & {"name_patti", "relation_names"}:     # these outline the person already
+            continue
+        # no card is ever removed for the highlight; a card that fills the screen simply gets no outline drawn over it
+        if kinds - together - {"source"} or any("full" in (o.get("zones") or {"full"}) for o in here if o["kind"] == "source"):
+            continue
+        mask = subject_mask(img)
+        if mask is None or not one_person(img, mask):
+            continue
+        plan.append({"kind": "spotlight", "p": {"red": red}, "assets": {}, "t0": r["t0"], "t1": r["t1"], "rt0": r["t0"], "rt1": r["t1"],
+                     "zones": {"person"}, "row": r["id"], "w": 0})
+        red = not red
+    log(f"character highlights: {sum(o['kind'] == 'spotlight' for o in plan)}")
+
+
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     """Overlay timing: every overlay comes in WITH its sentence and stays for it (longer when nothing follows). The next one is never delayed:
     the earlier one simply goes out when the next one comes. A very short sentence keeps the earlier overlay."""
@@ -8880,7 +9035,7 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     brk = FX_STATE.get("break_at") or 0.0
     pool = list(dict.fromkeys(imgs))
     live = []
-    for o in sorted(plan, key=lambda x: x["t0"]):
+    for o in sorted((x for x in plan if x["kind"] != "spotlight"), key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
         t0 = o["t0"] if o.get("split") else max(0.0, rt0 - 0.15)
         if brk and rt0 >= brk - 0.05:
@@ -8902,7 +9057,7 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         k = min(bisect.bisect_right(tb, t0 + 0.2), n - 1)
         ov = dict(o)
         ov["t0"] = t0
-        ov.update({"k": k, "img": imgs[k], "pool": pool, "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": False,
+        ov.update({"k": k, "img": imgs[k], "pool": list(dict.fromkeys(imgs[max(0, k - 1):k + 2])), "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": False,
                    "lock": threading.Lock(), "fn": None, "dead": end - t0 < 0.8, "assets": o.get("assets") or {}})
         if ov["dead"]:
             ov["skipped"] = True
@@ -8910,6 +9065,16 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         ol = max(0.15, min(ol, 0.2 * max(0.6, end - t0)))
         ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end - ol, "vis_end": end, "dur": max(1.5, end - t0 - ol + 0.3)})
         out.append(ov)
+    for idx, o in enumerate(x for x in plan if x["kind"] == "spotlight"):
+        t0 = max(o["rt0"], brk if brk and o["rt0"] >= brk - 0.05 else 0.0)
+        end = min(o["rt1"], brk - 0.05 if brk and t0 < brk - 0.05 else total)
+        k = min(bisect.bisect_right(tb, t0 + 0.2), n - 1)
+        ov = dict(o, t0=t0, k=k, img=imgs[k], pool=[], seed=idx + 3, glide=False, lock=threading.Lock(), fn=None, dead=end - t0 < 0.8)
+        style, el, ol = fx_out_for(ov)
+        ol = max(0.15, min(ol, 0.2 * max(0.6, end - t0)))
+        ov.update({"out_style": style, "out_el": el, "out_len": ol, "out_t": end - ol, "vis_end": end, "dur": max(1.5, end - t0 - ol + 0.3)})
+        out.append(ov)
+    out.sort(key=lambda x: (x["kind"] != "spotlight", x["t0"]))   # the outline lies under the cards and texts
     return out
 
 
