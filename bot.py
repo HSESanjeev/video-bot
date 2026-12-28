@@ -3870,7 +3870,8 @@ def real_thumb_image(script, topic_en, imgdir, fallback):
 
 
 def tg_api(method, **kw):
-    return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/{method}", timeout=300, **kw)
+    # urllib3 uses the FIRST number while the file is being sent: a slow upload of a big video needs a long one
+    return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/{method}", timeout=(900, 900) if "files" in kw else 300, **kw)
 
 
 def notify(text):
@@ -3888,15 +3889,24 @@ def tg_send_file(path, kind, caption=""):
     if not (TG_TOKEN and TG_CHAT):
         return False
     method, field = {"video": ("sendVideo", "video"), "doc": ("sendDocument", "document"), "audio": ("sendAudio", "audio")}[kind]
-    with open(path, "rb") as f:
-        data = {"chat_id": TG_CHAT, "caption": caption[:900]}
-        if kind == "video":
-            data["supports_streaming"] = "true"
-        r = tg_api(method, data=data, files={field: f})
-    ok = r.ok and r.json().get("ok")
-    if not ok:
-        log("telegram file send failed:", r.text[:200])
-    return bool(ok)
+    data = {"chat_id": TG_CHAT, "caption": caption[:900]}
+    if kind == "video":
+        data["supports_streaming"] = "true"
+    for attempt in (1, 2, 3):   # a failed upload never stops the run: the files must still reach the Actions "Artifacts"
+        try:
+            with open(path, "rb") as f:
+                r = tg_api(method, data=data, files={field: f})
+            ok = r.ok and r.json().get("ok")
+            if not ok:
+                log("telegram file send failed:", r.text[:200])
+            return bool(ok)
+        except requests.ConnectionError as e:   # the upload broke off: try again
+            log(f"telegram upload attempt {attempt} failed:", type(e).__name__)
+            time.sleep(15 * attempt)
+        except Exception as e:  # noqa
+            log("telegram file send failed:", type(e).__name__)
+            break
+    return False
 
 
 def _srt_t(t):
