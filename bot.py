@@ -1913,14 +1913,19 @@ def apply_voice_eq(voice):
     voice = Path(voice)
     eq = voice.with_name("voice_eq_float.wav")
     curve = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ)
-    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,acompressor=threshold=-18dB:ratio=2:attack=10:release=150:makeup=1.5,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4",
+    chain = f"acompressor=threshold=-18dB:ratio=2:attack=10:release=150:makeup=1.5,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4"
+    if os.environ.get("VOICE_FX", "natural") != "eq":   # VOICE_FX=eq brings the old strong equaliser back
+        chain = ("highpass=f=70,firequalizer=gain_entry='entry(80,0);entry(160,2.5);entry(350,-2);entry(1000,0);entry(3000,1);entry(5000,-2);"
+                 "entry(7500,-4);entry(12000,-2);entry(16000,-3)',acompressor=threshold=-20dB:ratio=2:attack=15:release=200:makeup=1.3,"
+                 f"asoftclip=type=tanh:threshold=0.9,aecho=0.9:0.92:17|29:0.08|0.05,atrim=0:{ffprobe_dur(voice):.4f}")
+    run(["ffmpeg", "-y", "-i", voice, "-af", "aresample=44100,aformat=sample_fmts=fltp," + chain,
          "-c:a", "pcm_f32le", eq])
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(eq), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
     m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
     gain = (-16.0 - float(m.group(1))) if m else -12.0
     out = voice.with_name("voice_final.wav")
     run(["ffmpeg", "-y", "-i", eq, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false:attack=3:release=60", "-ar", "44100", "-c:a", "pcm_s16le", out])
-    log(f"voice EQ applied (10 bands), level gain {gain:+.1f} dB")
+    log(f"voice sound applied ({os.environ.get('VOICE_FX', 'natural')}), level gain {gain:+.1f} dB")
     return out
 
 
@@ -4134,7 +4139,8 @@ def cast_apply(sh, r):
     crowd = min(crowd, 12)
     if crowd:
         fr = fr if fr in ("medium", "wide") else "wide"      # a group needs room
-    parts = [f"{fr} shot, {act}"]
+    who = "" if crowd else clean_short(r.get("people"), 140)
+    parts = [f"{fr} shot, " + (f"Exactly these people: {who}; " if who else "") + act]
     if crowd:
         parts.append(f"a loose group of {crowd + len(ids)} clearly separate people in total standing side by side (not overlapping, most faces visible), the named characters among them, the others ordinary villagers of the same region")
     emo = clean_short(r.get("emotion_en"), 160)
@@ -4174,9 +4180,9 @@ CHARACTERS (use only these ids):
 {bible}
 LOCATIONS (use only these ids):
 {places}
-For each sentence return: "chars": ids of the main characters visible (0-3; [] for an empty place, an object or a detail), "crowd": how many ADDITIONAL unnamed people are in the picture (0 normally; 5 to 11 when the sentence is about villagers, a family, witnesses, a crowd, a gathering, "everyone"), "loc": a location id or "", "action_en": what is visible, one English sentence (max 30 words: pose, action, objects; never repeat the characters' looks, they are added automatically), "emotion_en": read the SITUATION of the sentence (and its neighbours) and give the feeling each person would have, even when no feeling word is spoken, shown as face + body (e.g. "furious: deep frown, clenched teeth, shouting open mouth, pointing hand, leaning forward" / "terrified: wide eyes, pale, backing away" / "grieving: crying, hands on the face"); "" only when no person is in the picture, "framing": one of {', '.join(CAST_FRAMING)}.
+For each sentence return: "chars": ids of the main characters visible (0-3; [] for an empty place, an object or a detail), "crowd": how many ADDITIONAL unnamed people are in the picture (0 normally; 5 to 11 when the sentence is about villagers, a family, witnesses, a crowd, a gathering, "everyone"), "loc": a location id or "", "action_en": what is visible, one English sentence (max 30 words: pose, action, objects; never repeat the characters' looks, they are added automatically), "people": every human in the picture with gender and age, e.g. "one adult woman and one small boy" ("" when nobody). Always state every person with gender and age in words (मां = an adult woman, पिता = an adult man, बेटा = a boy or son of the fitting age, बेटी = a girl or daughter, पत्नी = woman, पति = man), also people who have no name. "emotion_en": read the SITUATION of the sentence (and its neighbours) and give the feeling each person would have, even when no feeling word is spoken, shown as face + body (e.g. "furious: deep frown, clenched teeth, shouting open mouth, pointing hand, leaning forward" / "terrified: wide eyes, pale, backing away" / "grieving: crying, hands on the face"); "" only when no person is in the picture, "framing": one of {', '.join(CAST_FRAMING)}.
 Vary the framing from sentence to sentence. Show only what the sentence says, never invent events. When the situation involves more than one person, show all of them and how they react to each other. Choose only simple natural poses (standing, sitting, walking, turning, one hand to the face): no twisted bodies, no overlapping or interlocked limbs, no complicated hand actions.
-Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"crowd":0,"loc":"","action_en":"","emotion_en":"","framing":"medium"}}]}}
+Return ONLY JSON: {{"shots":[{{"id":"S0.1","chars":[],"crowd":0,"loc":"","action_en":"","people":"","emotion_en":"","framing":"medium"}}]}}
 {listing}"""
         try:
             out = gemini_json(prompt, 0.3)
@@ -4242,6 +4248,18 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
 
 
 def gen_image_cast(prompt, out, refs=(), suffix=None):
+    """One attempt, no checking call: the people are stated clearly at the start of the prompt."""
+    m = re.search(r"Exactly these people: ([^;.]+)", prompt)
+    if m:
+        who = m.group(1)
+        prompt = f"Exactly these people and nobody else: {who}. " + prompt
+        # one reference face with two different kinds of people tends to make both look like the reference
+        if len(refs) < 2 and re.search(r"\b(and|two|three)\b|,", who, re.I):
+            refs = ()
+    return _gen_image_cast(prompt, out, refs, suffix)
+
+
+def _gen_image_cast(prompt, out, refs=(), suffix=None):
     """AI only (never a stock photo of a stranger): Gemini with reference portraits -> Cloudflare Flux -> local SD-Turbo."""
     size = (1920, 1080)
     full = f"{prompt}, {suffix or CAST_SUFFIX}"
@@ -5112,7 +5130,7 @@ class It:
 
 def with_credit(fn, paths):
     """Writes the source of the pictures an overlay shows in a small tag at the top left."""
-    names = list(dict.fromkeys(PHOTO_CREDIT[p] for p in paths if p in PHOTO_CREDIT))
+    names = list(dict.fromkeys(PHOTO_CREDIT[p] for p in paths if p in PHOTO_CREDIT and PHOTO_CREDIT[p] != AI_CREDIT))
     if not names:
         return fn
     t = txt("PHOTO SOURCE: " + "  |  ".join(names[:3]), "pop_m", 14, (255, 255, 255), max_w=int(0.6 * W))
@@ -6388,25 +6406,26 @@ def splash_field(seed, w=OW, h=OH, cx=0.86, cy=0.5):
 
 
 def prep_past_green(ov):
-    past = fx_load(ov["assets"].get("past") or alt_img(ov), OW, OH)
+    src = ov["assets"].get("past")
+    if not src:                      # never the same picture as the one behind it
+        return lambda tl, dur: []
+    w, h = int(0.40 * W), int(0.62 * H)
+    past = ImageOps.fit(Image.open(src).convert("RGB"), (w, h), Image.LANCZOS)
     np = _np()
-    fld = splash_field(ov["seed"])
-    HALF = np.clip((np.mgrid[0:OH, 0:OW][1].astype(np.float32) / OW - 0.47) / 0.04, 0, 1)   # nothing left of the middle
+    fld = np.asarray(Image.fromarray((np.clip(splash_field(ov["seed"]), 0, 1) * 255).astype(np.uint8)).resize((w, h)), np.float32) / 255.0
     gray = np.asarray(ImageOps.grayscale(past), np.float32) / 255.0
     dark, light = np.array([3, 26, 22], np.float32), np.array([40, 185, 150], np.float32)
     duo = dark[None, None, :] + (light - dark)[None, None, :] * np.clip(gray * 1.25, 0, 1)[..., None]
-    edge = np.clip(1 - np.abs(fld - 0.62) / 0.6, 0, 1)[..., None]
-    duo = duo * (0.7 + 0.55 * edge)
     tinted = Image.fromarray(np.clip(duo, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ripple = 0.05 * np.sin(xx / 23 + yy / 41 + ov["seed"]) + 0.04 * np.sin(yy / 13 - xx / 57) + 0.03 * np.sin((xx + yy) / 7)
+    rad = (((xx - w / 2) / (w / 2)) ** 4 + ((yy - h / 2) / (h / 2)) ** 4) ** 0.25 * 1.1 + ripple + (fld - fld.mean()) * 0.08   # ragged edge on all four sides
 
     def fn(tl, dur):
-        p = ease_out(prog(tl, 0.0, 1.1)) * 1.05
-        a = np.clip((p - fld) / 0.07, 0, 1)
-        a = a * (fld < 0.95) * HALF
-        m = Image.fromarray((a * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(1.2))
-        s = tinted.copy()
-        s.putalpha(m)
-        return [It(s, 0, 0, 1.0)]
+        a = np.clip((ease_out(prog(tl, 0.0, 0.9)) * 1.2 - rad) / 0.07, 0, 1)
+        s_ = tinted.copy()
+        s_.putalpha(Image.fromarray((a * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(1.2)))
+        return [It(s_, OX + int(0.035 * W), OY + int(0.17 * H), 1.0, True)]      # glued to the picture
     return fn
 
 
@@ -6779,7 +6798,7 @@ def prep_source(ov):
         b["fades"] = [(fs_, 0 if side_ == "l" else OW - fs_.width, 0)]
     photo = ov["assets"].get("pic") or ov["img"]      # the picture of THIS sentence, not of the web page
     if photo:
-        cap = ("PHOTO: " + PHOTO_CREDIT.get(str(photo), "").split(" · ")[0]).upper() if PHOTO_CREDIT.get(str(photo)) else ""
+        cap = ("PHOTO: " + PHOTO_CREDIT.get(str(photo), "").split(" · ")[0]).upper() if PHOTO_CREDIT.get(str(photo), AI_CREDIT) != AI_CREDIT else ""
         pol = polaroid(photo, int(0.24 * W), 0.03, rot=0, caption=cap, cap_role="pop_b", cap_size=13, ratio=0.66)
         boxes = [(b["x"], b["y"], b["x"] + tb.w, b["y"] + tb.h)] + [(x_, y_, x_ + s_.width, y_ + s_.height) for (s_, x_, y_) in b["static"]]
         for px_, py_ in ((W - pol.width - 30, 30), (30, 30)):
@@ -7452,9 +7471,10 @@ def prep_enumerate(ov):
     pols = [polaroid(ims[i], 660, 0.035, rot=(-3, 3, -2, 2)[i % 4], caption=None, ratio=0.78) for i in range(n)]
     cards = []
     for i, it in enumerate(items):
+        credit = PHOTO_CREDIT.get(str(ims[i]), "")
         paras = [{"t": str(it.get("label") or ""), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center"},
-                 {"t": "PHOTO SOURCE:", "role": "pop_b", "size": 13, "fill": (20, 20, 20), "align": "center", "gap": 8},
-                 {"t": PHOTO_CREDIT.get(str(ims[i]), "not recorded"), "role": "pop_m", "size": 14, "fill": (20, 20, 20), "align": "center"},
+                 *([{"t": "PHOTO SOURCE:", "role": "pop_b", "size": 13, "fill": (20, 20, 20), "align": "center", "gap": 8},
+                    {"t": credit, "role": "pop_m", "size": 14, "fill": (20, 20, 20), "align": "center"}] if credit and credit != AI_CREDIT else []),
                  {"t": str(ov["p"].get("body") or ""), "role": "pop_m", "size": 15, "fill": (30, 30, 30), "align": "center", "mark": True, "gap": 4}]
         tb = TB(paras, 300, "center")
         c, pad = paper_sprite(tb.w + 28, tb.h + 28, ov["seed"] + i, amp=4)
@@ -8156,7 +8176,7 @@ FX_PREP = {
 FX_ZONES = {
     "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
     "talk_bubbles": {"top"}, "question": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
-    "past_green": {"right"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
+    "past_green": {"left"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
     "table_reports": {"full"}, "char_reports": {"full"}, "map_travel": {"full"}, "multi_map": {"full"}, "enumerate": {"full"}, "many_images": {"full"},
     "crowd_images": {"full"}, "person_fact": {"full"}, "connection": {"full"}, "attributes": {"full"}, "right_wrong": {"full"}, "gather": {"full"}, "research_center": {"full"},
 }
@@ -8816,7 +8836,7 @@ def fx_make_assets(plan, imgdir):
     if not jobs:
         return 0
 
-    jobs.sort(key=lambda j: j[1] != "pic")
+    jobs.sort(key=lambda j: j[1] not in ("pic", "past"))
     queries = photo_queries([j[2] for j in jobs])
 
     def one(j):
@@ -9130,25 +9150,26 @@ def add_spotlights(plan, rows, prompts):
 
 def card_pictures(rows, plan):
     """For every card that has a picture in it: a description of exactly what ITS sentence says (one Gemini call)."""
-    cards = [o for o in plan if o["kind"] in ("source", "person_fact")]
+    cards = [o for o in plan if o["kind"] in ("source", "person_fact", "past_green")]
     text = {r["id"]: r["text"] for r in rows}
     ids = list(dict.fromkeys(o["row"] for o in cards))
+    past = {o["row"] for o in cards if o["kind"] == "past_green"}
     if not (ids and GEMINI_KEY):
         return
     who = "\n".join(f"{c['name']}: {c['desc']}" for c in (CAST.get("chars") or {}).values())
     got = {}
     for a in range(0, len(ids), 30):
-        part = {i: text.get(i, "") for i in ids[a:a + 30]}
+        part = {i: text.get(i, "") + (" [show the EARLIER moment this sentence recalls]" if i in past else "") for i in ids[a:a + 30]}
         try:
             out = gemini_json("For each Hindi story sentence write one photo description in English (max 35 words) showing exactly the thing, place or action the sentence talks about. "
                               "When it names a character, show that character using this description:\n" + who + "\nSetting: " + str(STORY_CTX.get("text", ""))
-                              + "\nNo text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
+                              + "\nIf people are visible, begin with \"Exactly these people: <each with gender and age>;\". Always state every person with gender and age in words (मां = an adult woman, पिता = an adult man, बेटा = a boy or son of the fitting age, बेटी = a girl or daughter, पत्नी = woman, पति = man), also people who have no name. No text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
             got.update({k: clean_short(v, 300) for k, v in out.items() if k in part})
         except Exception as e:  # noqa
             log("card pictures could not be described:", str(e)[:80])
     for o in cards:
         if got.get(o["row"]):
-            o["assets_req"] = dict(o.get("assets_req") or {}, pic=got[o["row"]])
+            o["assets_req"] = dict(o.get("assets_req") or {}, **{("past" if o["kind"] == "past_green" else "pic"): got[o["row"]]})
 
 
 def fx_setup(plan, segs, tb, h, imgs, pos, seed):
@@ -9158,8 +9179,13 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     brk = FX_STATE.get("break_at") or 0.0
     pool = list(dict.fromkeys(imgs))
     live = []
+    last_question = -99.0
     for o in sorted((x for x in plan if x["kind"] != "spotlight"), key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
+        if o["kind"] == "question":
+            if rt0 - last_question < 6.0:
+                continue
+            last_question = max(rt1, rt0 + FX_HOLD_SEC)
         t0 = o["t0"] if o.get("split") else max(0.0, rt0 - 0.15)
         if brk and rt0 >= brk - 0.05:
             t0 = max(t0, brk)
