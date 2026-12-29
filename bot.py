@@ -5129,17 +5129,8 @@ class It:
 
 
 def with_credit(fn, paths):
-    """Writes the source of the pictures an overlay shows in a small tag at the top left."""
-    names = list(dict.fromkeys(PHOTO_CREDIT[p] for p in paths if p in PHOTO_CREDIT and PHOTO_CREDIT[p] != AI_CREDIT))
-    if not names:
-        return fn
-    t = txt("PHOTO SOURCE: " + "  |  ".join(names[:3]), "pop_m", 14, (255, 255, 255), max_w=int(0.6 * W))
-    tag = Image.new("RGBA", (t.width + 12, t.height + 6), (0, 0, 0, 170))
-    tag.alpha_composite(t, (6, 3))
-
-    def wrapped(tl, dur):
-        return list(fn(tl, dur)) + [It(tag, OX + 14, OY + 12, ease_out(prog(tl, 0.2, 0.6)))]
-    return wrapped
+    """Picture credits are listed in the video description, not on the screen."""
+    return fn
 
 
 def fx_blank(w, h):
@@ -6348,7 +6339,7 @@ def prep_split_ba(ov):
 def prep_split_compare(ov):
     its = (ov["p"].get("items") or [])[:3]
     n = max(2, len(its))
-    ims = [fx_load(ov["assets"].get(f"i{i}") or ov["img"], OW, OH) for i in range(n)]
+    ims = [fx_load(ov["assets"].get(f"i{i}") or alt_img(ov, i), OW, OH) for i in range(n)]
     pats = [patti(str((its[i].get("label") if i < len(its) else "") or "").strip() or " ", size=22, role="pop_b", pad_x=18, pad_y=7, seed=ov["seed"] + i, grunge=False, max_w=int(W / n * 0.62)) for i in range(n)]
     cuts = [OX + W * (i / n) for i in range(n + 1)]
     sl = 0.07 * W
@@ -6796,9 +6787,9 @@ def prep_source(ov):
         side_ = "l" if b["x"] + tb.w / 2 < W / 2 else "r"
         fs_ = fade_sprite(int(0.6 * OW), OH, side_, 190, 1.0)
         b["fades"] = [(fs_, 0 if side_ == "l" else OW - fs_.width, 0)]
-    photo = ov["assets"].get("pic") or ov["img"]      # the picture of THIS sentence, not of the web page
+    photo = ov["assets"].get("pic")      # only when seeing it is needed to understand the sentence
     if photo:
-        cap = ("PHOTO: " + PHOTO_CREDIT.get(str(photo), "").split(" · ")[0]).upper() if PHOTO_CREDIT.get(str(photo), AI_CREDIT) != AI_CREDIT else ""
+        cap = ""
         pol = polaroid(photo, int(0.24 * W), 0.03, rot=0, caption=cap, cap_role="pop_b", cap_size=13, ratio=0.66)
         boxes = [(b["x"], b["y"], b["x"] + tb.w, b["y"] + tb.h)] + [(x_, y_, x_ + s_.width, y_ + s_.height) for (s_, x_, y_) in b["static"]]
         for px_, py_ in ((W - pol.width - 30, 30), (30, 30)):
@@ -7040,10 +7031,28 @@ def prep_diary_book(ov):
 
 
 # ---------------------------------------------------------------- famous / notable person: portrait + small card
+def half_portrait(path):
+    """Head and chest of the one (largest) person."""
+    im = Image.open(path).convert("RGB")
+    try:
+        import cv2
+        gray = _np().asarray(ImageOps.grayscale(im))
+        faces = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml").detectMultiScale(gray, 1.1, 5, minSize=(60, 60))
+        if len(faces):
+            x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+            cw, ch = w * 2.4, w * 3.1
+            left, top = max(0, x + w / 2 - cw / 2), max(0, y - 0.6 * h)
+            return im.crop((int(left), int(top), int(min(im.width, left + cw)), int(min(im.height, top + ch))))
+    except Exception as e:  # noqa
+        log("face could not be found, middle of the picture is used:", type(e).__name__)
+    cw = min(im.width, int(im.height * 0.75 * 0.8))
+    return im.crop(((im.width - cw) // 2, 0, (im.width + cw) // 2, int(im.height * 0.75)))
+
+
 def prep_famous_person(ov):
     p = ov["p"]
-    port = ov["assets"].get("portrait") or alt_img(ov)
-    ph = polaroid(port, 150, 0.04, rot=-4, bw=False, ratio=1.15)
+    port = half_portrait(alt_img(ov))
+    ph = polaroid(port, 300, 0.035, rot=-4, bw=False, ratio=1.28)
     paras = [{"t": f"SOURCE: {str(p.get('label') or '').upper()}", "role": "pop_b", "size": 11, "fill": (25, 25, 25)},
              {"t": p.get("title") or p.get("name") or "", "role": "pop_b", "size": 16, "fill": (25, 25, 25), "gap": 2, "mark": False},
              {"t": p.get("body") or "", "role": "pop_m", "size": 12, "fill": (35, 35, 35), "mark": True, "gap": 3}]
@@ -7303,6 +7312,7 @@ def prep_map(ov, multi=False):
     for i, nm in enumerate(names):
         g = geo_lookup((nm + (", " + country if country else "")), want_poly=(multi or p.get("kinds", [""] * 9)[i] in ("district", "state", "area", "country", "")))
         geos.append(g)
+    real_places = all(geos)
     if not all(geos):
         fb = fallback_geo(names, ov["seed"])
         geos = [g or fb[i] for i, g in enumerate(geos)]
@@ -7350,7 +7360,8 @@ def prep_map(ov, multi=False):
         arrow_pts = draw_arrow_plane(pw, ph, pins[0], pins[1], 14)
         AW = int(24 * U)
         km = p.get("km")
-        km_txt = f"{int(round(float(km)))} km away" if km else f"{int(round(haversine(points[0], points[1])))} km away"
+        km_txt = f"{int(round(float(km)))} km away" if km else (f"{int(round(haversine(points[0], points[1])))} km away" if real_places else "")   # never a made-up distance
+    back_pts = draw_arrow_plane(pw, ph, pins[1], pins[0], 14) if arrow_pts is not None and p.get("return") else None
     tag_pts = []
     for i, pt in enumerate(points):
         if not multi or not any(pt["name"] == a["name"] for a in areas):
@@ -7405,6 +7416,8 @@ def prep_map(ov, multi=False):
         if arrow_pts is not None:
             sp = [(x_ - bx0, y_ - by0) for x_, y_ in arrow_pts]
             acomp(layer, render_arrow(sp, layer.size, ease_out(prog(tl, 0.8, 1.9)), AW), 0, 0)
+            if back_pts is not None:
+                acomp(layer, render_arrow([(x_ - bx0, y_ - by0) for x_, y_ in back_pts], layer.size, ease_out(prog(tl, 2.0, 3.1)), AW), 0, 0) if tl > 2.0 else None
             if km_spr is not None and tl > 1.5:
                 mx, my = sp[len(sp) // 2]
                 s = fx_alpha(km_spr, ease_out(prog(tl, 1.5, 1.9)))
@@ -7447,19 +7460,20 @@ def prep_multi_map(ov):
 # COLLAGES AND GRAPHICS
 # =====================================================================================================================
 def fx_pool_images(ov, n):
-    """n pictures for a collage: the extra ones the planner made, then the other pictures of the video."""
-    got = [v for k, v in sorted(ov["assets"].items()) if k.startswith("i") and v and Path(v).exists()]
-    pool = [x for x in (ov.get("pool") or []) if x != ov["img"]]
-    r = random.Random(ov["seed"])
-    r.shuffle(pool)
-    while len(got) < n and (pool or got):
-        got.append(pool.pop() if pool else r.choice(got))
-    return got[:n]
+    """n pictures for a collage, from the overlay's own pictures only."""
+    return [alt_img(ov, i) for i in range(n)]
+
+
+def own_pictures(ov):
+    return [v for k, v in sorted(ov["assets"].items()) if v and Path(v).exists() and str(v) != str(ov.get("img"))]
 
 
 def alt_img(ov, i=0):
-    """When a card has no picture of its own it shows the picture of this very sentence, never a random one."""
-    return ov["img"]
+    """Only a picture made for this overlay; never a picture that is sliding behind it."""
+    own = own_pictures(ov)
+    if not own:
+        raise LookupError("no own picture for this overlay")
+    return own[i % len(own)]
 
 
 def prep_enumerate(ov):
@@ -7473,8 +7487,7 @@ def prep_enumerate(ov):
     for i, it in enumerate(items):
         credit = PHOTO_CREDIT.get(str(ims[i]), "")
         paras = [{"t": str(it.get("label") or ""), "role": "pop_b", "size": 19, "fill": (20, 20, 20), "align": "center"},
-                 *([{"t": "PHOTO SOURCE:", "role": "pop_b", "size": 13, "fill": (20, 20, 20), "align": "center", "gap": 8},
-                    {"t": credit, "role": "pop_m", "size": 14, "fill": (20, 20, 20), "align": "center"}] if credit and credit != AI_CREDIT else []),
+
                  {"t": str(ov["p"].get("body") or ""), "role": "pop_m", "size": 15, "fill": (30, 30, 30), "align": "center", "mark": True, "gap": 4}]
         tb = TB(paras, 300, "center")
         c, pad = paper_sprite(tb.w + 28, tb.h + 28, ov["seed"] + i, amp=4)
@@ -7622,7 +7635,7 @@ def prep_connection(ov):
     """People or things joined by glowing lines (family tree): round pictures on a dark board with names and relation badges."""
     ppl = (ov["p"].get("people") or [])[:4]
     n = max(2, len(ppl))
-    ims = [ov["assets"].get(f"i{i}") or (fx_pool_images(ov, n)[i] if i < len(fx_pool_images(ov, n)) else ov["img"]) for i in range(n)]
+    ims = [ov["assets"].get(f"i{i}") or alt_img(ov, i) for i in range(n)]
     np = _np()
     pan = fx_panel(ov)
     dark = Image.fromarray((np.asarray(pan, np.float32) * 0.22 * np.array([0.7, 0.9, 1.1], np.float32)).clip(0, 255).astype(np.uint8), "RGB").convert("RGBA")
@@ -8396,7 +8409,7 @@ FX_CATALOG = """SITUATIONS (fill a key ONLY if the sentence itself clearly conta
 - "compare": {"items": [{"label": "short caption <=5 words", "prompt": "what the picture shows"}]}   2 or 3 things (institutions, people, places, groups, reports) are put side by side.
 - "past": {"prompt": "the past moment as a picture"}   the sentence tells about the person's EARLIER life / childhood / an earlier moment (a flashback).
 - "source": {"prompt": "one photo showing exactly what THIS sentence talks about", "src": "passage id", "quote": "words copied EXACTLY, letter for letter, from that passage"}   the sentence states a fact that is written in one of the REAL PASSAGES (use the id of that passage; quote at most 30 words, the part that says that fact).
-- "travel": {"places": ["from", "to"], "kinds": ["village|city|district|state|country", ...], "km": null, "country": "India"}   somebody goes / is taken from one named place to another, or a distance between two places is told.
+- "travel": {"places": ["from", "to"], "kinds": ["village|city|district|state|country", ...], "km": null, "country": "India"}   ONLY when the sentence says a journey HAPPENS from one named place to a DIFFERENT named place (went, reached, was taken, came back), or a distance is told. NOT for someone getting ready, boarding or sitting in a bus / train, planning or wishing to go, living somewhere, or a place that is only named. Add "return": true when the same sentence also tells the coming back, or when this sentence IS the journey back.
 - "relation": {"names": ["A", "B"]}   2 or more NAMED people and their relationship (husband, wife, mother, brother ...) is told. Order: as they would stand left to right.
 - "time": {"year": 1984, "month": null, "day": null, "year2": null, "month2": null, "backward": false}   a year, month or date is spoken (the narration writes numbers in Hindi words). "backward": true when the sentence jumps back to an earlier time than the story had reached.
 - "place": {"name": "Rampur", "admin": "UTTAR PRADESH"}   a country / state / district / city / village is NAMED as the place of the events (name in English letters, admin = the bigger areas).
@@ -8516,7 +8529,7 @@ def fx_specs(row, a, last):
         d = a["travel"]
         pl = [str(x) for x in _lst(d.get("places")) if str(x).strip()][:4]
         if len(pl) >= 2:
-            out.append(("map_travel", {"places": pl[:2], "kinds": [str(x) for x in _lst(d.get("kinds"))][:2] + [""] * 2, "km": _fnum(d.get("km")), "country": d.get("country") or ""}, {}, aw(d)))
+            out.append(("map_travel", {"places": pl[:2], "kinds": [str(x) for x in _lst(d.get("kinds"))][:2] + [""] * 2, "km": _fnum(d.get("km")), "country": d.get("country") or "", "return": bool(d.get("return"))}, {}, aw(d)))
     if a.get("relation"):
         nm = [str(x) for x in _lst((a["relation"] or {}).get("names")) if str(x).strip()][:3]
         if len(nm) >= 2:
@@ -8844,6 +8857,8 @@ def fx_make_assets(plan, imgdir):
         who = str(o["p"].get("name") or "") if name == "portrait" else ""
         if len(who.split()) >= 2:
             found = free_photo(who, out, person=True)
+            if not found and o["kind"] == "famous_person":
+                return 0      # an invented face must not stand for a real person
         elif name == "portrait" or PEOPLE_RE.search(str(prompt)):
             found = ""   # a stranger's photo must not stand for a person of the story
         else:
@@ -8939,6 +8954,8 @@ def fx_prepare(scenes, topic, imgdir):
         n_fb = fx_fill_bare(rows, plan)
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
+    check_journeys(rows, plan)
+    place_questions(rows, plan)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
@@ -9148,6 +9165,55 @@ def add_spotlights(plan, rows, prompts):
     log(f"character highlights: {sum(o['kind'] == 'spotlight' for o in plan)}")
 
 
+def place_questions(rows, plan):
+    """A sentence that asks something gets the question mark, at least 6 s after the previous one began. Other cards are kept."""
+    plan[:] = [o for o in plan if o["kind"] != "question"]
+    last = -99.0
+    for r in rows:
+        if not r.get("text", "").strip().endswith("?") or r["t0"] - last < 6.0:
+            continue
+        here = [o for o in plan if o["row"] == r["id"] and o["kind"] not in ("spotlight", "year_slider", "place_corner", "month_slider")]
+        end = r["t1"]
+        if here:
+            if r["t1"] - r["t0"] >= 3.5:       # first the question mark, then the card
+                end = r["t0"] + min(1.8, (r["t1"] - r["t0"]) / 2)
+                for o in here:
+                    o["t0"], o["split"] = max(o["t0"], end), True
+            elif all(o["kind"] == "source" for o in here):
+                for o in here:
+                    plan.remove(o)
+            else:
+                continue
+        plan.append({"kind": "question", "p": {}, "assets": {}, "t0": r["t0"], "t1": end, "rt0": r["t0"], "rt1": end, "zones": {"center"}, "row": r["id"], "w": 0})
+        last = r["t0"]
+    plan.sort(key=lambda o: o["t0"])
+
+
+MOVED_RE = re.compile(r"(गया|गई|गए|गयी|गये|पहुँच|पहुंच|लौट|वापस|वापिस|आया|आई|आए|आयी|आये|भेज|ले जा|भाग|निकल पड़)")
+NOT_YET_RE = re.compile(r"(के लिए (बस|ट्रेन|गाड़ी)|जाने के लिए|बैठा|बैठी|बैठे|सोच|चाहता|चाहती|तैयारी|प्लान)")
+BACK_RE = re.compile(r"(लौट|वापस|वापिस|चला आया|चली आई)")
+
+
+def check_journeys(rows, plan):
+    """Keeps a map only where the journey really happens; a way back (now or later) draws both arrows."""
+    text = {r["id"]: r.get("text", "") for r in rows}
+    done = []
+    for o in sorted((x for x in plan if x["kind"] == "map_travel"), key=lambda x: x["t0"]):
+        t, pl = text.get(o["row"], ""), [str(x).strip().lower() for x in o["p"]["places"]]
+        km = o["p"].get("km")
+        if len(set(pl)) < 2 or (not km and (not MOVED_RE.search(t) or (NOT_YET_RE.search(t) and not re.search(r"(पहुँच|पहुंच|चला गया|चली गई)", t)))):
+            plan.remove(o)
+            continue
+        back = bool(o["p"].get("return")) or bool(BACK_RE.search(t))
+        if tuple(pl) in done and not back:          # the same trip was already drawn
+            plan.remove(o)
+            continue
+        if tuple(reversed(pl)) in done:              # the way back of an earlier trip: show going and coming
+            o["p"]["places"], back = list(reversed(o["p"]["places"])), True
+        o["p"]["return"] = back
+        done.append(tuple(str(x).strip().lower() for x in o["p"]["places"]))
+
+
 def card_pictures(rows, plan):
     """For every card that has a picture in it: a description of exactly what ITS sentence says (one Gemini call)."""
     cards = [o for o in plan if o["kind"] in ("source", "person_fact", "past_green")]
@@ -9161,13 +9227,15 @@ def card_pictures(rows, plan):
     for a in range(0, len(ids), 30):
         part = {i: text.get(i, "") + (" [show the EARLIER moment this sentence recalls]" if i in past else "") for i in ids[a:a + 30]}
         try:
-            out = gemini_json("For each Hindi story sentence write one photo description in English (max 35 words) showing exactly the thing, place or action the sentence talks about. "
+            out = gemini_json("For each Hindi story sentence decide whether a small extra photo is REALLY NEEDED to understand it (a particular object, document, place or piece of evidence that must be seen). "
+                              "If not needed, return \"\" for it - most sentences need none. If needed, write one photo description in English (max 35 words) of exactly that thing. "
                               "When it names a character, show that character using this description:\n" + who + "\nSetting: " + str(STORY_CTX.get("text", ""))
                               + "\nIf people are visible, begin with \"Exactly these people: <each with gender and age>;\". Always state every person with gender and age in words (मां = an adult woman, पिता = an adult man, बेटा = a boy or son of the fitting age, बेटी = a girl or daughter, पत्नी = woman, पति = man), also people who have no name. No text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
             got.update({k: clean_short(v, 300) for k, v in out.items() if k in part})
         except Exception as e:  # noqa
             log("card pictures could not be described:", str(e)[:80])
     for o in cards:
+        o["assets_req"] = {k: v for k, v in (o.get("assets_req") or {}).items() if k != "pic"}
         if got.get(o["row"]):
             o["assets_req"] = dict(o.get("assets_req") or {}, **{("past" if o["kind"] == "past_green" else "pic"): got[o["row"]]})
 
@@ -9179,13 +9247,8 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     brk = FX_STATE.get("break_at") or 0.0
     pool = list(dict.fromkeys(imgs))
     live = []
-    last_question = -99.0
     for o in sorted((x for x in plan if x["kind"] != "spotlight"), key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
-        if o["kind"] == "question":
-            if rt0 - last_question < 6.0:
-                continue
-            last_question = max(rt1, rt0 + FX_HOLD_SEC)
         t0 = o["t0"] if o.get("split") else max(0.0, rt0 - 0.15)
         if brk and rt0 >= brk - 0.05:
             t0 = max(t0, brk)
