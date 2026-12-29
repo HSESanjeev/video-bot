@@ -1270,7 +1270,7 @@ def case_file(topic, facts):
     out = gemini_json(f"""From the sources below build the timeline of ONE case only: {topic}
 Leave out everything about other cases, other people with similar names and general background.
 Order: place and year; who the main person is (age, family, childhood, work, home); marriage / close relations; the first change; every later event in date order; the incident; reaction, police, experts; truth / other explanations; where things stand.
-Each beat is one short fact the sources actually state. Return ONLY JSON {{"beats": ["...", "..."]}}
+Many sources report the same things: merge them, every event appears EXACTLY ONCE. Each beat is one short fact the sources actually state. Return ONLY JSON {{"beats": ["...", "..."]}}
 SOURCES:
 {str(facts)[:60000]}""", 0.2)
     return [str(b).strip() for b in out.get("beats", []) if str(b).strip()]
@@ -1565,7 +1565,7 @@ def flow_pass(script):
         before = " ".join(scenes[i]["narration_hi"] for i in range(max(0, a - 2), a))
         try:
             out = gemini_json("These are consecutive parts of one Hindi true story, spoken aloud. They sound like separate news headlines. Rewrite them so ONE person is telling a friend "
-                              "the story in one unbroken flow: join facts with जब, क्योंकि, लेकिन, फिर, जिसके बाद; each part picks up from the one before; keep names, facts, order and about "
+                              "the story in one unbroken flow: join facts with जब, क्योंकि, लेकिन, फिर, जिसके बाद; each part picks up from the one before; keep names, facts, order, every question as a question ending with ?, and about "
                               "the same number of words; add no new fact. Everyday words in Devanagari; no हत्या / मर्डर / आत्महत्या / रेप. Return ONLY JSON with the same keys.\n"
                               + f"JUST BEFORE (context, do not return): {before}\n" + json.dumps(part, ensure_ascii=False), 0.5)
             for k, old in part.items():
@@ -1610,8 +1610,22 @@ def simplify_words(script):
 def write_script(topic, cat, style, target_sec, facts, wpm):
     """Writes about the number of words the chosen length needs. Long stories are written in parts, each with its own stretch of the timeline."""
     words = int(target_sec / 60 * wpm)
-    k = 1 if words <= 800 else math.ceil(words / 600)
     beats = CASE["beats"]
+    if not beats:
+        try:
+            beats = CASE["beats"] = case_file(topic, facts)
+        except Exception as e:  # noqa
+            log("timeline still missing:", str(e)[:100])
+    if beats:      # few known facts = a shorter video, never the same story again
+        most = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2) + 65 * len(beats)
+        if words > most:
+            log(f"only {len(beats)} timeline steps: the script is limited to ~{most} words instead of {words}")
+            words = most
+    CASE["words"] = words
+    CASE["info"] = (f"Story: {len(SRC_LIST)} source pages ({sum(len(v['text'].split()) for v in SRC_PARAS.values())} words), timeline {len(beats)} steps, "
+                    f"target {words} words ({int(target_sec / 60 * wpm)} for the chosen time)")
+    log(CASE["info"])
+    k = 1 if (words <= 800 or len(beats) < 8) else min(math.ceil(words / 600), len(beats) // 4)   # without a timeline: ONE part only
     weights = [max(80, words / k - (HOOK["words_lo"] + HOOK["words_hi"]) / 2)] + [words / k] * (k - 1)
     scenes, first, done_w = [], None, 0.0
     for i in range(k):
@@ -1619,11 +1633,13 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
         done_w += weights[i]
         mine = beats[a:round(len(beats) * done_w / sum(weights))]
         part_words = int(words / k)
+        per_step = max(25, int(part_words / max(1, len(mine)))) if mine else 0
         told = " ".join(sc["narration_hi"] for sc in scenes)
         note = ""
         if mine:
             note += ("\nTIMELINE FOR THIS PART (after the hook if there is one, tell these in exactly this order, with all the detail the sources give; "
-                     "nothing from later steps):\n- " + "\n- ".join(mine))
+                     "nothing from later steps). Combine what ALL the sources say about each step into one telling; give each step about "
+                     f"{per_step} words so that this part has {part_words} words:\n- " + "\n- ".join(mine))
         if k > 1:
             note += f"\nThis is PART {i + 1} of {k} of ONE continuous story. " + ("Do not end it yet." if i < k - 1 else "This is the last part: finish the story.")
         if i:
@@ -1654,6 +1670,24 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
         log(f"script part {i + 1}/{k}: {word_count(part)} words, timeline steps {len(mine)}")
     first["scenes"] = scenes
     return first
+
+
+def remove_repeats(script):
+    """Removes later scenes that only tell again what an earlier scene already told."""
+    scenes = script["scenes"]
+    listing = "\n".join(f"{i}: {sc['narration_hi']}" for i, sc in enumerate(scenes))
+    try:
+        out = gemini_json("This is one Hindi story, scene by scene. Some later scenes (or whole stretches) may tell the SAME events again in other words. "
+                          "List the numbers of the later scenes that add no new information. The opening hook may preview the story: do not list a later full telling of it. "
+                          'Return ONLY JSON {"remove": [numbers]}.\n' + listing, 0.0)
+        hook = hook_scenes(scenes)
+        drop = {int(i) for i in out.get("remove", []) if hook <= int(i) < len(scenes)}
+        if drop and len(drop) <= len(scenes) * 0.6:
+            log(f"removed {len(drop)} scenes that repeated the story")
+            script["scenes"] = [sc for i, sc in enumerate(scenes) if i not in drop]
+    except Exception as e:  # noqa
+        log("repeat check failed:", str(e)[:100])
+    return script
 
 
 def fit_words(script, words, facts):
@@ -4479,8 +4513,8 @@ def pipeline():
     script = write_script(topic_en, cat, style, target, facts, wpm)
     script = fit_hook(script, facts)
     if FIXED_SEC:
-        script = fit_words(script, int(target / 60 * wpm), facts)
-    script = simplify_words(flow_pass(script))
+        script = fit_words(script, CASE.get("words") or int(target / 60 * wpm), facts)
+    script = remove_repeats(simplify_words(flow_pass(script)))
     log(f"final script: {word_count(script)} words for {fmt_time(target)} at {wpm:.0f} words/min; the voice is made once")
     if custom:   # the video carries the owner's title
         own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
@@ -4609,7 +4643,7 @@ def pipeline():
             note.append("⚠️ " + meta["warn"])
     fb_id = facebook_upload(final, meta)
 
-    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)} (chuni thi: {fmt_time(target)})\nWords: {word_count(script)} (chahiye the: {int(target / 60 * wpm)}), speed: {word_count(script) / max(total, 1) * 60:.0f} words/min\nTopic: {topic_en}\n"
+    head = (f"✅ Nayi video ready: {meta['title']}\nLambai: {fmt_time(total)} (chuni thi: {fmt_time(target)})\n{CASE.get('info', '')}\nWords: {word_count(script)} (chahiye the: {int(target / 60 * wpm)}), speed: {word_count(script) / max(total, 1) * 60:.0f} words/min\nTopic: {topic_en}\n"
             f"Awaaz: {VOICE_USED[0]} (speed x{VOICE_SPEED:.2f})\nGemini keys: {len(GEMINI_KEYS)} mili, istemal hui: {', '.join(map(str, sorted(_KEYS['used']))) or '-'}\nSetting: {os.environ.get('SETTINGS_CHECK') or 'purani daily.yml chal rahi hai'}\nMusic mood: {mood}\n" + IMG_NOTE[0] + FX_NOTE[0])
     if yt_id:
         head += f"YouTube (private): https://studio.youtube.com/video/{yt_id}/edit\n"
@@ -6083,8 +6117,8 @@ def prep_year_slider(ov):
 
     def fn(tl, dur):
         a_in = ease_out(prog(tl, 0.0, 0.45))
-        t_end = 1.05      # a long, fast scroll; reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
-        k = ease_out(prog(tl, 0.25, t_end))
+        t_end = 2.1      # a long scroll that slows down softly; reference: the line draws in from the left, the ticks fade in, the years scroll, then the date pops
+        k = ease_settle(prog(tl, 0.2, t_end))
         off = (1 - k) * 32 * ppy * direction   # the strip slides: later years come from the right when going forward
         sx = int(W / 2 - (W / 2) + off)
         win = strip.crop((int(sw / 2 - W / 2 - off), 0, int(sw / 2 + W / 2 - off), 90))
@@ -6216,6 +6250,32 @@ def prep_talk_bubbles(ov):
 
 
 # ---------------------------------------------------------------- question mark
+def prep_red_cross(ov):
+    """A big red cross where the question mark would be: the sentence says "no"."""
+    S = 300
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for a_, b_ in (((50, 50), (250, 250)), ((250, 50), (50, 250))):
+        d.line([a_, b_], fill=(228, 28, 36, 255), width=52)
+        for x, y in (a_, b_):
+            d.ellipse([x - 26, y - 26, x + 26, y + 26], fill=(228, 28, 36, 255))
+    np = _np()
+    ys, xs = np.mgrid[0:OH, 0:OW].astype(np.float32)
+    al = (np.clip(1 - np.hypot((xs / OW - 0.5) / 0.62, (ys / OH - 0.57) / 0.55), 0, 1) ** 0.8 * 175).astype(np.uint8)
+    bg = Image.fromarray(np.stack([np.zeros_like(al)] * 3 + [al], -1), "RGBA")
+
+    def fn(tl, dur):
+        sp = scale_spr(im, max(0.05, ease_back(prog(tl, 0.05, 0.5))))
+        return [It(bg, 0, 0, ease_out(prog(tl, 0.0, 0.3))), It(sp, *C(W / 2 - sp.width / 2, 0.57 * H - sp.height / 2), 1.0)]
+    return fn
+
+
+def ease_settle(x):
+    """Quick start, long soft stop."""
+    x = _c01(x)
+    return 1 - (1 - x) ** 5
+
+
 def prep_question(ov):
     q = txt("?", "pop_b", 330, (255, 255, 255), stroke=0, shadow=(4, 8, 12, 0.7))
     q = crop_alpha(q)
@@ -6441,7 +6501,7 @@ def prep_month_slider(ov):
     col = fx_blank(colw, lh * len(order))
     for i, v in enumerate(order):
         col.alpha_composite(dsp[v], ((colw - dsp[v].width) // 2, i * lh))
-    t_roll = 0.75
+    t_roll = 1.8
     xr, yc = 0.84 * W, 0.58 * H
     gap = 12
     steps = len(order) - 1
@@ -6451,7 +6511,7 @@ def prep_month_slider(ov):
         tot = colw + gap + unit_s.width
         x0 = xr - tot / 2
         out.append(It(unit_s, *C(x0 + colw + gap, yc - unit_s.height / 2), ease_out(prog(tl, 0.05, 0.4))))
-        r = ease_out(prog(tl, 0.15, 0.15 + t_roll)) if steps else 1.0
+        r = ease_settle(prog(tl, 0.15, 0.15 + t_roll)) if steps else 1.0
         off = (steps * (1 - r) if back else steps * r) * lh      # one smooth movement of the whole wheel
         win = col.crop((0, int(off), colw, int(off) + lh))
         out.append(It(win, *C(x0, yc - lh / 2), ease_out(prog(tl, 0.05, 0.4))))
@@ -7132,7 +7192,7 @@ def sat_base(south, north, west, east, out_w=2000):
         for z in range(14, 3, -1):
             x0, y1 = _tile_xy(south, west, z)
             x1, y0 = _tile_xy(north, east, z)
-            if (math.ceil(x1) - math.floor(x0)) * (math.ceil(y1) - math.floor(y0)) <= 20:
+            if (math.ceil(x1) - math.floor(x0)) * (math.ceil(y1) - math.floor(y0)) <= (80 if out_w > 2500 else 20):   # a bigger frame needs more tiles to stay sharp
                 break
         tx0, tx1, ty0, ty1 = int(math.floor(x0)), int(math.ceil(x1)), int(math.floor(y0)), int(math.ceil(y1))
         mos = Image.new("RGB", ((tx1 - tx0) * 256, (ty1 - ty0) * 256), (40, 48, 36))
@@ -7183,7 +7243,7 @@ def persp_coeffs(src, dst):
     return tuple(np.linalg.solve(np.array(A, np.float64), np.array(B, np.float64)))
 
 
-def build_map_plane(areas, points, arrows, tag_style="yellow", w=1800, show_big=True):
+def build_map_plane(areas, points, arrows, tag_style="yellow", w=1800, show_big=True, margin=0.0):
     """areas: [{"name","poly":[(lon,lat)],"col"}], points: [{"name","lat","lon","col"}], arrows: [(i_from, i_to, km)].
     Returns (plane RGB, geo->plane function, labels RGBA overlay of the final state, arrow polyline list)."""
     lats = [pt["lat"] for pt in points] + [la for a in areas for (lo, la) in a["poly"]]
@@ -7191,12 +7251,16 @@ def build_map_plane(areas, points, arrows, tag_style="yellow", w=1800, show_big=
     if not lats:
         return None
     s, n, wst, e = min(lats), max(lats), min(lons), max(lons)
-    pad = max(0.04, 0.18 * max(n - s, e - wst))
+    span = max(n - s, e - wst)
+    pad = max(0.012, span * (1.0 if span < 0.1 else 0.45 if span < 1.0 else 0.18))   # near places = close zoom, far places = wide
     s, n, wst, e = s - pad * 0.8, n + pad * 0.8, wst - pad, e + pad
     aspect = (e - wst) * math.cos(math.radians((s + n) / 2)) / max(1e-6, (n - s))
     if aspect < 1.5:
         extra = (1.5 * (n - s) / math.cos(math.radians((s + n) / 2)) - (e - wst)) / 2
         wst, e = wst - extra, e + extra
+    if margin:       # extra real map around the frame for the camera to move in
+        dy, dx = (n - s) * margin, (e - wst) * margin
+        s, n, wst, e = max(-84.0, s - dy), min(84.0, n + dy), wst - dx, e + dx
     base = sat_base(s, n, wst, e, w)
     ph = int(w * (n - s) / max(1e-6, (e - wst) * math.cos(math.radians((s + n) / 2))))
     if base is None:
@@ -7313,6 +7377,10 @@ def prep_map(ov, multi=False):
         g = geo_lookup((nm + (", " + country if country else "")), want_poly=(multi or p.get("kinds", [""] * 9)[i] in ("district", "state", "area", "country", "")))
         geos.append(g)
     real_places = all(geos)
+    vague = any(re.search(r"\b(destination|source|unknown|origin|nearby|their|his|her|the village|some)\b", nm, re.I) for nm in names)
+    if vague or (FX_NET and not real_places):      # a made-up position would be a false map
+        log("map left out, a place could not be found:", ", ".join(names))
+        return lambda tl, dur: []
     if not all(geos):
         fb = fallback_geo(names, ov["seed"])
         geos = [g or fb[i] for i, g in enumerate(geos)]
@@ -7323,16 +7391,16 @@ def prep_map(ov, multi=False):
         if g["polys"] and kinds[i] in ("district", "state", "area", "country", "", None):
             areas.append({"name": nm, "poly": g["polys"][0], "col": col})
         points.append({"name": nm, "lat": g["lat"], "lon": g["lon"], "col": col, "kind": kinds[i]})
-    built = build_map_plane(areas, points, [])
+    built = build_map_plane(areas, points, [], w=3600, margin=0.6)
     if built is None:
         return lambda tl, dur: []
     plane0, g2p0, (pw0, ph0) = built
     np_ = _np()
-    padx, pady = int(pw0 * 0.6), int(ph0 * 0.6)
+    padx = pady = 0      # real map all around (nothing is mirrored)
     arr_ = np_.pad(np_.asarray(plane0.convert("RGB")), ((pady, pady), (padx, padx), (0, 0)), mode="reflect")
     plane = Image.fromarray(arr_, "RGB")
     pw, ph = plane.size
-    U = pw0 / 1800.0
+    U = pw0 / (1800.0 * 2.2)
 
     def g2p(lon, lat):
         x_, y_ = g2p0(lon, lat)
@@ -7360,7 +7428,11 @@ def prep_map(ov, multi=False):
         arrow_pts = draw_arrow_plane(pw, ph, pins[0], pins[1], 14)
         AW = int(24 * U)
         km = p.get("km")
-        km_txt = f"{int(round(float(km)))} km away" if km else (f"{int(round(haversine(points[0], points[1])))} km away" if real_places else "")   # never a made-up distance
+        real_km = haversine(points[0], points[1]) if real_places else 0.0
+        if km and real_km and not 0.5 <= float(km) / max(0.1, real_km) <= 2.0:
+            km = None              # the told distance does not fit these two places
+        d_km = float(km) if km else real_km
+        km_txt = "" if not d_km else (f"{d_km:.1f} km away" if d_km < 10 else f"{int(round(d_km))} km away")
     back_pts = draw_arrow_plane(pw, ph, pins[1], pins[0], 14) if arrow_pts is not None and p.get("return") else None
     tag_pts = []
     for i, pt in enumerate(points):
@@ -7380,7 +7452,7 @@ def prep_map(ov, multi=False):
     ys0 = [pt[1] for pt in pins] or [ph / 2]
     gcx, gcy = (min(xs0) + max(xs0)) / 2, (min(ys0) + max(ys0)) / 2
     VIGN = vignette_sprite(OW, OH, 190)
-    span = max(max(xs0) - min(xs0), (max(ys0) - min(ys0)) * 16 / 9, pw0 * 0.22)
+    span = max(max(xs0) - min(xs0), (max(ys0) - min(ys0)) * 16 / 9, pw0 * 0.1)
     plane_rgb = plane.convert("RGB")
 
     def acomp(dst, spr, x, y):
@@ -8178,7 +8250,7 @@ def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
 # =====================================================================================================================
 FX_PREP = {
     "name_patti": prep_name_patti, "spotlight": prep_spotlight, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
-    "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "tick_cross": prep_tick_cross,
+    "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "red_cross": prep_red_cross, "tick_cross": prep_tick_cross,
     "new_old": prep_new_old, "split_ba": prep_split_ba, "split_compare": prep_split_compare, "past_green": prep_past_green,
     "month_slider": prep_month_slider, "source": prep_source, "diary_book": prep_diary_book, "famous_person": prep_famous_person,
     "media_report": prep_media_report, "table_reports": prep_table_reports, "char_reports": prep_char_reports,
@@ -8188,7 +8260,7 @@ FX_PREP = {
 }
 FX_ZONES = {
     "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
-    "talk_bubbles": {"top"}, "question": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
+    "talk_bubbles": {"top"}, "question": {"center"}, "red_cross": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
     "past_green": {"left"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
     "table_reports": {"full"}, "char_reports": {"full"}, "map_travel": {"full"}, "multi_map": {"full"}, "enumerate": {"full"}, "many_images": {"full"},
     "crowd_images": {"full"}, "person_fact": {"full"}, "connection": {"full"}, "attributes": {"full"}, "right_wrong": {"full"}, "gather": {"full"}, "research_center": {"full"},
@@ -8196,7 +8268,7 @@ FX_ZONES = {
 FX_PRIO = ["split_compare", "map_travel", "multi_map", "table_reports", "char_reports", "person_fact", "media_report", "crowd_images", "many_images", "enumerate", "connection",
            "attributes", "research_center", "right_wrong", "gather", "diary_book", "new_old", "split_ba", "past_green", "source", "relation_names",
            "name_patti", "famous_person", "talk_bubbles", "tick_cross", "place_corner", "month_slider", "year_slider", "question"]
-FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "place_corner": 1.6, "talk_bubbles": 1.6, "tick_cross": 2.0}
+FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "red_cross": 1.2, "place_corner": 1.6, "talk_bubbles": 1.6, "tick_cross": 2.0}
 
 # =====================================================================================================================
 # OUT ANIMATIONS: like in the reference every overlay has its own way out and is completely gone 1 second before the glide starts
@@ -8204,7 +8276,7 @@ FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "place_cor
 FX_OUT = {   # kind: (style, seconds, length of the in-animation that is played backwards for style "reverse")
     "name_patti": ("fade_slide", 0.45, 0), "place_corner": ("fade_slide", 0.45, 0), "relation_names": ("fade_slide", 0.45, 0),
     "year_slider": ("slide_down", 0.5, 0), "month_slider": ("slide_down", 0.45, 0),
-    "talk_bubbles": ("scale", 0.35, 0), "question": ("scale", 0.35, 0), "tick_cross": ("scale", 0.4, 0),
+    "talk_bubbles": ("scale", 0.35, 0), "question": ("scale", 0.35, 0), "red_cross": ("scale", 0.35, 0), "tick_cross": ("scale", 0.4, 0),
     "past_green": ("reverse", 0.8, 1.15), "split_ba": ("reverse", 0.55, 0.6), "split_compare": ("reverse", 0.8, 1.3),
     "new_old": ("scale_fade", 0.5, 0), "enumerate": ("scale_fade", 0.5, 0), "connection": ("scale_fade", 0.5, 0), "attributes": ("scale_fade", 0.5, 0),
     "right_wrong": ("scale_fade", 0.5, 0), "gather": ("scale_fade", 0.5, 0), "table_reports": ("scale_fade", 0.5, 0),
@@ -8955,7 +9027,7 @@ def fx_prepare(scenes, topic, imgdir):
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
     check_journeys(rows, plan)
-    place_questions(rows, plan)
+    place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
@@ -9025,7 +9097,7 @@ def fx_report(fxs):
 # shrink. Everything else has no separate exit in the reference (it stays until the cut), so it goes out the way it came in: its own in-animation played backwards.
 FX_OUT = {   # kind: (style, length of the in-animation that is played backwards, seconds of the exit)
     "name_patti": ("rev", 0.95, 0.40), "relation_names": ("rev", 1.2, 0.40), "year_slider": ("slide_down", 0, 0.40), "place_corner": ("rev", 1.0, 0.40),
-    "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
+    "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "red_cross": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
     "split_compare": ("rev", 1.4, 0.50), "split_ba": ("rev", 0.7, 0.45), "new_old": ("rev", 1.1, 0.45), "past_green": ("rev", 1.2, 0.50),
     "map_travel": ("glitch", 0, 0.35), "multi_map": ("glitch", 0, 0.35), "famous_person": ("rev", 0.6, 0.40),
     "char_reports": ("slide_page", 0, 0.45), "person_fact": ("slide_page", 0, 0.45),
@@ -9108,7 +9180,7 @@ def fx_exit_items(items, style, xo, seed):
 
 FX_MIN_SHOW = {"map_travel": 5.5, "multi_map": 5.5, "many_images": 5.5, "crowd_images": 5.0, "gather": 5.5, "enumerate": 5.5, "attributes": 5.5, "connection": 5.0, "research_center": 4.5,
                "tick_cross": 5.0, "table_reports": 5.5, "char_reports": 5.5, "person_fact": 5.0, "media_report": 4.5, "right_wrong": 5.0, "year_slider": 4.2, "month_slider": 4.2,
-               "diary_book": 4.5, "split_compare": 4.5, "new_old": 4.0, "past_green": 4.0, "split_ba": 3.5, "question": 3.0, "talk_bubbles": 3.2, "place_corner": 3.5, "name_patti": 3.5,
+               "diary_book": 4.5, "split_compare": 4.5, "new_old": 4.0, "past_green": 4.0, "split_ba": 3.5, "question": 3.0, "red_cross": 3.0, "talk_bubbles": 3.2, "place_corner": 3.5, "name_patti": 3.5,
                "relation_names": 4.0, "famous_person": 4.5, "source": 5.0}
 FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (coming in + staying + going out): it must not vanish the moment it has come
 
@@ -9152,7 +9224,7 @@ def add_spotlights(plan, rows, prompts):
             if not pos:
                 continue
         start, end = r["t0"], r["t1"]
-        full = [o for o in here if o["kind"] not in ("name_patti", "relation_names", "year_slider", "month_slider", "place_corner", "question", "talk_bubbles")
+        full = [o for o in here if o["kind"] not in ("name_patti", "relation_names", "year_slider", "month_slider", "place_corner", "question", "red_cross", "talk_bubbles")
                 and (o["kind"] != "source" or "full" in (o.get("zones") or {"full"}))]
         if full:        # nothing is removed: first the outlined person, then the card
             if not names or end - start < 4.0:
@@ -9165,28 +9237,40 @@ def add_spotlights(plan, rows, prompts):
     log(f"character highlights: {sum(o['kind'] == 'spotlight' for o in plan)}")
 
 
-def place_questions(rows, plan):
-    """A sentence that asks something gets the question mark, at least 6 s after the previous one began. Other cards are kept."""
-    plan[:] = [o for o in plan if o["kind"] != "question"]
-    last = -99.0
+ASKS_RE = re.compile(r"(\?|आखिर (क्यों|कैसे|कौन|क्या|कहाँ)|क्या वाकई|क्या सच|कौन था|कौन थी|कैसे हुआ|सवाल|पता नहीं (था )?(कि )?(क्यों|कैसे|कौन|कहाँ))")
+SAYS_NO_RE = re.compile(r"(?<![\u0900-\u097f])(नहीं|ना|न|मना|इनकार)(?![\u0900-\u097f])")
+
+
+def place_questions(rows, plan, ann=None):
+    """A question gets the big "?", a "no" the big red cross, in the same place. Each waits 6 s before it comes again. Cards are kept."""
+    plan[:] = [o for o in plan if o["kind"] not in ("question", "red_cross")]
+    last = {"question": -99.0, "red_cross": -99.0}
     for r in rows:
-        if not r.get("text", "").strip().endswith("?") or r["t0"] - last < 6.0:
+        t = r.get("text", "")
+        if ASKS_RE.search(t) or (ann or {}).get(r["id"], {}).get("question"):
+            kind = "question"
+        elif SAYS_NO_RE.search(t):
+            kind = "red_cross"
+        else:
+            continue
+        if r["t0"] - last[kind] < 6.0:
             continue
         here = [o for o in plan if o["row"] == r["id"] and o["kind"] not in ("spotlight", "year_slider", "place_corner", "month_slider")]
         end = r["t1"]
         if here:
-            if r["t1"] - r["t0"] >= 3.5:       # first the question mark, then the card
-                end = r["t0"] + min(1.8, (r["t1"] - r["t0"]) / 2)
+            if r["t1"] - r["t0"] >= 3.0:       # first the sign, then the card
+                end = r["t0"] + min(1.7, (r["t1"] - r["t0"]) / 2)
                 for o in here:
                     o["t0"], o["split"] = max(o["t0"], end), True
-            elif all(o["kind"] == "source" for o in here):
+            elif kind == "question" and all(o["kind"] == "source" for o in here):
                 for o in here:
                     plan.remove(o)
             else:
                 continue
-        plan.append({"kind": "question", "p": {}, "assets": {}, "t0": r["t0"], "t1": end, "rt0": r["t0"], "rt1": end, "zones": {"center"}, "row": r["id"], "w": 0})
-        last = r["t0"]
+        plan.append({"kind": kind, "p": {}, "assets": {}, "t0": r["t0"], "t1": end, "rt0": r["t0"], "rt1": end, "zones": {"center"}, "row": r["id"], "w": 0})
+        last[kind] = r["t0"]
     plan.sort(key=lambda o: o["t0"])
+    log(f"question marks: {sum(o['kind'] == 'question' for o in plan)}, red crosses: {sum(o['kind'] == 'red_cross' for o in plan)}")
 
 
 MOVED_RE = re.compile(r"(गया|गई|गए|गयी|गये|पहुँच|पहुंच|लौट|वापस|वापिस|आया|आई|आए|आयी|आये|भेज|ले जा|भाग|निकल पड़)")
@@ -9585,7 +9669,7 @@ FX_SFX_IN = {
     "name_patti": [(0.45, "stamp", 0.8), (0.45, "whoosh", 0.4)], "relation_names": [(0.35, "whoosh", 0.5), (0.8, "whoosh", 0.4)],
     "year_slider": [(0.1, "whoosh", 0.5), (0.5, "tick", 0.5), (0.75, "tick", 0.5), (1.0, "tick", 0.5), (1.25, "tick", 0.5), (1.5, "tick", 0.5), (1.9, "thud", 0.7)],
     "place_corner": [(0.25, "type", 0.7), (0.4, "type", 0.7), (0.55, "type", 0.7), (0.7, "type", 0.7), (0.85, "type", 0.7), (0.7, "whoosh", 0.3)],
-    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
+    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "red_cross": [(0.1, "thud", 0.8)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
     "split_compare": [(0.0, "whoosh", 0.7), (0.3, "whoosh", 0.7), (0.6, "stamp", 0.4)], "split_ba": [(0.0, "whoosh", 0.8)], "new_old": [(0.05, "whoosh", 0.6), (0.5, "stamp", 0.5), (0.8, "stamp", 0.5)],
     "past_green": [(0.0, "whoosh", 0.8)], "map_travel": [(0.1, "whoosh", 0.5), (0.9, "swish", 0.7), (1.6, "pop", 0.5)], "multi_map": [(0.1, "whoosh", 0.5), (0.4, "pop", 0.5), (0.8, "pop", 0.5), (1.1, "pop", 0.5), (1.4, "pop", 0.5)],
     "tick_cross": [(0.25, "pop", 0.8), (0.65, "buzz", 0.5), (1.05, "pop", 0.8), (1.45, "buzz", 0.5), (1.85, "pop", 0.8), (2.25, "ding", 0.6)],
@@ -9666,6 +9750,43 @@ def sfx_volume(music, sfx):
     return MUSIC_VOLUME * SFX_RATIO * pm / ps
 
 
+MAX_PICTURE_SEC = float(os.environ.get("MAX_PICTURE_SEC") or "6.5")   # one picture never rests longer than this
+
+
+def split_long_pictures(segs, scenes, tdir):
+    """A long stretch on one picture gets further pictures: a new angle of the same moment, or a close-up when none can be painted."""
+    glued = {"name_patti", "relation_names", "talk_bubbles", "spotlight"}   # drawn onto a face: that picture must stay
+    busy = [(o["t0"], o["t1"]) for o in (FX_STATE.get("plan") or []) if o.get("kind") in glued]
+    prompts = {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []}
+    out, start = [], 0.0
+    for i, sg in enumerate(segs):
+        dur = sg["t1"] - start
+        parts = int(math.ceil(dur / MAX_PICTURE_SEC))
+        if parts < 2 or any(a < sg["t1"] - 0.3 and b > start + 0.3 for a, b in busy):
+            out.append(sg)
+        else:
+            for j in range(parts):
+                img = sg["img"]
+                if j:
+                    new = Path(tdir) / f"more_{i}_{j}.jpg"
+                    angle = ("close-up of the most important detail", "wide shot from another side")[(j - 1) % 2]
+                    p = prompts.get(img, "")
+                    try:
+                        if not (p and fx_gen(f"{angle}, same moment: {p}", new) and new.exists()):
+                            im = Image.open(img).convert("RGB")
+                            cw, ch = int(im.width * 0.62), int(im.height * 0.62)
+                            x = int((im.width - cw) * (0.15 if j % 2 else 0.85))
+                            im.crop((x, int((im.height - ch) * 0.35), x + cw, int((im.height - ch) * 0.35) + ch)).resize(im.size, Image.LANCZOS).save(new, quality=92)
+                        img = str(new)
+                    except Exception as e:  # noqa
+                        log("extra picture failed:", type(e).__name__)
+                out.append({"img": img, "t1": start + dur * (j + 1) / parts})
+        start = sg["t1"]
+    if len(out) != len(segs):
+        log(f"long pictures divided: {len(segs)} -> {len(out)} pictures")
+    return out
+
+
 def build_video(scenes, tdir, seed=None):
     """The ONLY picture motion of the video: the FLAT GLIDE. All the pictures lie edge to edge on ONE flat sheet (the joins melt softly into each other). The camera looks straight down at the sheet.
     While a sentence is spoken it rests on its picture with a very slow drift; at the end of the sentence it glides over the sheet to the next picture, which lies on some side or corner of the last
@@ -9683,6 +9804,7 @@ def build_video(scenes, tdir, seed=None):
         T += sc["dur"]
     if not segs:
         raise RuntimeError("no picture to fly over")
+    segs = split_long_pictures(segs, scenes, tdir)
     n = len(segs)
     imgs = [s["img"] for s in segs]
     rnd = random.Random(seed)
