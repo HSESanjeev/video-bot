@@ -6129,7 +6129,8 @@ def prep_year_slider(ov):
         dot = fx_blank(26, 26)
         ImageDraw.Draw(dot).ellipse([2, 2, 23, 23], fill=(255, 255, 255, 255))
         out.append(It(dot, OX + W / 2 - 13, ybar - 13, ease_out(prog(tl, 0.5, 0.8))))
-        pb = ease_back(prog(tl, t_end, t_end + 0.4))
+        stop = 0.2 + 0.62 * (t_end - 0.2)          # the soft slide already looks stopped here
+        pb = ease_back(prog(tl, stop, stop + 0.25))
         if pb > 0.02:
             bsp = scale_spr(box, pb)
             out.append(It(bsp, OX + W / 2 - bsp.width / 2, ybar - 40 - bsp.height / 2 - box.height / 2 + (box.height - bsp.height) / 2, _c01(pb * 1.6)))
@@ -6274,6 +6275,35 @@ def ease_settle(x):
     """Quick start, long soft stop."""
     x = _c01(x)
     return 1 - (1 - x) ** 5
+
+
+def prep_insert(ov):
+    src = ov["assets"].get("pic")
+    if not src or str(src) == str(ov.get("img")):
+        return lambda tl, dur: []
+    card = polaroid(src, 560, 0.03, rot=3 if ov["p"].get("side") == "right" else -3, bw=False, ratio=1.45)
+    left = ov["p"].get("side") == "left"
+
+    def fn(tl, dur):
+        k = ease_out(prog(tl, 0.0, 0.5))
+        x = OX + (0.05 * W if left else W - card.width - 0.05 * W) + (1 - k) * (-160 if left else 160)
+        return [It(card, x, OY + 0.16 * H, k)]
+    return fn
+
+
+def anchor_words(rows, plan):
+    """Moves an overlay to the moment its own word is spoken (never earlier than planned)."""
+    by = {r["id"]: r for r in rows}
+    for o in plan:
+        r = by.get(o["row"])
+        rx = ANCHOR_RE.get(o["kind"])
+        if not (r and rx and r.get("words")) or o.get("split"):
+            continue
+        text = " ".join(w[0] for w in r["words"])
+        m = rx.search(text)
+        if m:
+            i = min(len(r["words"]) - 1, text[:m.start()].count(" "))
+            o["t0"] = max(o["t0"], r["words"][i][1] - 0.2)
 
 
 def prep_question(ov):
@@ -8250,7 +8280,7 @@ def _fx_anchor_pos(spr, at, dx=0.0, dy=0.0, lift=0.0):
 # =====================================================================================================================
 FX_PREP = {
     "name_patti": prep_name_patti, "spotlight": prep_spotlight, "relation_names": prep_relation_names, "year_slider": prep_year_slider,
-    "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "red_cross": prep_red_cross, "tick_cross": prep_tick_cross,
+    "place_corner": prep_place_corner, "talk_bubbles": prep_talk_bubbles, "question": prep_question, "insert": prep_insert, "red_cross": prep_red_cross, "tick_cross": prep_tick_cross,
     "new_old": prep_new_old, "split_ba": prep_split_ba, "split_compare": prep_split_compare, "past_green": prep_past_green,
     "month_slider": prep_month_slider, "source": prep_source, "diary_book": prep_diary_book, "famous_person": prep_famous_person,
     "media_report": prep_media_report, "table_reports": prep_table_reports, "char_reports": prep_char_reports,
@@ -8260,7 +8290,7 @@ FX_PREP = {
 }
 FX_ZONES = {
     "name_patti": {"br"}, "relation_names": {"bottom", "right"}, "year_slider": {"slider"}, "place_corner": {"bl", "bottom"},
-    "talk_bubbles": {"top"}, "question": {"center"}, "red_cross": {"center"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
+    "talk_bubbles": {"top"}, "question": {"center"}, "red_cross": {"center"}, "insert": {"right"}, "tick_cross": {"mid"}, "month_slider": {"right", "bottom"}, "famous_person": {"tr"},
     "past_green": {"left"}, "split_ba": {"full"}, "new_old": {"full"}, "split_compare": {"full"}, "diary_book": {"full"}, "media_report": {"full"},
     "table_reports": {"full"}, "char_reports": {"full"}, "map_travel": {"full"}, "multi_map": {"full"}, "enumerate": {"full"}, "many_images": {"full"},
     "crowd_images": {"full"}, "person_fact": {"full"}, "connection": {"full"}, "attributes": {"full"}, "right_wrong": {"full"}, "gather": {"full"}, "research_center": {"full"},
@@ -8268,7 +8298,7 @@ FX_ZONES = {
 FX_PRIO = ["split_compare", "map_travel", "multi_map", "table_reports", "char_reports", "person_fact", "media_report", "crowd_images", "many_images", "enumerate", "connection",
            "attributes", "research_center", "right_wrong", "gather", "diary_book", "new_old", "split_ba", "past_green", "source", "relation_names",
            "name_patti", "famous_person", "talk_bubbles", "tick_cross", "place_corner", "month_slider", "year_slider", "question"]
-FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "red_cross": 1.2, "place_corner": 1.6, "talk_bubbles": 1.6, "tick_cross": 2.0}
+FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "red_cross": 1.2, "insert": 1.5, "place_corner": 1.6, "talk_bubbles": 1.6, "tick_cross": 2.0}
 
 # =====================================================================================================================
 # OUT ANIMATIONS: like in the reference every overlay has its own way out and is completely gone 1 second before the glide starts
@@ -8276,7 +8306,7 @@ FX_MIN_LEN = {"name_patti": 1.6, "year_slider": 1.8, "question": 1.2, "red_cross
 FX_OUT = {   # kind: (style, seconds, length of the in-animation that is played backwards for style "reverse")
     "name_patti": ("fade_slide", 0.45, 0), "place_corner": ("fade_slide", 0.45, 0), "relation_names": ("fade_slide", 0.45, 0),
     "year_slider": ("slide_down", 0.5, 0), "month_slider": ("slide_down", 0.45, 0),
-    "talk_bubbles": ("scale", 0.35, 0), "question": ("scale", 0.35, 0), "red_cross": ("scale", 0.35, 0), "tick_cross": ("scale", 0.4, 0),
+    "talk_bubbles": ("scale", 0.35, 0), "question": ("scale", 0.35, 0), "red_cross": ("scale", 0.35, 0), "insert": ("scale", 0.35, 0), "tick_cross": ("scale", 0.4, 0),
     "past_green": ("reverse", 0.8, 1.15), "split_ba": ("reverse", 0.55, 0.6), "split_compare": ("reverse", 0.8, 1.3),
     "new_old": ("scale_fade", 0.5, 0), "enumerate": ("scale_fade", 0.5, 0), "connection": ("scale_fade", 0.5, 0), "attributes": ("scale_fade", 0.5, 0),
     "right_wrong": ("scale_fade", 0.5, 0), "gather": ("scale_fade", 0.5, 0), "table_reports": ("scale_fade", 0.5, 0),
@@ -9029,6 +9059,8 @@ def fx_prepare(scenes, topic, imgdir):
     check_journeys(rows, plan)
     place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
+    anchor_words(rows, plan)
+    place_inserts(rows, plan)
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
     for o in [x for x in plan if x["kind"] in ("name_patti", "relation_names")]:
@@ -9097,7 +9129,7 @@ def fx_report(fxs):
 # shrink. Everything else has no separate exit in the reference (it stays until the cut), so it goes out the way it came in: its own in-animation played backwards.
 FX_OUT = {   # kind: (style, length of the in-animation that is played backwards, seconds of the exit)
     "name_patti": ("rev", 0.95, 0.40), "relation_names": ("rev", 1.2, 0.40), "year_slider": ("slide_down", 0, 0.40), "place_corner": ("rev", 1.0, 0.40),
-    "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "red_cross": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
+    "talk_bubbles": ("shrink", 0, 0.30), "question": ("shrink", 0, 0.30), "red_cross": ("shrink", 0, 0.30), "insert": ("shrink", 0, 0.30), "tick_cross": ("shrink", 0, 0.35), "month_slider": ("fade_up", 0, 0.35),
     "split_compare": ("rev", 1.4, 0.50), "split_ba": ("rev", 0.7, 0.45), "new_old": ("rev", 1.1, 0.45), "past_green": ("rev", 1.2, 0.50),
     "map_travel": ("glitch", 0, 0.35), "multi_map": ("glitch", 0, 0.35), "famous_person": ("rev", 0.6, 0.40),
     "char_reports": ("slide_page", 0, 0.45), "person_fact": ("slide_page", 0, 0.45),
@@ -9185,7 +9217,7 @@ FX_MIN_SHOW = {"map_travel": 5.5, "multi_map": 5.5, "many_images": 5.5, "crowd_i
 FX_MIN_SHOW_DEFAULT = 4.0   # seconds an overlay is on the screen at least (coming in + staying + going out): it must not vanish the moment it has come
 
 
-FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "5")   # an overlay stays at least this long, so it can be read
+FX_HOLD_SEC = float(os.environ.get("FX_HOLD_SEC") or "3")   # an overlay stays at least this long, so it can be read
 
 
 SERIOUS_RE = re.compile(r"(गायब|मौत|जान |पुलिस|हमला|धोखा|अपराध|गिरफ्तार|खतर|डर|चीख|झगड़|धमकी|आरोप|कोर्ट|सज़ा|सजा|राज़|शक)")
@@ -9239,6 +9271,8 @@ def add_spotlights(plan, rows, prompts):
 
 ASKS_RE = re.compile(r"(\?|आखिर (क्यों|कैसे|कौन|क्या|कहाँ)|क्या वाकई|क्या सच|कौन था|कौन थी|कैसे हुआ|सवाल|पता नहीं (था )?(कि )?(क्यों|कैसे|कौन|कहाँ))")
 SAYS_NO_RE = re.compile(r"(?<![\u0900-\u097f])(नहीं|ना|न|मना|इनकार)(?![\u0900-\u097f])")
+ANCHOR_RE = {"question": ASKS_RE, "red_cross": SAYS_NO_RE, "year_slider": re.compile(r"(साल|सन्|सन |हज़ार|हजार|उन्नीस)"),
+             "month_slider": re.compile(r"(साल|महीन|हफ्त|हफ़्त|दिन)")}
 
 
 def place_questions(rows, plan, ann=None):
@@ -9298,21 +9332,56 @@ def check_journeys(rows, plan):
         done.append(tuple(str(x).strip().lower() for x in o["p"]["places"]))
 
 
+LONG_PICTURE_SEC = float(os.environ.get("MAX_PICTURE_SEC") or "6.5")
+
+
+def place_inserts(rows, plan):
+    """Short sentences can keep one picture on screen for long: a small picture card of what is being told comes on top."""
+    groups = []
+    for r in rows:
+        if groups and r.get("img") and same_picture(r["img"], groups[-1][0].get("img")):
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+    added = 0
+    for g in groups:
+        if g[-1]["t1"] - g[0]["t0"] <= LONG_PICTURE_SEC:
+            continue
+        last = g[0]["t0"]
+        for r in g:
+            if r["t0"] - last < 4.0 and not (r is g[-1] and r["t1"] - g[0]["t0"] > LONG_PICTURE_SEC and last == g[0]["t0"]):
+                continue
+            here = [o for o in plan if o["row"] == r["id"]]
+            zones = set().union(*[o.get("zones") or {"full"} for o in here if o["kind"] != "spotlight"])
+            if "full" in zones or any(o["kind"] in ("name_patti", "relation_names", "talk_bubbles", "question", "red_cross") for o in here):
+                continue
+            t0 = max(r["t0"], g[0]["t0"] + 3.0)
+            if r["t1"] - t0 < 1.5:
+                continue
+            side = "left" if zones & {"tr", "right"} else "right"
+            plan.append({"kind": "insert", "p": {"side": side}, "assets": {}, "t0": t0, "t1": r["t1"], "rt0": r["t0"], "rt1": r["t1"],
+                         "zones": {side}, "row": r["id"], "w": 0})
+            last, added = r["t0"], added + 1
+    plan.sort(key=lambda o: o["t0"])
+    log(f"picture cards for long stays on one picture: {added}")
+
+
 def card_pictures(rows, plan):
     """For every card that has a picture in it: a description of exactly what ITS sentence says (one Gemini call)."""
-    cards = [o for o in plan if o["kind"] in ("source", "person_fact", "past_green")]
+    cards = [o for o in plan if o["kind"] in ("source", "person_fact", "past_green", "insert")]
     text = {r["id"]: r["text"] for r in rows}
     ids = list(dict.fromkeys(o["row"] for o in cards))
     past = {o["row"] for o in cards if o["kind"] == "past_green"}
+    must = {o["row"] for o in cards if o["kind"] == "insert"}
     if not (ids and GEMINI_KEY):
         return
     who = "\n".join(f"{c['name']}: {c['desc']}" for c in (CAST.get("chars") or {}).values())
     got = {}
     for a in range(0, len(ids), 30):
-        part = {i: text.get(i, "") + (" [show the EARLIER moment this sentence recalls]" if i in past else "") for i in ids[a:a + 30]}
+        part = {i: text.get(i, "") + (" [show the EARLIER moment this sentence recalls]" if i in past else "") + (" [a photo IS needed here]" if i in must else "") for i in ids[a:a + 30]}
         try:
             out = gemini_json("For each Hindi story sentence decide whether a small extra photo is REALLY NEEDED to understand it (a particular object, document, place or piece of evidence that must be seen). "
-                              "If not needed, return \"\" for it - most sentences need none. If needed, write one photo description in English (max 35 words) of exactly that thing. "
+                              "If not needed, return \"\" for it - most sentences need none; a sentence marked [a photo IS needed here] always gets one. If needed, write one photo description in English (max 35 words) of exactly that thing. "
                               "When it names a character, show that character using this description:\n" + who + "\nSetting: " + str(STORY_CTX.get("text", ""))
                               + "\nIf people are visible, begin with \"Exactly these people: <each with gender and age>;\". Always state every person with gender and age in words (मां = an adult woman, पिता = an adult man, बेटा = a boy or son of the fitting age, बेटी = a girl or daughter, पत्नी = woman, पति = man), also people who have no name. No text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
             got.update({k: clean_short(v, 300) for k, v in out.items() if k in part})
@@ -9333,7 +9402,9 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     live = []
     for o in sorted((x for x in plan if x["kind"] != "spotlight"), key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
-        t0 = o["t0"] if o.get("split") else max(0.0, rt0 - 0.15)
+        t0 = o["t0"] if o.get("split") else max(0.0, o["t0"] - 0.1)      # the spoken moment of its words
+        if not o.get("split") and rt1 - t0 < 2.2:
+            t0 = max(rt0, rt1 - 2.2)
         if brk and rt0 >= brk - 0.05:
             t0 = max(t0, brk)
         if live and live[-1][0].get("row") != o.get("row") and rt1 - rt0 < 1.8:
@@ -9341,9 +9412,9 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
         live.append((o, t0, rt1))
     out = []
     for idx, (o, t0, rt1) in enumerate(live):
-        need = max(FX_MIN_SHOW.get(o["kind"], FX_MIN_SHOW_DEFAULT), FX_HOLD_SEC)
+        need = FX_HOLD_SEC
         zones = o.get("zones") or {"full"}
-        end = max(o["t1"] + 0.35, t0 + need)
+        end = max(o["t1"] + 0.2, t0 + need)      # its sentence, then it leaves
         for q, qt0, _r in live[idx + 1:]:
             qz = q.get("zones") or {"full"}
             if qt0 > t0 + 0.05 and (q.get("row") != o.get("row") or "full" in zones or "full" in qz or zones & qz):
@@ -9669,7 +9740,7 @@ FX_SFX_IN = {
     "name_patti": [(0.45, "stamp", 0.8), (0.45, "whoosh", 0.4)], "relation_names": [(0.35, "whoosh", 0.5), (0.8, "whoosh", 0.4)],
     "year_slider": [(0.1, "whoosh", 0.5), (0.5, "tick", 0.5), (0.75, "tick", 0.5), (1.0, "tick", 0.5), (1.25, "tick", 0.5), (1.5, "tick", 0.5), (1.9, "thud", 0.7)],
     "place_corner": [(0.25, "type", 0.7), (0.4, "type", 0.7), (0.55, "type", 0.7), (0.7, "type", 0.7), (0.85, "type", 0.7), (0.7, "whoosh", 0.3)],
-    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "red_cross": [(0.1, "thud", 0.8)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
+    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "red_cross": [(0.1, "thud", 0.8)], "insert": [(0.1, "pop", 0.7)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
     "split_compare": [(0.0, "whoosh", 0.7), (0.3, "whoosh", 0.7), (0.6, "stamp", 0.4)], "split_ba": [(0.0, "whoosh", 0.8)], "new_old": [(0.05, "whoosh", 0.6), (0.5, "stamp", 0.5), (0.8, "stamp", 0.5)],
     "past_green": [(0.0, "whoosh", 0.8)], "map_travel": [(0.1, "whoosh", 0.5), (0.9, "swish", 0.7), (1.6, "pop", 0.5)], "multi_map": [(0.1, "whoosh", 0.5), (0.4, "pop", 0.5), (0.8, "pop", 0.5), (1.1, "pop", 0.5), (1.4, "pop", 0.5)],
     "tick_cross": [(0.25, "pop", 0.8), (0.65, "buzz", 0.5), (1.05, "pop", 0.8), (1.45, "buzz", 0.5), (1.85, "pop", 0.8), (2.25, "ding", 0.6)],
@@ -9750,41 +9821,14 @@ def sfx_volume(music, sfx):
     return MUSIC_VOLUME * SFX_RATIO * pm / ps
 
 
-MAX_PICTURE_SEC = float(os.environ.get("MAX_PICTURE_SEC") or "6.5")   # one picture never rests longer than this
-
-
-def split_long_pictures(segs, scenes, tdir):
-    """A long stretch on one picture gets further pictures: a new angle of the same moment, or a close-up when none can be painted."""
-    glued = {"name_patti", "relation_names", "talk_bubbles", "spotlight"}   # drawn onto a face: that picture must stay
-    busy = [(o["t0"], o["t1"]) for o in (FX_STATE.get("plan") or []) if o.get("kind") in glued]
-    prompts = {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []}
-    out, start = [], 0.0
-    for i, sg in enumerate(segs):
-        dur = sg["t1"] - start
-        parts = int(math.ceil(dur / MAX_PICTURE_SEC))
-        if parts < 2 or any(a < sg["t1"] - 0.3 and b > start + 0.3 for a, b in busy):
-            out.append(sg)
-        else:
-            for j in range(parts):
-                img = sg["img"]
-                if j:
-                    new = Path(tdir) / f"more_{i}_{j}.jpg"
-                    angle = ("close-up of the most important detail", "wide shot from another side")[(j - 1) % 2]
-                    p = prompts.get(img, "")
-                    try:
-                        if not (p and fx_gen(f"{angle}, same moment: {p}", new) and new.exists()):
-                            im = Image.open(img).convert("RGB")
-                            cw, ch = int(im.width * 0.62), int(im.height * 0.62)
-                            x = int((im.width - cw) * (0.15 if j % 2 else 0.85))
-                            im.crop((x, int((im.height - ch) * 0.35), x + cw, int((im.height - ch) * 0.35) + ch)).resize(im.size, Image.LANCZOS).save(new, quality=92)
-                        img = str(new)
-                    except Exception as e:  # noqa
-                        log("extra picture failed:", type(e).__name__)
-                out.append({"img": img, "t1": start + dur * (j + 1) / parts})
-        start = sg["t1"]
-    if len(out) != len(segs):
-        log(f"long pictures divided: {len(segs)} -> {len(out)} pictures")
-    return out
+def same_picture(a, b):
+    """The same file, or two files with the same content (a copy): shown as one, without a glide between them."""
+    if str(a) == str(b):
+        return True
+    try:
+        return Path(a).stat().st_size == Path(b).stat().st_size and Path(a).read_bytes() == Path(b).read_bytes()
+    except OSError:
+        return False
 
 
 def build_video(scenes, tdir, seed=None):
@@ -9797,14 +9841,13 @@ def build_video(scenes, tdir, seed=None):
     for sc in scenes:
         for sh, _s0, s1 in _shot_slots(sc):
             img = sh.get("image")  # (a stock clip is shown by its first picture)
-            if segs and (not img or str(img) == segs[-1]["img"]):
+            if segs and (not img or same_picture(img, segs[-1]["img"])):
                 segs[-1]["t1"] = T + s1
             elif img:
                 segs.append({"img": str(img), "t1": T + s1})
         T += sc["dur"]
     if not segs:
         raise RuntimeError("no picture to fly over")
-    segs = split_long_pictures(segs, scenes, tdir)
     n = len(segs)
     imgs = [s["img"] for s in segs]
     rnd = random.Random(seed)
