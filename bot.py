@@ -619,8 +619,7 @@ TRUSTED_DOMAINS = {
 
 TRUSTED_SUFFIX = (".edu", ".gov", ".gov.in", ".nic.in", ".ac.uk", ".ac.in", ".edu.au", ".gov.uk", ".int")
 
-STORY_CATEGORIES = [  # the owner's five types of TRUE stories
-    "TRUE CRIME: a wife and her lover who killed the husband; a friend who betrayed a friend; a dangerous crime to get rich; a husband's frightening truth found after marriage; a mysterious case of a whole family; a criminal who fooled police for years; a small quarrel that ended in murder; a relative's betrayal for money; famous Indian murder mysteries; a murder solved by an anonymous letter",
+STORY_CATEGORIES = [  # the owner's four types of TRUE stories
     "LOVE AND BETRAYAL: cheating after ten years of love; a groom who vanished on the wedding day; someone who left home for love; an online romance that turned dangerous; a hidden truth between husband and wife; a love story with a painful end; a husband who was already married; a fraud of crores in the name of love; one-sided love that turned frightening",
     "HORROR AND MYSTERY: mysterious places of India; strange night sounds; a house or village whose people disappeared; strange marks found in a jungle; an unsolved train journey; an old hotel's mystery; a whole family that vanished; an incident science has not fully explained; famous Indian paranormal cases",
     "SCAM AND FRAUD: a big online fraud; a fake godman; a chit fund scam of crores; a fake job racket; an ordinary man who built a cheating empire; a fake marriage gang; a bank fraud; a social media influencer's big cheating; a fake lottery; a scam of crores that started in a small town",
@@ -658,10 +657,10 @@ def trusted_domains_for(topic_en):
 
 
 STORY_SEED = [  # well documented real Indian stories: used when Gemini cannot propose topics
-    ("K. M. Nanavati v. State of Maharashtra", "नानावटी केस"), ("Saroo Brierley", "सालों बाद घर लौटा बच्चा"), ("Dashrath Manjhi", "पहाड़ काटने वाले दशरथ मांझी"),
+    ("Saroo Brierley", "सालों बाद घर लौटा बच्चा"), ("Dashrath Manjhi", "पहाड़ काटने वाले दशरथ मांझी"),
     ("Arunima Sinha", "अरुणिमा सिन्हा का हौसला"), ("Harshad Mehta securities scam 1992", "हर्षद मेहता स्कैम"), ("Abdul Karim Telgi stamp paper scam", "तेलगी स्टाम्प पेपर घोटाला"),
-    ("Saradha Group financial scandal", "शारदा चिटफंड घोटाला"), ("Natwarlal", "महाठग नटवरलाल"), ("Charles Sobhraj", "चार्ल्स शोभराज"), ("Stoneman serial killings", "स्टोनमैन का रहस्य"),
-    ("1987 Opera House heist", "ओपेरा हाउस की नकली रेड"), ("Kuldhara village", "कुलधरा गाँव का रहस्य"), ("Bhangarh Fort", "भानगढ़ किले की कहानी"), ("Roopkund skeleton lake", "रूपकुंड के कंकाल"),
+    ("Saradha Group financial scandal", "शारदा चिटफंड घोटाला"), ("Natwarlal", "महाठग नटवरलाल"),
+    ("Kuldhara village", "कुलधरा गाँव का रहस्य"), ("Bhangarh Fort", "भानगढ़ किले की कहानी"), ("Roopkund skeleton lake", "रूपकुंड के कंकाल"),
 ]
 
 
@@ -840,9 +839,10 @@ English title with name / place / year | Hindi title"""
 
 
 def pick_story_topic(done):
-    """An automatic run = a TRUE story that has already happened, of one of the five types, for an Indian audience."""
+    """An automatic run = a TRUE story that has already happened, of one of the four types, for an Indian audience."""
     covered = [v.get("topic_en", "") for v in done.get("videos", [])][-300:]
     for cat in random.sample(STORY_CATEGORIES, len(STORY_CATEGORIES))[:3]:
+        cat += ". Never a murder or violent crime case."
         prompt = f"""You plan videos for a Hindi true-story YouTube channel for an Indian audience.
 Type and examples: {cat}
 The examples only show the KIND of story. Suggest 8 REAL, specific cases of this type that really happened and are widely documented (name, place, year), mostly from India, gripping enough that Indian viewers click and watch till the end.
@@ -1258,7 +1258,7 @@ def set_hook_length(video_sec, wpm):
     else:
         x = (min(video_sec, 900) - 300) / 300
         lo, hi = 30 + 60 * x, 40 + 80 * x
-    HOOK.update(lo=lo, hi=hi, words_lo=int(lo * wpm * HOOK_SPEED / 60), words_hi=int(hi * wpm * HOOK_SPEED / 60))
+    HOOK.update(lo=lo, hi=hi, words_lo=int(lo * wpm * HOOK_SPEED * 1.08 / 60), words_hi=int(hi * wpm * HOOK_SPEED * 1.08 / 60))
 
 
 PLAIN_PART = [False]   # True while a later part of the story is written (no hook there)
@@ -1607,69 +1607,121 @@ def simplify_words(script):
     return script
 
 
+def story_prompt(topic, words, facts):
+    hook = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2)
+    beats = "\n".join("- " + b for b in CASE["beats"]) or "(make the order of events yourself from the sources)"
+    return f"""तुम भारत के सबसे अच्छे हिंदी suspense story narrator हो। नीचे दिए एक ही सच्चे मामले पर पूरी कहानी एक साथ, बोलने वाली भाषा में लिखो।
+विषय: {topic}{title_rule()}
+
+SUSPENSE का असली नियम: दर्शक को हर पल कुछ पता हो और एक ज़रूरी बात पता न हो। जवाब, दोषी, वजह और अंत अपनी बारी से पहले कभी मत बताओ।
+
+ढाँचा:
+[HOOK]  लगभग {hook} शब्द
+ 1. कहानी के सबसे बेचैन करने वाले पल के अंदर से शुरू करो: समय, जगह, एक इंसान, और वह क्या कर रहा था। फिर एक-एक क्रिया, धीरे-धीरे, जैसे कैमरा देख रहा हो।
+ 2. कुछ अजीब होता है। उसे पूरा मत खोलो; सबसे ऊँचे बिंदु पर रोक दो।
+ 3. दो-तीन वाक्यों में बताओ कि जो दिख रहा था वह सच नहीं था, और एक-दो तीखे सवाल छोड़ दो।
+[STORY]  लगभग {words - hook} शब्द
+ 4. एक छोटा पुल: "इस पूरे मामले को समझने के लिए हमें शुरू से चलना होगा।"
+ 5. साल, गाँव या शहर, ज़िला। मुख्य व्यक्ति कौन था, घर-परिवार, पढ़ाई-काम, स्वभाव, शादी या करीबी रिश्ते। एक-दो ऐसी छोटी बातें रखो जो बाद में मायने रखेंगी।
+ 6. पहली खटपट या पहला अजीब संकेत। फिर हालात कैसे बिगड़े, तारीख के क्रम में, कदम दर कदम।
+ 7. घटना वाला दिन, पल-पल।
+ 8. पता कैसे चला, कौन आया, पूछताछ या जाँच; एक-एक सुराग, और जहाँ sources में हो वहाँ गलत दिशा भी।
+ 9. मोड़: वह सुराग जिसने तस्वीर पलट दी। फिर सच या अलग-अलग दावे।
+ 10. अंत: लोग आज कहाँ हैं, क्या अब भी अनसुलझा है, और एक गहरी बात जो शुरू के किसी दृश्य से जुड़े।
+
+बोलने का तरीका (बहुत ज़रूरी):
+- यह अखबार की खबर नहीं, किस्सा है। हर वाक्य पिछले वाक्य से निकले: तभी, लेकिन, इसी बीच, जिसके बाद, और यहीं से।
+- नमूना (सिर्फ़ लय के लिए, इसके तथ्य मत लेना): "रात के करीब दो बज रहे थे। घर में सब सो चुके थे, लेकिन एक कमरे की बत्ती अब भी जल रही थी। अंदर बैठा आदमी बार-बार घड़ी देखता, फिर दरवाज़े की तरफ़। और तभी... बाहर से किसी ने कुंडी खटखटाई।"
+- हर हिस्से के आखिर में एक खिंचाव छोड़ो, पर एक ही जुमला बार-बार मत दोहराओ।
+- आम बोलचाल की हिंदी, सिर्फ़ देवनागरी। मुश्किल शुद्ध शब्द नहीं; जहाँ आम बोली में अंग्रेज़ी शब्द चलता है वही लिखो (पुलिस, रिपोर्ट, एडमिशन)।
+- हत्या, मर्डर, कत्ल, आत्महत्या, सुसाइड, रेप, लाश मत लिखो; "जान ले ली", "अपनी जान दे दी", "बेजान शरीर" जैसे शब्द लो।
+- हर घटना सिर्फ़ एक बार। सिर्फ़ sources की बातें; कोई नाम, तारीख, संवाद या भावना मत गढ़ो। जो नहीं पता, उसे छोड़ दो।
+- कुल लगभग {words} शब्द। नमस्कार, like-subscribe, धन्यवाद नहीं।
+
+घटनाओं का क्रम:
+{beats}
+
+SOURCES:
+{str(facts)[:70000]}
+
+सिर्फ़ कहानी लिखो। सबसे पहले [HOOK] लिखो, फिर hook, फिर [STORY], फिर बाकी कहानी। कोई और heading, list या note नहीं।"""
+
+
+def split_story(text):
+    """The narration -> scenes of about 25 words, cut at sentence ends; the hook scenes are marked."""
+    text = re.sub(r"[*#_`]+", " ", str(text))
+    head, mark, tail = text.partition("[STORY]")
+    pieces = [(head, True), (tail, False)] if mark else [(head, False)]
+    scenes = []
+    for part, is_hook in pieces:
+        cur = []
+        for sent in re.split(r"(?<=[।?!])\s+", " ".join(part.replace("[HOOK]", " ").split())):
+            cur += sent.split()
+            if len(cur) >= 22:
+                scenes.append((" ".join(cur), is_hook))
+                cur = []
+        if cur:
+            scenes.append((" ".join(cur), is_hook))
+    return [{"narration_hi": clean_narration(t), "hook": h} for t, h in scenes if t.strip()]
+
+
 def write_script(topic, cat, style, target_sec, facts, wpm):
-    """Writes about the number of words the chosen length needs. Long stories are written in parts, each with its own stretch of the timeline."""
+    """The whole story in ONE piece (so it has one thread), then pictures and source ids are added to it."""
     words = int(target_sec / 60 * wpm)
     beats = CASE["beats"]
     if not beats:
         try:
             beats = CASE["beats"] = case_file(topic, facts)
         except Exception as e:  # noqa
-            log("timeline still missing:", str(e)[:100])
-    if beats:      # few known facts = a shorter video, never the same story again
-        most = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2) + 65 * len(beats)
-        if words > most:
-            log(f"only {len(beats)} timeline steps: the script is limited to ~{most} words instead of {words}")
-            words = most
+            log("timeline could not be made:", str(e)[:100])
+    if beats:      # few known facts = a shorter video, never padding
+        words = min(words, int((HOOK["words_lo"] + HOOK["words_hi"]) / 2) + 80 * len(beats))
     CASE["words"] = words
-    CASE["info"] = (f"Story: {len(SRC_LIST)} source pages ({sum(len(v['text'].split()) for v in SRC_PARAS.values())} words), timeline {len(beats)} steps, "
+    CASE["info"] = (f"Story: {len(SRC_LIST)} source pages ({sum(len(v['text'].split()) for v in SRC_PARAS.values())} words), {len(beats)} events, "
                     f"target {words} words ({int(target_sec / 60 * wpm)} for the chosen time)")
     log(CASE["info"])
-    k = 1 if (words <= 800 or len(beats) < 8) else min(math.ceil(words / 600), len(beats) // 4)   # without a timeline: ONE part only
-    weights = [max(80, words / k - (HOOK["words_lo"] + HOOK["words_hi"]) / 2)] + [words / k] * (k - 1)
-    scenes, first, done_w = [], None, 0.0
-    for i in range(k):
-        a = round(len(beats) * done_w / sum(weights))
-        done_w += weights[i]
-        mine = beats[a:round(len(beats) * done_w / sum(weights))]
-        part_words = int(words / k)
-        per_step = max(25, int(part_words / max(1, len(mine)))) if mine else 0
-        told = " ".join(sc["narration_hi"] for sc in scenes)
-        note = ""
-        if mine:
-            note += ("\nTIMELINE FOR THIS PART (after the hook if there is one, tell these in exactly this order, with all the detail the sources give; "
-                     "nothing from later steps). Combine what ALL the sources say about each step into one telling; give each step about "
-                     f"{per_step} words so that this part has {part_words} words:\n- " + "\n- ".join(mine))
-        if k > 1:
-            note += f"\nThis is PART {i + 1} of {k} of ONE continuous story. " + ("Do not end it yet." if i < k - 1 else "This is the last part: finish the story.")
-        if i:
-            note += "\nNO hook, greeting or restart. Continue from the last sentence and never repeat anything.\nSTORY SO FAR:\n" + told
-        PLAIN_PART[0] = i > 0
-        part = None
+    prompt, best = story_prompt(topic, words, facts), []
+    for attempt in (1, 2):
+        more = ""
+        if best:
+            have = sum(len(x["narration_hi"].split()) for x in best)
+            more = (f"\n\nतुम्हारा पिछला draft {have} शब्द का था, चाहिए लगभग {words}। उसी कहानी को दोबारा पूरा लिखो, "
+                    + ("sources की और बारीकियाँ जोड़कर (दोहराकर नहीं)।" if have < words else "कम ज़रूरी बातें हटाकर।") + "\nपिछला draft:\n"
+                    + " ".join(x["narration_hi"] for x in best))
         try:
-            for attempt in (1, 2):
-                more = "" if attempt == 1 else f"\nIMPORTANT: write about {part_words} spoken words; your last answer was unusable or too short."
-                try:
-                    got = validate_script(gemini_json(build_script_prompt(topic, cat, style, target_sec / k, facts, part_words) + note + more, 0.6),
-                                          min_scenes=3)
-                    if part is None or word_count(got) > word_count(part):
-                        part = got
-                    if word_count(part) >= part_words * 0.85:
-                        break
-                except Exception as e:  # noqa
-                    log(f"script part {i + 1}/{k} failed (try {attempt}): {str(e)[:100]}")
-        finally:
-            PLAIN_PART[0] = False
-        if part is None:
-            raise ValueError(f"script part {i + 1} could not be written")
-        if i:
-            for sc in part["scenes"]:
-                sc.pop("hook", None)
-        first = first or part
-        scenes += part["scenes"]
-        log(f"script part {i + 1}/{k}: {word_count(part)} words, timeline steps {len(mine)}")
-    first["scenes"] = scenes
-    return first
+            text, _ = gemini(prompt + more, temperature=0.8)
+            got = split_story(text)
+            if len(got) >= 4 and (not best or abs(sum(len(x["narration_hi"].split()) for x in got) - words)
+                                  < abs(sum(len(x["narration_hi"].split()) for x in best) - words)):
+                best = got
+        except Exception as e:  # noqa
+            log(f"story writing failed (try {attempt}):", str(e)[:120])
+        if best and abs(sum(len(x["narration_hi"].split()) for x in best) - words) <= words * 0.12:
+            break
+    if not best:
+        raise ValueError("the story could not be written")
+    meta = {}
+    for a in range(0, len(best), 25):
+        part = {str(i): best[i]["narration_hi"] for i in range(a, min(a + 25, len(best)))}
+        ask = ('"title_hi" (curiosity title in Hindi), "mood", "tags" (8 search tags), ' if a == 0 else "")
+        try:
+            out = gemini_json(f"Scenes of a Hindi true story about {topic}. Return ONLY JSON with {ask}and \"s\": "
+                              '{"<scene number>": {"src": "id of the source passage that supports it, or \"\"", "prompt": "one realistic photo in English showing exactly '
+                              'this moment, with every person (gender, age), their facial expression and pose"}}. '
+                              f"mood is one of {', '.join(MOOD_NAMES)}.\nPASSAGES:\n{passages_block()[:30000]}\nSCENES:\n" + json.dumps(part, ensure_ascii=False), 0.3)
+            meta.update({k: out[k] for k in ("title_hi", "mood", "tags") if k in out})
+            for k, v in (out.get("s") or {}).items():
+                if k in part and isinstance(v, dict):
+                    sc = best[int(k)]
+                    sc["src"] = str(v.get("src") or "")
+                    sc["shots"] = [{"text_hi": sc["narration_hi"], "prompt_en": str(v.get("prompt") or "")}]
+        except Exception as e:  # noqa
+            log("picture descriptions failed for some scenes:", str(e)[:100])
+    for sc in best:
+        sc.setdefault("shots", [{"text_hi": sc["narration_hi"], "prompt_en": "a tense quiet moment in an Indian village, realistic photo"}])
+    script = validate_script(dict(meta, scenes=best), min_scenes=1)
+    log(f"story written in one piece: {word_count(script)} words, {len(script['scenes'])} scenes")
+    return script
 
 
 def remove_repeats(script):
@@ -1758,6 +1810,18 @@ def tts_gemini(text, out_path):
     _tts_gemini_once(text, out_path)
 
 
+HOOK_STYLE = os.environ.get("HOOK_STYLE") or (
+    "Speak as ONE single male Hindi storyteller, the same voice as the rest of the video. This is the OPENING HOOK of a gripping true story: "
+    "very energetic, fast paced, urgent and confident, like a top Indian YouTube creator grabbing the viewer. Run each sentence straight into the next "
+    "with NO pause and no breath gap; rising, curious intonation at the end of sentences. No shouting")
+HOOK_TEXT = [""]
+
+
+def is_hook_text(text):
+    key = " ".join(re.findall(r"[\u0900-\u097f]+", text)[:5])
+    return bool(key) and key in HOOK_TEXT[0]
+
+
 def _tts_gemini_once(text, out_path):
     """Gemini speech (more natural, free tier has a small quota). Raises on any problem."""
     if not GEMINI_KEY:
@@ -1765,7 +1829,7 @@ def _tts_gemini_once(text, out_path):
     gap = time.time() - _tts_last[0]
     if gap < GEMINI_TTS_GAP:
         time.sleep(GEMINI_TTS_GAP - gap)
-    style = VOICE_STYLE
+    style = HOOK_STYLE if is_hook_text(text) else VOICE_STYLE
     prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
@@ -1966,10 +2030,63 @@ def apply_voice_eq(voice):
 HOOK_SPEED = float(os.environ.get("HOOK_SPEED") or "1.05")   # the hook alone is spoken this much faster than the rest
 
 
+def tighten_hook(voice, scenes, n):
+    """Cuts the silences between the sentences of the hook (about 0.06 s stays) and moves the timings with them."""
+    np = _np()
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(voice), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"], capture_output=True).stdout
+    x = np.frombuffer(raw, np.int16).copy()
+    rate, step = 44100, 441
+    end = min(len(x), int(sum(sc["dur"] for sc in scenes[:n]) * rate))
+    frames = x[:end - end % step].astype(np.float32).reshape(-1, step)
+    if not len(frames):
+        return voice
+    rms = np.sqrt((frames ** 2).mean(axis=1))
+    quiet = rms < max(120.0, 0.06 * float(np.percentile(rms, 90)))
+    keep = np.ones(len(x), bool)
+    i = 0
+    while i < len(quiet):
+        j = i
+        while j < len(quiet) and quiet[j] == quiet[i]:
+            j += 1
+        if quiet[i] and (j - i) * step > 0.12 * rate:
+            keep[i * step + int(0.03 * rate):j * step - int(0.03 * rate)] = False
+        i = j
+    kept = np.concatenate([[0], np.cumsum(keep)])
+
+    def moved(t):
+        return float(kept[min(len(x), max(0, int(round(t * rate))))]) / rate
+    start = 0.0
+    for sc in scenes[:n]:
+        dur = sc["dur"]
+        new0 = moved(start)
+
+        def rel(v, s0=start, n0=new0):
+            return moved(s0 + v) - n0
+        sc["dur"] = rel(dur)
+        if sc.get("speech_dur"):
+            sc["speech_dur"] = rel(sc["speech_dur"])
+        if sc.get("wt"):
+            sc["wt"] = [(rel(a), rel(b)) for a, b in sc["wt"]]
+        if sc.get("sent"):
+            sc["sent"] = [(a, b, rel(s0_), rel(s1_)) for a, b, s0_, s1_ in sc["sent"]]
+        start += dur
+    out = Path(voice).with_name("voice_tight.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", str(out)],
+                   input=x[keep].tobytes(), check=True)
+    log(f"hook pauses cut: {(len(x) - int(keep.sum())) / rate:.1f}s")
+    return out
+
+
 def speed_up_hook(voice, scenes):
     """Tempo change (same pitch) of the hook part of the narration only; every timing of the hook scenes moves with it."""
     n = hook_scenes(scenes) if len(scenes) > 1 else 0
-    if not n or abs(HOOK_SPEED - 1.0) < 0.001:
+    if not n:
+        return voice
+    try:
+        voice = tighten_hook(voice, scenes, n)
+    except Exception as e:  # noqa
+        log("hook pauses could not be cut:", type(e).__name__, str(e)[:100])
+    if abs(HOOK_SPEED - 1.0) < 0.001:
         return voice
     end = sum(sc["dur"] for sc in scenes[:n])
     out = Path(voice).with_name("voice_hook.wav")
@@ -1990,6 +2107,7 @@ def speed_up_hook(voice, scenes):
 
 
 def make_voice_auto(scenes, tdir):
+    HOOK_TEXT[0] = " ".join(" ".join(re.findall(r"[\u0900-\u097f]+", sc["narration_hi"])) for sc in scenes[:hook_scenes(scenes)])
     return speed_up_hook(apply_voice_eq(_make_voice_raw(scenes, tdir)), scenes)
 
 
@@ -3302,11 +3420,11 @@ def empty_side(img):
 
 DISCLAIMER_SEC = float(os.environ.get("DISCLAIMER_SEC") or "2")   # 0 = no disclaimer
 DISCLAIMER_TEXT = os.environ.get("DISCLAIMER_TEXT") or (
-    "यह वीडियो सिर्फ जानकारी और जागरूकता के लिए है। इसमें बताई गई बातें न्यूज़ रिपोर्ट्स, पब्लिक रिकॉर्ड और बताए गए सोर्स पर आधारित हैं। "
-    "जब तक कोर्ट किसी को दोषी न माने, तब तक हर आरोपी निर्दोष माना जाता है। "
-    "किसी व्यक्ति, परिवार, धर्म, जाति, समुदाय या संस्था को बदनाम करना हमारा मकसद नहीं है। "
-    "हम किसी भी तरह के अपराध, हिंसा या अंधविश्वास का समर्थन नहीं करते। "
-    "कुछ तस्वीरें सिर्फ समझाने के लिए हैं और AI से बनी हो सकती हैं। दर्शक अपनी समझ से काम लें।")
+    "This video is made only for information and awareness. It is based on news reports, public records and the sources listed. "
+    "Every accused person is innocent unless proven guilty by a court. "
+    "We do not intend to defame any person, family, religion, caste, community or institution. "
+    "We do not support any kind of crime or superstition. "
+    "Some pictures are only for illustration and may be AI generated. Viewer discretion is advised.")
 
 
 def hook_end(scenes):
@@ -3895,28 +4013,83 @@ def thumb_finish(src, out, zx=0.35, zy=0.4, inset=True):
     im.save(out, quality=92)
 
 
+def compose_thumb(bg, person, inset, out, flip=False, colour=(255, 25, 25)):
+    """YouTube explainer style without text: dark graded scene, big person with a glowing outline, framed evidence picture, red arrow."""
+    from PIL import ImageEnhance
+    TW, TH = 1280, 720
+    base = ImageOps.fit(Image.open(bg).convert("RGB"), (TW, TH), Image.LANCZOS)
+    grey = ImageOps.grayscale(base)
+    base = Image.blend(ImageOps.colorize(grey, (6, 2, 8), (colour[0], colour[1] + 90, colour[2] + 90)).convert("RGB"), base, 0.45)
+    base = ImageEnhance.Brightness(ImageEnhance.Contrast(base).enhance(1.25)).enhance(0.62).convert("RGBA")
+    mask = subject_mask(person)
+    hero = ImageOps.fit(Image.open(person).convert("RGB"), (OW, OH), Image.LANCZOS)
+    box = mask.getbbox() if mask is not None else None
+    if box:
+        cut = hero.crop(box).convert("RGBA")
+        alpha = mask.crop(box).convert("L")
+    else:              # no cut-out possible: a soft-edged portrait
+        cut = ImageOps.fit(hero, (560, 720), Image.LANCZOS).convert("RGBA")
+        alpha = Image.new("L", cut.size, 0)
+        ImageDraw.Draw(alpha).rounded_rectangle((30, 30, 530, 760), 90, fill=255)
+        alpha = alpha.filter(ImageFilter.GaussianBlur(18))
+    k = min(int(TH * 0.97) / cut.height, int(TW * 0.6) / cut.width)
+    size = (max(1, int(cut.width * k)), max(1, int(cut.height * k)))
+    cut, alpha = cut.resize(size, Image.LANCZOS), alpha.resize(size, Image.LANCZOS)
+    cut = ImageEnhance.Sharpness(ImageEnhance.Contrast(cut).enhance(1.12)).enhance(1.6)
+    cut.putalpha(alpha)
+    px = 20 if flip else TW - size[0] - 20
+    py = TH - size[1]
+    full = Image.new("L", (TW, TH), 0)
+    full.paste(alpha, (px, py))
+    for grow, blur, strength in ((31, 26, 0.95), (13, 4, 1.0)):
+        halo = full.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(blur)).point(lambda v, s_=strength: int(v * s_))
+        layer = Image.new("RGBA", (TW, TH), colour + (0,))
+        layer.putalpha(halo)
+        base.alpha_composite(layer)
+    base.alpha_composite(cut, (px, py))
+    if inset and Path(inset).exists():
+        iw, ih = 430, 300
+        pic = ImageEnhance.Contrast(ImageOps.fit(Image.open(inset).convert("RGB"), (iw, ih), Image.LANCZOS)).enhance(1.3)
+        card = ImageOps.expand(pic, 10, fill=(255, 255, 255)).convert("RGBA").rotate(5 if flip else -5, expand=True, resample=Image.BICUBIC)
+        ix = TW - card.width - 45 if flip else 45
+        shadow = Image.new("RGBA", card.size, (0, 0, 0, 0))
+        shadow.putalpha(card.getchannel("A").point(lambda v: int(v * 0.7)))
+        base.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10)), (ix + 14, 92))
+        base.alpha_composite(card, (ix, 70))
+        d = ImageDraw.Draw(base)
+        sx, sy = (ix + 80, 440) if flip else (ix + card.width - 80, 440)
+        ex, ey = (px + size[0] - 30, 590) if flip else (px + 30, 590)
+        ex = max(sx - 330, min(sx + 330, ex))
+        ang = math.atan2(ey - sy, ex - sx)
+        head = [(ex + 48 * math.cos(ang), ey + 48 * math.sin(ang))] + [(ex + 42 * math.cos(ang + t), ey + 42 * math.sin(ang + t)) for t in (2.3, -2.3)]
+        d.line((sx, sy, ex, ey), fill=(255, 225, 0), width=22)
+        d.polygon(head, fill=(255, 225, 0))
+    base.convert("RGB").save(out, quality=93)
+
+
 def make_thumbs_visual(script, topic_en, imgdir, outdir):
-    """Two text-free thumbnails, each painted for this story."""
-    plan = gemini_json(f"""Plan 2 different YouTube thumbnail PICTURES for this true story. They have NO text at all, so the picture alone must create strong curiosity (click-worthy but honest).
+    """Two text-free thumbnails in explainer-channel style, painted for this story."""
+    opening = " ".join(sc["narration_hi"] for sc in script["scenes"][:6])[:900]
+    plan = gemini_json(f"""Plan a click-worthy but honest YouTube thumbnail (NO text) for this true story. Everything must come from THIS story: its people, age, clothes, place, key object.
 STORY: {topic_en}
-HOOK: {script['scenes'][0]['narration_hi'][:400]}
-Each: one huge emotional focal point (e.g. a shocked or frightened face of an anonymous person in close-up) plus one mysterious story object or place behind, matching this story's real setting in India; dramatic light, strong colour contrast.
-No gore, no blood, no weapons pointed at people, no bodies, no children in danger, no likeness of a real person, no letters or signs.
-Return ONLY JSON: {{"shots": [{{"prompt": "...", "zx": 0.3, "zy": 0.4}}, {{"prompt": "...", "zx": 0.7, "zy": 0.4}}]}}  (zx, zy = where the most intriguing detail is, 0..1)""", 0.8)
-    res = []
-    for k, sh in enumerate(plan["shots"][:2]):
-        hero = imgdir / f"thumb_visual{k}.png"
-        if not img_cloudflare(str(sh["prompt"])[:600] + ", ultra detailed cinematic photo, dramatic lighting, vivid colours, no text, no watermark", hero, (1920, 1080), (1344, 756)):
-            continue
-        try:
-            zx, zy = min(0.85, max(0.15, float(sh.get("zx")))), min(0.8, max(0.2, float(sh.get("zy"))))
-        except Exception:  # noqa
-            zx, zy = 0.35, 0.4
-        out = outdir / ("thumbnail.jpg" if not res else "thumbnail_alt.jpg")
-        thumb_finish(hero, out, zx, zy, inset=not res)
-        res.append(out)
-    if not res:
+OPENING: {opening}
+Return ONLY JSON:
+{{"person": "the story's main person as a waist-up portrait: gender, age, clothes of the region, a strong emotion looking into the camera, plain dark grey studio background, rim light",
+ "background": "the story's key place as a dramatic wide photo, no people in front",
+ "evidence": "the one object or moment of the story that raises the biggest question, close-up"}}
+No gore, no blood, no weapons pointed at people, no bodies, no likeness of a real person, no letters.""", 0.7)
+    tail = ", ultra detailed cinematic photo, dramatic lighting, no text, no watermark"
+    paths = {}
+    for key in ("person", "background", "evidence"):
+        p = imgdir / f"thumb_{key}.png"
+        if img_cloudflare(str(plan.get(key) or topic_en)[:600] + tail, p, (1920, 1080), (1344, 756)):
+            paths[key] = p
+    if "person" not in paths or "background" not in paths:
         raise RuntimeError("no thumbnail picture could be painted: " + fail_summary())
+    res = []
+    for flip, colour, name in ((False, (255, 25, 25), "thumbnail.jpg"), (True, (255, 170, 0), "thumbnail_alt.jpg")):
+        compose_thumb(paths["background"], paths["person"], paths.get("evidence"), outdir / name, flip, colour)
+        res.append(outdir / name)
     return res
 
 
@@ -4158,6 +4331,33 @@ Rules: only people who really appear or are named in the story, the main person 
     return CAST
 
 
+def more_pictures(scenes):
+    """A long sentence gets several pictures, one for each part of what it tells, so that the video keeps gliding."""
+    added = 0
+    for sc in scenes:
+        new = []
+        for sh in sc.get("shots") or []:
+            w = str(sh.get("text_hi") or "").split()
+            n = min(3, max(2, round(len(w) / 14))) if len(w) >= 20 else 1     # about 5 s per picture
+            if n == 1:
+                new.append(sh)
+                continue
+            cuts = [0]
+            for j in range(1, n):      # cut at a comma near the even place
+                mid = j * len(w) // n
+                near = [i + 1 for i in range(max(cuts[-1] + 4, mid - 4), min(len(w) - 4, mid + 4)) if w[i].endswith(",")]
+                cuts.append(min(near, key=lambda i: abs(i - mid)) if near else mid)
+            cuts.append(len(w))
+            angles = ("", "close-up of the face and its expression, same moment: ", "another angle showing what happens next: ")
+            for j in range(n):
+                p = dict(sh, text_hi=" ".join(w[cuts[j]:cuts[j + 1]]), prompt_en=angles[j] + str(sh.get("prompt_en") or ""))
+                p.pop("image", None)
+                new.append(p)
+            added += n - 1
+        sc["shots"] = new
+    log(f"extra pictures for long sentences: {added}")
+
+
 def cast_apply(sh, r):
     """Rebuild one picture prompt from the fixed descriptions + what happens in this sentence (who, how many people, the feeling)."""
     ids = [c for c in (r.get("chars") or []) if c in CAST["chars"]][:3]
@@ -4174,7 +4374,8 @@ def cast_apply(sh, r):
     if crowd:
         fr = fr if fr in ("medium", "wide") else "wide"      # a group needs room
     who = "" if crowd else clean_short(r.get("people"), 140)
-    parts = [f"{fr} shot, " + (f"Exactly these people: {who}; " if who else "") + act]
+    feel = clean_short(r.get("emotion_en"), 70)
+    parts = [f"{fr} shot, " + (f"clear facial expression {feel}, " if feel else "") + (f"Exactly these people: {who}; " if who else "") + act]
     if crowd:
         parts.append(f"a loose group of {crowd + len(ids)} clearly separate people in total standing side by side (not overlapping, most faces visible), the named characters among them, the others ordinary villagers of the same region")
     emo = clean_short(r.get("emotion_en"), 160)
@@ -4511,10 +4712,7 @@ def pipeline():
     if block_:
         facts = (facts or "") + "\n\n" + block_
     script = write_script(topic_en, cat, style, target, facts, wpm)
-    script = fit_hook(script, facts)
-    if FIXED_SEC:
-        script = fit_words(script, CASE.get("words") or int(target / 60 * wpm), facts)
-    script = remove_repeats(simplify_words(flow_pass(script)))
+    script = simplify_words(script)          # nothing else rewrites the story
     log(f"final script: {word_count(script)} words for {fmt_time(target)} at {wpm:.0f} words/min; the voice is made once")
     if custom:   # the video carries the owner's title
         own = TITLE_LOCK["t"] if re.search("[\u0900-\u097f]", TITLE_LOCK["t"]) else str(brief.get("title_hi") or TITLE_LOCK["t"])
@@ -4548,6 +4746,7 @@ def pipeline():
     story_context(topic_en, script)
     try:
         snap_to_sentences(scenes, topic_en)
+        more_pictures(scenes)
     except Exception as e:  # noqa
         log("snap_to_sentences failed:", type(e).__name__, str(e)[:100])
     try:
@@ -6297,7 +6496,7 @@ def anchor_words(rows, plan):
     for o in plan:
         r = by.get(o["row"])
         rx = ANCHOR_RE.get(o["kind"])
-        if not (r and rx and r.get("words")) or o.get("split"):
+        if not (r and rx and r.get("words")) or o.get("split") or o["kind"] in ("question", "red_cross", "month_slider"):
             continue
         text = " ".join(w[0] for w in r["words"])
         m = rx.search(text)
@@ -6531,7 +6730,7 @@ def prep_month_slider(ov):
     col = fx_blank(colw, lh * len(order))
     for i, v in enumerate(order):
         col.alpha_composite(dsp[v], ((colw - dsp[v].width) // 2, i * lh))
-    t_roll = 1.8
+    t_roll = 0.9
     xr, yc = 0.84 * W, 0.58 * H
     gap = 12
     steps = len(order) - 1
@@ -9060,7 +9259,6 @@ def fx_prepare(scenes, topic, imgdir):
     place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     anchor_words(rows, plan)
-    place_inserts(rows, plan)
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
     for o in [x for x in plan if x["kind"] in ("name_patti", "relation_names")]:
@@ -9275,6 +9473,18 @@ ANCHOR_RE = {"question": ASKS_RE, "red_cross": SAYS_NO_RE, "year_slider": re.com
              "month_slider": re.compile(r"(साल|महीन|हफ्त|हफ़्त|दिन)")}
 
 
+def spoken_at(row, kind):
+    """The second at which the asking word / the "no" is spoken in this sentence."""
+    words = row.get("words") or []
+    if not words:
+        return row["t0"] + 0.4 * (row["t1"] - row["t0"])
+    text = " ".join(w[0] for w in words)
+    rx = re.compile(r"(क्यों|कैसे|कौन|क्या|कहाँ|आखिर|सवाल)") if kind == "question" else SAYS_NO_RE
+    m = rx.search(text)
+    i = text[:m.start()].count(" ") if m else len(words) // 2
+    return words[min(i, len(words) - 1)][1]
+
+
 def place_questions(rows, plan, ann=None):
     """A question gets the big "?", a "no" the big red cross, in the same place. Each waits 6 s before it comes again. Cards are kept."""
     plan[:] = [o for o in plan if o["kind"] not in ("question", "red_cross")]
@@ -9289,19 +9499,12 @@ def place_questions(rows, plan, ann=None):
             continue
         if r["t0"] - last[kind] < 6.0:
             continue
-        here = [o for o in plan if o["row"] == r["id"] and o["kind"] not in ("spotlight", "year_slider", "place_corner", "month_slider")]
-        end = r["t1"]
-        if here:
-            if r["t1"] - r["t0"] >= 3.0:       # first the sign, then the card
-                end = r["t0"] + min(1.7, (r["t1"] - r["t0"]) / 2)
-                for o in here:
-                    o["t0"], o["split"] = max(o["t0"], end), True
-            elif kind == "question" and all(o["kind"] == "source" for o in here):
-                for o in here:
-                    plan.remove(o)
-            else:
-                continue
-        plan.append({"kind": kind, "p": {}, "assets": {}, "t0": r["t0"], "t1": end, "rt0": r["t0"], "rt1": end, "zones": {"center"}, "row": r["id"], "w": 0})
+        at = spoken_at(r, kind)
+        for o in [o for o in plan if o["row"] == r["id"] and o["kind"] not in ("spotlight", "year_slider", "place_corner", "month_slider")]:
+            if at - r["t0"] < 1.5:           # the word comes at once: the card follows the sign
+                o["t0"], o["split"] = max(o["t0"], at + 2.5), True
+        plan.append({"kind": kind, "p": {}, "assets": {}, "t0": at, "t1": min(r["t1"], at + 2.5), "rt0": r["t0"], "rt1": r["t1"], "zones": {"center"},
+                     "row": r["id"], "w": 0})
         last[kind] = r["t0"]
     plan.sort(key=lambda o: o["t0"])
     log(f"question marks: {sum(o['kind'] == 'question' for o in plan)}, red crosses: {sum(o['kind'] == 'red_cross' for o in plan)}")
@@ -9402,8 +9605,11 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
     live = []
     for o in sorted((x for x in plan if x["kind"] != "spotlight"), key=lambda x: x["t0"]):
         rt0, rt1 = o.get("rt0", o["t0"]), o.get("rt1", o["t1"])
-        t0 = o["t0"] if o.get("split") else max(0.0, o["t0"] - 0.1)      # the spoken moment of its words
-        if not o.get("split") and rt1 - t0 < 2.2:
+        sign = o["kind"] in ("question", "red_cross")
+        t0 = o["t0"] if o.get("split") or sign else max(0.0, o["t0"] - 0.1)      # the spoken moment of its words
+        if o["kind"] == "month_slider":
+            t0 = max(0.0, rt0 - 1.0)          # slides in before; stands in the middle while the sentence is spoken
+        if not (o.get("split") or sign or o["kind"] == "month_slider") and rt1 - t0 < 2.2:
             t0 = max(rt0, rt1 - 2.2)
         if brk and rt0 >= brk - 0.05:
             t0 = max(t0, brk)
@@ -9421,11 +9627,14 @@ def fx_setup(plan, segs, tb, h, imgs, pos, seed):
                 end = min(end, qt0)
                 break
         end = min(end, brk - 0.05 if brk and t0 < brk - 0.05 else total)
+        if o["kind"] in ("question", "red_cross"):
+            j = bisect.bisect_right(tb, t0 + 0.05)
+            end = min(end, t0 + 2.5, tb[j] - 0.05 if j < len(tb) else total)
         k = min(bisect.bisect_right(tb, t0 + 0.2), n - 1)
         ov = dict(o)
         ov["t0"] = t0
         ov.update({"k": k, "img": imgs[k], "pool": list(dict.fromkeys(imgs[max(0, k - 1):k + 2])), "seed": (idx * 977 + int(seed or 0)) % 100000 + 3, "glide": False,
-                   "lock": threading.Lock(), "fn": None, "dead": end - t0 < 0.8, "assets": o.get("assets") or {}})
+                   "lock": threading.Lock(), "fn": None, "dead": end - t0 < (0.35 if o["kind"] in ("question", "red_cross") else 0.8), "assets": o.get("assets") or {}})
         if ov["dead"]:
             ov["skipped"] = True
         style, el, ol = fx_out_for(ov)
@@ -9738,9 +9947,9 @@ def _sfx_get(name):
 # what every overlay sounds like: (seconds after its start, effect, strength 0..1)
 FX_SFX_IN = {
     "name_patti": [(0.45, "stamp", 0.8), (0.45, "whoosh", 0.4)], "relation_names": [(0.35, "whoosh", 0.5), (0.8, "whoosh", 0.4)],
-    "year_slider": [(0.1, "whoosh", 0.5), (0.5, "tick", 0.5), (0.75, "tick", 0.5), (1.0, "tick", 0.5), (1.25, "tick", 0.5), (1.5, "tick", 0.5), (1.9, "thud", 0.7)],
+    "year_slider": [(0.1, "whoosh", 0.5), (0.5, "tick", 0.5), (0.75, "tick", 0.5), (1.0, "tick", 0.5), (1.45, "thud", 0.7)],
     "place_corner": [(0.25, "type", 0.7), (0.4, "type", 0.7), (0.55, "type", 0.7), (0.7, "type", 0.7), (0.85, "type", 0.7), (0.7, "whoosh", 0.3)],
-    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "red_cross": [(0.1, "thud", 0.8)], "insert": [(0.1, "pop", 0.7)], "month_slider": [(0.3, "tick", 0.5), (0.6, "tick", 0.5), (0.9, "tick", 0.5), (1.3, "thud", 0.6)],
+    "talk_bubbles": [(0.05, "pop", 0.9)], "question": [(0.1, "chime", 0.8)], "red_cross": [(0.1, "buzz", 0.6)], "spotlight": [(0.0, "ding", 0.4)], "insert": [(0.1, "pop", 0.7)], "month_slider": [(0.2, "tick", 0.5), (0.4, "tick", 0.5), (0.6, "tick", 0.5), (1.0, "thud", 0.6)],
     "split_compare": [(0.0, "whoosh", 0.7), (0.3, "whoosh", 0.7), (0.6, "stamp", 0.4)], "split_ba": [(0.0, "whoosh", 0.8)], "new_old": [(0.05, "whoosh", 0.6), (0.5, "stamp", 0.5), (0.8, "stamp", 0.5)],
     "past_green": [(0.0, "whoosh", 0.8)], "map_travel": [(0.1, "whoosh", 0.5), (0.9, "swish", 0.7), (1.6, "pop", 0.5)], "multi_map": [(0.1, "whoosh", 0.5), (0.4, "pop", 0.5), (0.8, "pop", 0.5), (1.1, "pop", 0.5), (1.4, "pop", 0.5)],
     "tick_cross": [(0.25, "pop", 0.8), (0.65, "buzz", 0.5), (1.05, "pop", 0.8), (1.45, "buzz", 0.5), (1.85, "pop", 0.8), (2.25, "ding", 0.6)],
@@ -9766,8 +9975,14 @@ def fx_sfx_events(fxs):
         if k == "source":
             st = (ov["p"].get("style") or "")
             lst = FX_SFX_SRC["paper"] if st in ("s10", "s16", "s21", "card_tr", "paper_full", "page_flip", "s19") else FX_SFX_SRC["type"]
+        elif k == "relation_names" and ov["p"].get("at") is not None:      # one sound each time a name appears
+            n_ = len(ov["p"].get("names") or [])
+            lst = [(name_turn_at(ov["p"]["at"], n_, x_, ov["dur"])[1] + 0.1, "whoosh", 0.5)
+                   for x_ in sorted({0.0 if i == 0 else (ov["p"]["at"][i] if ov["p"]["at"][i] is not None else i / n_) * ov["dur"] for i in range(n_)})]
         else:
             lst = FX_SFX_IN.get(k, [(0.0, "whoosh", 0.5)])
+            if k == "map_travel" and ov["p"].get("return"):
+                lst = lst + [(2.0, "swish", 0.7)]
         for off, name, g in lst:
             if off < ov["dur"]:
                 ev.append((t0 + off, name, g))
@@ -9829,6 +10044,22 @@ def same_picture(a, b):
         return Path(a).stat().st_size == Path(b).stat().st_size and Path(a).read_bytes() == Path(b).read_bytes()
     except OSError:
         return False
+
+
+def ai_tag():
+    """The small "AI Image" text, sized and placed like the usual "Generative AI" mark: 2.4% from the left, near the bottom."""
+    font = load_font(max(14, int(H * 0.026)), "pop_m")
+    box = font.getbbox("AI Image")
+    im = Image.new("RGBA", (box[2] + 8, box[3] + 8), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.text((3, 3), "AI Image", font=font, fill=(0, 0, 0, 170))
+    d.text((2, 2), "AI Image", font=font, fill=(255, 255, 255, 225))
+    return im
+
+
+def is_ai_picture(path):
+    """Everything that was not recorded as a real photo of a picture source is AI made."""
+    return PHOTO_CREDIT.get(str(path), AI_CREDIT) == AI_CREDIT
 
 
 def build_video(scenes, tdir, seed=None):
@@ -9896,6 +10127,7 @@ def build_video(scenes, tdir, seed=None):
     if fxs:
         log(f"edit fx: {len(fxs)} overlays are glued to their pictures")
     N = int(round(T * FPS))
+    mark = ai_tag()
     CH_ = 240  # the video is rendered in pieces of 8 seconds, several at the same time
 
     def render_chunk(c):
@@ -9923,6 +10155,8 @@ def build_video(scenes, tdir, seed=None):
                 fr_ = _flat_frame(cv, cx0, cy0, ux, uy)
                 if fxs:  # the editing techniques: overlays glued to the picture (the glide itself is not touched)
                     fr_ = fx_apply(fr_, fxs, t, ux, uy, pos)
+                if is_ai_picture(imgs[min(bisect.bisect_right(tb, t), n - 1)]):
+                    fr_.paste(mark, (int(W * 0.024), int(H * 0.952) - mark.height // 2), mark)
                 yield fr_
         part = tdir / f"glide_{c:04d}.mp4"
         _pipe_encode(part, frames())
