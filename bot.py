@@ -1812,9 +1812,10 @@ def tts_gemini(text, out_path):
 
 HOOK_STYLE = os.environ.get("HOOK_STYLE") or (
     "Speak as ONE single male Hindi storyteller, the same voice as the rest of the video. This is the OPENING HOOK of a gripping true story: "
-    "very energetic, fast paced, urgent and confident, like a top Indian YouTube creator grabbing the viewer. Run each sentence straight into the next "
-    "with NO pause and no breath gap; rising, curious intonation at the end of sentences. No shouting")
+    "energetic, urgent and confident at a NORMAL speaking speed (do not rush), like a top Indian YouTube creator grabbing the viewer. Keep the sentences flowing "
+    "with only tiny pauses; rising, curious intonation at the end of sentences. No shouting")
 HOOK_TEXT = [""]
+HOOK_N = [0]
 
 
 def is_hook_text(text):
@@ -1832,7 +1833,7 @@ def _tts_gemini_once(text, out_path):
     style = HOOK_STYLE if is_hook_text(text) else VOICE_STYLE
     prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
+            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.25, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
     last = None
     for model in ([_tts_model[0]] if _tts_model[0] else GEMINI_TTS_MODELS):
@@ -1900,6 +1901,52 @@ def match_loudness(wav, target=-20.0):
         out.replace(wav)
 
 
+def _voice_profile(x, rate=44100):
+    """(median pitch in Hz, average spectrum in bands) of a piece of speech."""
+    np = _np()
+    n = 2048
+    fr = x[:len(x) - len(x) % n].reshape(-1, n)
+    if not len(fr):
+        return 0.0, None
+    e = np.sqrt((fr ** 2).mean(axis=1))
+    fr = fr[e > 0.4 * np.percentile(e, 80)]
+    spec = np.abs(np.fft.rfft(fr * np.hanning(n), axis=1)) ** 2
+    edges = (np.array([80, 160, 300, 600, 1000, 1800, 3000, 5000, 8000, 12000]) * n / rate).astype(int)
+    bands = np.array([10 * np.log10(spec[:, a:b].mean() + 1e-9) for a, b in zip(edges[:-1], edges[1:])])
+    ac = np.fft.irfft(np.abs(np.fft.rfft(fr, 2 * n, axis=1)) ** 2, axis=1)[:, :n]
+    lo, hi = rate // 260, rate // 70
+    lag = lo + ac[:, lo:hi].argmax(axis=1)
+    voiced = ac[np.arange(len(ac)), lag] > 0.35 * ac[:, 0]
+    return (float(np.median(rate / lag[voiced])) if voiced.sum() > 5 else 0.0), bands - bands.mean()
+
+
+def match_voice(path, ref, is_story):
+    """Pulls the pitch and the tone of every spoken piece to those of the first story piece, so the pieces sound like one recording."""
+    np = _np()
+    try:
+        x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
+                                         capture_output=True, check=True).stdout, np.int16).astype(np.float32)
+        f0, bands = _voice_profile(x)
+        if bands is None:
+            return
+        if "bands" not in ref:
+            if is_story:
+                ref.update(f0=f0, bands=bands)
+            return
+        gain = np.clip(ref["bands"] - bands, -5.0, 5.0)
+        centres = [113, 219, 424, 775, 1342, 2324, 3873, 6325, 9800]
+        freq = np.fft.rfftfreq(len(x), 1 / 44100)
+        y = np.fft.irfft(np.fft.rfft(x) * 10 ** (np.interp(freq, centres, gain) / 20), len(x))
+        ratio = min(1.06, max(0.94, ref["f0"] / f0)) if f0 and ref.get("f0") else 1.0
+        tmp = Path(str(path) + ".m.wav")
+        af = f"asetrate={int(44100 * ratio)},aresample=44100,atempo={1 / ratio:.4f}" if abs(ratio - 1) > 0.012 else "anull"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-af", af, "-c:a", "pcm_s16le", str(tmp)],
+                       input=np.clip(y, -32767, 32767).astype(np.int16).tobytes(), check=True)
+        tmp.replace(path)
+    except Exception as e:  # noqa
+        log("voice piece could not be matched:", type(e).__name__, str(e)[:80])
+
+
 def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
     Long silences are shortened and the speed is set here (compressor, equaliser and level follow in apply_voice_eq):
@@ -1913,6 +1960,12 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
         for a, b in (sentence_ranges(wds) or [[0, len(wds)]]):
             sents.append((i, a, b, " ".join(wds[a:b])))
     chunks = _voice_chunks(sents, chunk_words)
+    split = []       # the hook has its own delivery: it never shares a piece with the story
+    for idxs in chunks:
+        a_ = [k for k in idxs if sents[k][0] < HOOK_N[0]]
+        b_ = [k for k in idxs if sents[k][0] >= HOOK_N[0]]
+        split += [g for g in (a_, b_) if g]
+    chunks, voice_ref = split, {}
     gap, tail = tdir / "gap.wav", tdir / "tail.wav"
     for p_, d_ in ((gap, VOICE_GAP), (tail, 0.8)):
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{d_:.3f}", "-c:a", "pcm_s16le", p_])
@@ -1955,7 +2008,9 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 time.sleep(3)
         else:
             raise RuntimeError(f"voice piece {ci + 1}/{len(chunks)} could not be made: {last_err}")
+        match_voice(wav, voice_ref, is_story=bool(idxs) and sents[idxs[0]][0] >= HOOK_N[0])
         match_loudness(wav)
+        d = ffprobe_dur(wav)
         loc = []
         if len(idxs) > 1:
             weights = [max(1, sum(len(w) + 1 for w in sents[k][3].split())) for k in idxs]
@@ -2027,7 +2082,7 @@ def apply_voice_eq(voice):
     return out
 
 
-HOOK_SPEED = float(os.environ.get("HOOK_SPEED") or "1.05")   # the hook alone is spoken this much faster than the rest
+HOOK_SPEED = float(os.environ.get("HOOK_SPEED") or "1.0")   # the hook alone is spoken this much faster than the rest
 
 
 def tighten_hook(voice, scenes, n):
@@ -2048,8 +2103,8 @@ def tighten_hook(voice, scenes, n):
         j = i
         while j < len(quiet) and quiet[j] == quiet[i]:
             j += 1
-        if quiet[i] and (j - i) * step > 0.12 * rate:
-            keep[i * step + int(0.03 * rate):j * step - int(0.03 * rate)] = False
+        if quiet[i] and (j - i) * step > 0.20 * rate:
+            keep[i * step + int(0.07 * rate):j * step - int(0.07 * rate)] = False
         i = j
     kept = np.concatenate([[0], np.cumsum(keep)])
 
@@ -2107,6 +2162,7 @@ def speed_up_hook(voice, scenes):
 
 
 def make_voice_auto(scenes, tdir):
+    HOOK_N[0] = hook_scenes(scenes) if len(scenes) > 1 else 0
     HOOK_TEXT[0] = " ".join(" ".join(re.findall(r"[\u0900-\u097f]+", sc["narration_hi"])) for sc in scenes[:hook_scenes(scenes)])
     return speed_up_hook(apply_voice_eq(_make_voice_raw(scenes, tdir)), scenes)
 
@@ -3212,10 +3268,10 @@ def pick_music_style(mood):
     return k
 
 
-def make_music(duration, out, mood="wonder"):
+def make_music(duration, out, mood="wonder", style=None):
     """Original music: one of 13 styles (Indian flute / sitar / tabla, strings, choir, glass, piano, marimba, drone...), different every video."""
     np = _np()
-    style = pick_music_style(mood)
+    style = style or pick_music_style(mood)
     cfg = MUSIC_STYLES[style]
     MUSIC_USED[0] = style
     log(f"music style: {style} (mood {mood})")
@@ -3443,13 +3499,19 @@ def disclaimer_card(out):
     im.save(out)
 
 
-def insert_disclaimer(video, at):
+def insert_disclaimer(video, at, tail=None):
     """Puts the black disclaimer card into the finished video at second `at`. On the card there is only a sound effect (no voice, no music)."""
     video = Path(video)
     card, hit, tmp = video.with_name("disclaimer.png"), video.with_name("disclaimer.wav"), video.with_name("with_disclaimer.mp4")
     disclaimer_card(card)
     write_wav(hit, sfx_impact(0.7, 1.6))
     D = DISCLAIMER_SEC
+    if tail:      # the hook's suspense music goes on and fades away on the card
+        mixed = video.with_name("disclaimer_mix.wav")
+        run(["ffmpeg", "-y", "-i", hit, "-i", tail, "-filter_complex",
+             f"[0:a]aresample=44100,apad,atrim=0:{D}[h];[1:a]aresample=44100,atrim={at:.3f}:{at + D:.3f},asetpts=PTS-STARTPTS,volume={MUSIC_VOLUME},"
+             f"afade=t=out:st=0:d={D}[m];[h][m]amix=inputs=2:duration=first:normalize=0[o]", "-map", "[o]", "-ac", "2", mixed])
+        hit = mixed
     af = "aresample=44100,aformat=channel_layouts=stereo"
     fc = (f"[0:v]split[a][b];[0:a]asplit[c][d];"
           f"[a]trim=0:{at:.3f},setpts=PTS-STARTPTS,fade=t=out:st={at - 0.3:.3f}:d=0.3,format=yuv420p,setsar=1[v0];"
@@ -3467,6 +3529,22 @@ def insert_disclaimer(video, at):
 def mux_final(silent, voice, music, out, max_mb=None, sfx=None, disclaimer_at=0.0):
     """Voice (only one constant gain) + quiet music that fades in at the start and out at the end. No ducking, no compressor, no processing of the voice."""
     dur = ffprobe_dur(voice)
+    tail = None
+    if disclaimer_at and DISCLAIMER_SEC > 0:
+        try:
+            used = MUSIC_USED[0]
+            tail = Path(music).with_name("hook_music.wav")
+            make_music(disclaimer_at + DISCLAIMER_SEC + 1, tail, "tense", style="dark_strings")
+            MUSIC_USED[0] = used
+            both = Path(music).with_name("music_with_hook.wav")
+            run(["ffmpeg", "-y", "-i", tail, "-i", music, "-filter_complex",
+                 f"[0:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{disclaimer_at:.3f},asetpts=PTS-STARTPTS[h];"
+                 f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start={disclaimer_at:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=1.0[n];"
+                 "[h][n]concat=n=2:v=0:a=1[o]", "-map", "[o]", both])
+            music = both
+        except Exception as e:  # noqa
+            tail = None
+            log("hook music could not be made:", type(e).__name__, str(e)[:120])
     g = _voice_gain_db(voice)
     log(f"voice level: constant gain {g:+.1f} dB (after the EQ)")
     fc = (f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume={g}dB[v];"
@@ -3482,7 +3560,7 @@ def mux_final(silent, voice, music, out, max_mb=None, sfx=None, disclaimer_at=0.
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
     if disclaimer_at and DISCLAIMER_SEC > 0:
         try:
-            insert_disclaimer(out, disclaimer_at)
+            insert_disclaimer(out, disclaimer_at, tail)
             dur += DISCLAIMER_SEC
         except Exception as e:  # noqa
             log("disclaimer could not be added:", type(e).__name__, str(e)[:300])
@@ -4067,6 +4145,27 @@ def compose_thumb(bg, person, inset, out, flip=False, colour=(255, 25, 25)):
     base.convert("RGB").save(out, quality=93)
 
 
+def story_pictures(script):
+    """(person, place, key moment) from the video's OWN painted pictures."""
+    shots = [sh for sc in script["scenes"] for sh in sc.get("shots") or [] if sh.get("image") and Path(sh["image"]).exists()]
+    shots = [sh for sh in shots if is_ai_picture(sh["image"])] or shots
+    if not shots:
+        raise RuntimeError("the video has no picture")
+    people = [sh for sh in shots if PEOPLE_RE.search(str(sh.get("prompt_en") or ""))] or shots
+    person = people[0]["image"]
+    others = [sh["image"] for sh in shots if sh["image"] != person] or [person]
+    return person, others[0], others[len(others) // 2]
+
+
+def thumbs_from_story(script, outdir):
+    person, place, moment = story_pictures(script)
+    res = []
+    for flip, colour, name in ((False, (255, 25, 25), "thumbnail.jpg"), (True, (255, 170, 0), "thumbnail_alt.jpg")):
+        compose_thumb(place, person, moment, outdir / name, flip, colour)
+        res.append(outdir / name)
+    return res
+
+
 def make_thumbs_visual(script, topic_en, imgdir, outdir):
     """Two text-free thumbnails in explainer-channel style, painted for this story."""
     opening = " ".join(sc["narration_hi"] for sc in script["scenes"][:6])[:900]
@@ -4084,8 +4183,9 @@ No gore, no blood, no weapons pointed at people, no bodies, no likeness of a rea
         p = imgdir / f"thumb_{key}.png"
         if img_cloudflare(str(plan.get(key) or topic_en)[:600] + tail, p, (1920, 1080), (1344, 756)):
             paths[key] = p
-    if "person" not in paths or "background" not in paths:
-        raise RuntimeError("no thumbnail picture could be painted: " + fail_summary())
+    if len(paths) < 3:        # the painter's limit is used up: the story's own pictures fill the gaps
+        own = dict(zip(("person", "background", "evidence"), story_pictures(script)))
+        paths = {k: paths.get(k) or own[k] for k in own}
     res = []
     for flip, colour, name in ((False, (255, 25, 25), "thumbnail.jpg"), (True, (255, 170, 0), "thumbnail_alt.jpg")):
         compose_thumb(paths["background"], paths["person"], paths.get("evidence"), outdir / name, flip, colour)
@@ -4810,7 +4910,12 @@ def pipeline():
         thumb, thumb_alt = made[0], (made[1] if len(made) > 1 else None)
     except Exception as e:  # noqa
         log("AI thumbnail failed, a picture of the story is used:", type(e).__name__, str(e)[:160])
-        thumb_finish(real_thumb_image(script, topic_en, imgdir, any_img), thumb, 0.5, 0.4, inset=False)
+        try:
+            made = thumbs_from_story(script, outdir)
+            thumb, thumb_alt = made[0], made[1]
+        except Exception as e2:  # noqa
+            log("thumbnail from the story pictures failed:", type(e2).__name__, str(e2)[:160])
+            thumb_finish(any_img, thumb, 0.5, 0.4, inset=False)
 
     tags3 = " ".join("#" + re.sub(r"\s+", "", t) for t in script["tags"][:3])
     lines = [script["description_hi"], ""]
@@ -6463,6 +6568,8 @@ def prep_red_cross(ov):
     ys, xs = np.mgrid[0:OH, 0:OW].astype(np.float32)
     al = (np.clip(1 - np.hypot((xs / OW - 0.5) / 0.62, (ys / OH - 0.57) / 0.55), 0, 1) ** 0.8 * 175).astype(np.uint8)
     bg = Image.fromarray(np.stack([np.zeros_like(al)] * 3 + [al], -1), "RGBA")
+
+    im = im.resize((190, 190), Image.LANCZOS)
 
     def fn(tl, dur):
         sp = scale_spr(im, max(0.05, ease_back(prog(tl, 0.05, 0.5))))
@@ -8693,6 +8800,9 @@ def fx_rows(scenes):
         for k, (sh, s0, s1) in enumerate(slots):
             if k < len(sent) and len(sent) == len(slots):
                 a, b = sent[k][0], sent[k][1]
+            elif wt and len(wt) >= len(wds) and len(slots) > 1:     # several pictures per sentence: only the words spoken over THIS picture
+                mine = [j for j in range(len(wds)) if s0 <= (wt[j][0] + wt[j][1]) / 2 < (s1 if k < len(slots) - 1 else 1e9)]
+                a, b = (mine[0], mine[-1] + 1) if mine else (0, 0)
             else:
                 a, b = 0, len(wds)
             words = []
@@ -9259,6 +9369,7 @@ def fx_prepare(scenes, topic, imgdir):
     place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     anchor_words(rows, plan)
+    join_repeats(plan)
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
     for o in [x for x in plan if x["kind"] in ("name_patti", "relation_names")]:
@@ -9567,6 +9678,23 @@ def place_inserts(rows, plan):
             last, added = r["t0"], added + 1
     plan.sort(key=lambda o: o["t0"])
     log(f"picture cards for long stays on one picture: {added}")
+
+
+def join_repeats(plan):
+    """The same overlay again on the next picture is one overlay that simply stays while the picture glides."""
+    glued = {"spotlight", "name_patti", "relation_names", "talk_bubbles"}
+    last, out = {}, []
+    for o in sorted(plan, key=lambda x: x["t0"]):
+        p = o.get("p") or {}
+        key = (o["kind"], str(p.get("name") or p.get("names") or p.get("quote") or p.get("year") or p.get("n") or p.get("places") or p.get("lines") or ""))
+        prev = last.get(key)
+        if prev is not None and o["t0"] - prev["t1"] < (3.0 if o["kind"] in glued else 1.5):
+            if o["kind"] not in glued:
+                prev["t1"] = prev["rt1"] = max(prev["t1"], o["t1"])
+            continue
+        last[key] = o
+        out.append(o)
+    plan[:] = out
 
 
 def card_pictures(rows, plan):
