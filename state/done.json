@@ -1521,6 +1521,18 @@
    "voice": "gemini Orus",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2026-12-30T04:34:11+00:00",
+   "topic_en": "The 2010 Chilean Mining Disaster: 33 miners trapped 700 meters underground for 69 days (Copiapó, Chile, 2010)",
+   "title_hi": "चिली की खदान में 33 लोग कैसे ज़िंदा बचे?",
+   "category": "story",
+   "style": "two-versions",
+   "mood": "tense",
+   "seconds": 352,
+   "voice": "gemini Orus",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
