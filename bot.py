@@ -1951,6 +1951,36 @@ def _voice_profile(x, rate=44100):
 
 
 def match_voice(path, ref, is_story):
+    """A long take can drift too: it is matched in stretches of about 18 s (cut at quiet places), shorter pieces as a whole."""
+    np = _np()
+    try:
+        x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
+                                         capture_output=True, check=True).stdout, np.int16)
+        if len(x) < 40 * 44100:
+            return _match_piece(path, ref, is_story)
+        cuts = [0]
+        while len(x) - cuts[-1] > 27 * 44100:
+            a = cuts[-1] + 14 * 44100
+            win = np.abs(x[a:a + 8 * 44100].astype(np.float32))
+            win = win[:len(win) - len(win) % 4410].reshape(-1, 4410).mean(axis=1)
+            cuts.append(a + int(win.argmin()) * 4410 + 2205)
+        cuts.append(len(x))
+        out, part = [], Path(str(path) + ".part.wav")
+        for a, b in zip(cuts[:-1], cuts[1:]):
+            write = ["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", "-f", "wav", str(part)]
+            subprocess.run(write, input=x[a:b].tobytes(), check=True)
+            _match_piece(part, ref, is_story)
+            y = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(part), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
+                                             capture_output=True, check=True).stdout, np.int16)
+            out.append(np.pad(y, (0, max(0, b - a - len(y))))[:b - a])        # the length never changes
+        part.unlink(missing_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", "-f", "wav", str(path)],
+                       input=np.concatenate(out).tobytes(), check=True)
+    except Exception as e:  # noqa
+        log("voice could not be evened out:", type(e).__name__, str(e)[:80])
+
+
+def _match_piece(path, ref, is_story):
     """Pulls the pitch and the tone of every spoken piece to those of the first story piece, so the pieces sound like one recording."""
     np = _np()
     try:
@@ -4425,7 +4455,7 @@ ANATOMY = ("anatomically correct, people stand or sit slightly apart with arms a
            "animals have their own correct anatomy (four legs, no human legs or arms), never a mix of human and animal, no extra or merged limbs, simple clear natural pose")
 CAST_SUFFIX = (REAL_LOOK + ", natural real human faces, no text, no letters, no watermark, no logo, " + ANATOMY)
 
-CAST_FRAMING = ("close-up", "medium", "wide", "over-the-shoulder", "low-angle", "detail")
+CAST_FRAMING = ("medium", "wide", "medium wide", "over-the-shoulder", "low-angle", "detail")
 
 
 def _slug(s):
@@ -4487,7 +4517,7 @@ def more_pictures(scenes):
                 near = [i + 1 for i in range(max(cuts[-1] + 4, mid - 4), min(len(w) - 4, mid + 4)) if w[i].endswith(",")]
                 cuts.append(min(near, key=lambda i: abs(i - mid)) if near else mid)
             cuts.append(len(w))
-            angles = ("", "close-up of the face and its expression, same moment: ", "another angle showing what happens next: ")
+            angles = ("", "medium shot from the waist up showing the expression, same moment: ", "wider shot showing what happens next: ")
             for j in range(n):
                 p = dict(sh, text_hi=" ".join(w[cuts[j]:cuts[j + 1]]), prompt_en=angles[j] + str(sh.get("prompt_en") or ""))
                 p.pop("image", None)
@@ -4624,6 +4654,8 @@ def img_gemini_ref(prompt, out, ref_paths, size=(1920, 1080)):
 def gen_image_cast(prompt, out, refs=(), suffix=None):
     """One attempt, no checking call: the people are stated clearly at the start of the prompt."""
     m = re.search(r"Exactly these people: ([^;.]+)", prompt)
+    if re.search(r"\b(man|woman|boy|girl|person|people|face|child)\b", prompt, re.I):
+        prompt = "Natural human anatomy, one head per person, face upright, seen from a normal distance. " + prompt
     if m:
         who = m.group(1)
         prompt = f"Exactly these people and nobody else: {who}. " + prompt
@@ -5322,7 +5354,7 @@ def _blend_masks():
         rampv = np.minimum(rampv, rampv[::-1])
         r1, r2 = ramp ** 3 * (ramp * (6 * ramp - 15) + 10), rampv ** 3 * (rampv * (6 * rampv - 15) + 10)
         return Image.fromarray((np.outer(r2, r1) * 255).astype(np.uint8), "L")
-    return soft_mask(0.50 * _PW), soft_mask(0.28 * _PW)
+    return soft_mask(0.10 * _PW), soft_mask(0.075 * _PW)    # the joins stay outside what is visible at rest
 
 
 def _graded_panel(path, gain):
@@ -5416,7 +5448,7 @@ def _flat_frame(canvas, x0, y0, ux, uy):
 import bisect
 
 FX_ON = os.environ.get("EDIT_FX", "1") != "0"
-FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "60")    # most extra pictures (for splits, collages, circles...) one video may make
+FX_IMG_MAX = int(os.environ.get("FX_IMAGES_MAX") or "90")    # most extra pictures (for splits, collages, circles...) one video may make
 FX_NET = os.environ.get("FX_NET", "1") != "0"                  # maps: real places / satellite tiles from the internet (falls back to a drawn map)
 OW, OH = int(round(W / 0.84)), int(round(H / 0.84))           # size of one picture panel on the screen (the screen shows 84% of it)
 OX, OY = (OW - W) // 2, (OH - H) // 2                          # where the visible 1280x720 window sits inside the panel
@@ -9407,6 +9439,7 @@ def fx_prepare(scenes, topic, imgdir):
     place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     anchor_words(rows, plan)
+    match_sources(rows, plan)
     fill_diaries(rows, plan)
     join_repeats(plan)
     card_pictures(rows, plan)
@@ -9737,6 +9770,41 @@ def place_inserts(rows, plan):
     log(f"picture cards for long stays on one picture: {added}")
 
 
+def match_sources(rows, plan):
+    """For every source card: the passage and the exact words in it that say what is being spoken right then. No such words = no card."""
+    cards = [o for o in plan if o["kind"] in ("source", "person_fact")]
+    if not (cards and SRC_PARAS and GEMINI_KEY):
+        return
+    text = {r["id"]: r["text"] for r in rows}
+    ids = list(dict.fromkeys(o["row"] for o in cards))
+    listing = "\n".join(f"[{k}] {v['text'][:420]}" for k, v in SRC_PARAS.items())[:90000]
+    found = {}
+    for a in range(0, len(ids), 30):
+        try:
+            out = gemini_json("Below are passages from real articles, then lines of a Hindi story. For each line find the passage that states THAT SAME fact and copy from it, "
+                              "word for word, the 6 to 22 English words that say it. Use different passages and different words for different lines. Leave a line out "
+                              'if no passage says it. Return ONLY JSON {"<line id>": {"src": "passage id", "quote": "..."}}\n' + f"PASSAGES:\n{listing}\nLINES:\n"
+                              + json.dumps({i: text.get(i, "") for i in ids[a:a + 30]}, ensure_ascii=False), 0.0)
+            found.update({str(k): v for k, v in out.items() if isinstance(v, dict)})
+        except Exception as e:  # noqa
+            log("sources could not be matched to the lines:", str(e)[:90])
+            return
+    used = set()
+    for o in cards:
+        v = found.get(str(o["row"])) or {}
+        sid, q = str(v.get("src") or ""), " ".join(str(v.get("quote") or "").split())
+        if sid not in SRC_PARAS or len(q) < 12 or q.lower() not in " ".join(SRC_PARAS[sid]["text"].split()).lower() or q.lower() in used:
+            plan.remove(o)
+            continue
+        used.add(q.lower())
+        keep = {k: o["p"][k] for k in ("style",) if k in o["p"]}
+        o["p"].update(src_params(SRC_PARAS[sid], q), **keep)
+        o["p"]["quote"] = q
+        if o["kind"] == "person_fact":
+            o["p"]["circle"] = o["p"].get("circle") if str(o["p"].get("circle") or "") in q else q.split()[0]
+    log(f"source cards with words matching the line: {len(used)} of {len(cards)}")
+
+
 def fill_diaries(rows, plan):
     """A diary / book card gets its source and text from the passage that supports its sentence; without one there is no card."""
     src = {r["id"]: r.get("src") for r in rows}
@@ -9768,13 +9836,23 @@ def join_repeats(plan):
     plan[:] = out
 
 
+def shows_pictures(kind):
+    """True for the techniques that have an inserted picture."""
+    try:
+        import inspect
+        src = inspect.getsource(FX_PREP[kind])
+        return "alt_img(" in src or "fx_pool_images(" in src
+    except Exception:  # noqa
+        return False
+
+
 def card_pictures(rows, plan):
     """For every card that has a picture in it: a description of exactly what ITS sentence says (one Gemini call)."""
-    cards = [o for o in plan if o["kind"] in ("source", "person_fact", "past_green", "insert")]
+    cards = [o for o in plan if o["kind"] in ("source", "past_green", "insert") or (shows_pictures(o["kind"]) and not o.get("assets_req") and o["kind"] != "famous_person")]
     text = {r["id"]: r["text"] for r in rows}
     ids = list(dict.fromkeys(o["row"] for o in cards))
     past = {o["row"] for o in cards if o["kind"] == "past_green"}
-    must = {o["row"] for o in cards if o["kind"] == "insert"}
+    must = {o["row"] for o in cards if o["kind"] != "past_green"}
     if not (ids and GEMINI_KEY):
         return
     who = "\n".join(f"{c['name']}: {c['desc']}" for c in (CAST.get("chars") or {}).values())
@@ -9782,7 +9860,7 @@ def card_pictures(rows, plan):
     for a in range(0, len(ids), 30):
         part = {i: text.get(i, "") + (" [show the EARLIER moment this sentence recalls]" if i in past else "") + (" [a photo IS needed here]" if i in must else "") for i in ids[a:a + 30]}
         try:
-            out = gemini_json("For each Hindi story sentence decide whether a small extra photo is REALLY NEEDED to understand it (a particular object, document, place or piece of evidence that must be seen). "
+            out = gemini_json("For each Hindi story sentence describe the small extra photo shown in a card next to it (a particular object, document, place or piece of evidence that must be seen). "
                               "If not needed, return \"\" for it - most sentences need none; a sentence marked [a photo IS needed here] always gets one. If needed, write one photo description in English (max 35 words) of exactly that thing. "
                               "When it names a character, show that character using this description:\n" + who + "\nSetting: " + str(STORY_CTX.get("text", ""))
                               + "\nIf people are visible, begin with \"Exactly these people: <each with gender and age>;\". Always state every person with gender and age in words (मां = an adult woman, पिता = an adult man, बेटा = a boy or son of the fitting age, बेटी = a girl or daughter, पत्नी = woman, पति = man), also people who have no name. No text in the picture, no gore. Return ONLY JSON with the same keys.\n" + json.dumps(part, ensure_ascii=False), 0.2)
