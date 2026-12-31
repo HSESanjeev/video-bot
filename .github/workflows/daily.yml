@@ -72,7 +72,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: hf-sd-turbo-v1
+          key: hf-sd-turbo-chatterbox-v1
 
       - name: Remember the person cut-out model
         uses: actions/cache@v4
@@ -102,7 +102,9 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'auto' }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'chatterbox' }}
+          VOICE_URL: ${{ secrets.VOICE_URL }}
+          CB_VOICE: ${{ vars.CB_VOICE || 'default' }}   # default = Chatterbox built-in voice, male = Hindi male
           GEMINI_VOICE: ${{ vars.GEMINI_VOICE || secrets.GEMINI_VOICE || 'Algieba' }}
           SETTINGS_CHECK: "Variable VOICE_SPEED=${{ vars.VOICE_SPEED || 'nahi mila' }}, GEMINI_VOICE=${{ vars.GEMINI_VOICE || 'nahi mila' }} | Secret VOICE_SPEED=${{ secrets.VOICE_SPEED != '' && 'hai' || 'nahi' }}, GEMINI_VOICE=${{ secrets.GEMINI_VOICE != '' && 'hai' || 'nahi' }}"
           # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
