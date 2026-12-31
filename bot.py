@@ -1610,33 +1610,26 @@ def simplify_words(script):
 def story_prompt(topic, words, facts):
     hook = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2)
     beats = "\n".join("- " + b for b in CASE["beats"]) or "(make the order of events yourself from the sources)"
-    return f"""तुम भारत के सबसे अच्छे हिंदी suspense story narrator हो। नीचे दिए एक ही सच्चे मामले पर पूरी कहानी एक साथ, बोलने वाली भाषा में लिखो।
+    return f"""तुम भारत के सबसे अच्छे हिंदी suspense story narrator हो। नीचे दिए एक ही सच्चे मामले की पूरी कहानी एकदम शुरू से, बारीकी से, एक साथ लिखो।
 विषय: {topic}{title_rule()}
 
-SUSPENSE का असली नियम: दर्शक को हर पल कुछ पता हो और एक ज़रूरी बात पता न हो। जवाब, दोषी, वजह और अंत अपनी बारी से पहले कभी मत बताओ।
+इस हिस्से में कोई hook, झलक या सारांश नहीं है। पहला वाक्य कहानी की सबसे पहली कड़ी से शुरू होगा (साल, गाँव या शहर, वह इंसान)।
+लंबाई: लगभग {words} शब्द।
 
-ढाँचा:
-[HOOK]  लगभग {hook} शब्द
- 1. कहानी के सबसे बेचैन करने वाले पल के अंदर से शुरू करो: समय, जगह, एक इंसान, और वह क्या कर रहा था। फिर एक-एक क्रिया, धीरे-धीरे, जैसे कैमरा देख रहा हो।
- 2. कुछ अजीब होता है। उसे पूरा मत खोलो; सबसे ऊँचे बिंदु पर रोक दो।
- 3. दो-तीन वाक्यों में बताओ कि जो दिख रहा था वह सच नहीं था, और एक-दो तीखे सवाल छोड़ दो।
-[STORY]  लगभग {words - hook} शब्द
- 4. एक छोटा पुल: "इस पूरे मामले को समझने के लिए हमें शुरू से चलना होगा।"
- 5. साल, गाँव या शहर, ज़िला। मुख्य व्यक्ति कौन था, घर-परिवार, पढ़ाई-काम, स्वभाव, शादी या करीबी रिश्ते। एक-दो ऐसी छोटी बातें रखो जो बाद में मायने रखेंगी।
- 6. पहली खटपट या पहला अजीब संकेत। फिर हालात कैसे बिगड़े, तारीख के क्रम में, कदम दर कदम।
- 7. घटना वाला दिन, पल-पल।
- 8. पता कैसे चला, कौन आया, पूछताछ या जाँच; एक-एक सुराग, और जहाँ sources में हो वहाँ गलत दिशा भी।
- 9. मोड़: वह सुराग जिसने तस्वीर पलट दी। फिर सच या अलग-अलग दावे।
- 10. अंत: लोग आज कहाँ हैं, क्या अब भी अनसुलझा है, और एक गहरी बात जो शुरू के किसी दृश्य से जुड़े।
+क्रम:
+1. साल, गाँव या शहर, ज़िला, और वहाँ का माहौल।
+2. मुख्य इंसान: जन्म, घर-परिवार, पढ़ाई, काम, स्वभाव, रोज़ की ज़िंदगी। एक-दो छोटी बातें जो आगे मायने रखेंगी।
+3. शादी या करीबी रिश्ते: कब, किससे, कैसा चल रहा था।
+4. पहला बदलाव या पहली खटपट, फिर हालात कैसे बिगड़े, तारीख के क्रम में।
+5. बड़ी घटना वाला दिन, पल-पल।
+6. पता कैसे चला, कौन आया, जाँच, एक-एक सुराग।
+7. मोड़, सच या अलग-अलग दावे, अंजाम, आज क्या स्थिति है, और एक गहरी बात।
 
-बोलने का तरीका (बहुत ज़रूरी):
-- यह अखबार की खबर नहीं, किस्सा है। हर वाक्य पिछले वाक्य से निकले: तभी, लेकिन, इसी बीच, जिसके बाद, और यहीं से।
-- नमूना (सिर्फ़ लय के लिए, इसके तथ्य मत लेना): "रात के करीब दो बज रहे थे। घर में सब सो चुके थे, लेकिन एक कमरे की बत्ती अब भी जल रही थी। अंदर बैठा आदमी बार-बार घड़ी देखता, फिर दरवाज़े की तरफ़। और तभी... बाहर से किसी ने कुंडी खटखटाई।"
-- हर हिस्से के आखिर में एक खिंचाव छोड़ो, पर एक ही जुमला बार-बार मत दोहराओ।
-- आम बोलचाल की हिंदी, सिर्फ़ देवनागरी। मुश्किल शुद्ध शब्द नहीं; जहाँ आम बोली में अंग्रेज़ी शब्द चलता है वही लिखो (पुलिस, रिपोर्ट, एडमिशन)।
-- हत्या, मर्डर, कत्ल, आत्महत्या, सुसाइड, रेप, लाश मत लिखो; "जान ले ली", "अपनी जान दे दी", "बेजान शरीर" जैसे शब्द लो।
-- हर घटना सिर्फ़ एक बार। सिर्फ़ sources की बातें; कोई नाम, तारीख, संवाद या भावना मत गढ़ो। जो नहीं पता, उसे छोड़ दो।
-- कुल लगभग {words} शब्द। नमस्कार, like-subscribe, धन्यवाद नहीं।
+बारीकी का नियम: कोई कड़ी मत कूदो। हर घटना को पूरा सुनाओ: कब, कहाँ, कौन, क्या हुआ, और उसके तुरंत बाद क्या हुआ। एक बात से दूसरी पर जाने से पहले बताओ कि दोनों कैसे जुड़ती हैं। "मुख्य बिंदु" गिनाने जैसा कभी न लगे।
+सुनाने का तरीका: जैसे कोई सामने बैठकर किस्सा सुना रहा हो: तभी, लेकिन, इसी बीच, जिसके बाद, और यहीं से। जवाब और वजह अपनी बारी से पहले मत खोलो। हर हिस्से के आखिर में हल्का सा खिंचाव।
+भाषा: आम बोलचाल की हिंदी, सिर्फ़ देवनागरी; जहाँ बोली में अंग्रेज़ी शब्द चलता है वही लिखो। सवाल वाले वाक्य के आखिर में ? ज़रूर लगाओ।
+हत्या, मर्डर, कत्ल, आत्महत्या, सुसाइड, रेप, लाश मत लिखो; "जान ले ली", "अपनी जान दे दी", "बेजान शरीर" लो।
+हर घटना सिर्फ़ एक बार। सिर्फ़ sources की बातें; कुछ मत गढ़ो। नमस्कार, like-subscribe, धन्यवाद नहीं।
 
 घटनाओं का क्रम:
 {beats}
@@ -1644,7 +1637,25 @@ SUSPENSE का असली नियम: दर्शक को हर पल 
 SOURCES:
 {str(facts)[:70000]}
 
-सिर्फ़ कहानी लिखो। सबसे पहले [HOOK] लिखो, फिर hook, फिर [STORY], फिर बाकी कहानी। कोई और heading, list या note नहीं।"""
+सिर्फ़ कहानी लिखो, कोई heading, list या note नहीं।"""
+
+
+def hook_prompt(story, words):
+    return f"""नीचे एक सच्ची घटना की पूरी कहानी है। इसके वीडियो के लिए लगभग {words} शब्द का HOOK लिखो, जो किसी फ़िल्म के trailer जैसा हो।
+
+नियम:
+- यह कहानी की शुरुआत नहीं है और उसे क्रम से मत सुनाओ। पूरी कहानी में से 4-5 सबसे चौंकाने वाले, बेचैन करने वाले पल चुनो और तेज़ी से, एक के बाद एक, जोड़कर रखो।
+- पहला वाक्य सबसे झटका देने वाली बात हो।
+- हर पल अधूरा छोड़ो: क्या हुआ उसका इशारा, पर क्यों, कैसे और किसने, यह कभी नहीं। अंत मत बताओ।
+- साल-जन्म-परिवार जैसी परिचय वाली बातें यहाँ मत रखो; वो कहानी में आएँगी।
+- आखिर में 2-3 तीखे सवाल, और एक छोटा वाक्य कि इन जवाबों के लिए शुरू से चलना होगा।
+- बोलचाल की हिंदी, देवनागरी; हत्या, मर्डर, आत्महत्या, रेप, लाश मत लिखो। कहानी के बाहर का कोई तथ्य नहीं।
+- कहानी के वाक्य हूबहू मत दोहराओ; नए, छोटे और ज़ोरदार वाक्य लिखो।
+
+कहानी:
+{story}
+
+सिर्फ़ hook लिखो।"""
 
 
 def split_story(text):
@@ -1680,6 +1691,8 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
     CASE["info"] = (f"Story: {len(SRC_LIST)} source pages ({sum(len(v['text'].split()) for v in SRC_PARAS.values())} words), {len(beats)} events, "
                     f"target {words} words ({int(target_sec / 60 * wpm)} for the chosen time)")
     log(CASE["info"])
+    hook_words = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2)
+    words = max(200, words - hook_words)          # the story itself; the hook comes on top
     prompt, best = story_prompt(topic, words, facts), []
     for attempt in (1, 2):
         more = ""
@@ -1700,6 +1713,19 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
             break
     if not best:
         raise ValueError("the story could not be written")
+    for x in best:
+        x["hook"] = False
+    for attempt in (1, 2):
+        try:
+            text, _ = gemini(hook_prompt(" ".join(x["narration_hi"] for x in best), hook_words), temperature=0.8)
+            trailer = split_story(text.replace("[HOOK]", " ").replace("[STORY]", " "))
+            if trailer:
+                for x in trailer:
+                    x["hook"] = True
+                best = trailer + best
+                break
+        except Exception as e:  # noqa
+            log(f"hook writing failed (try {attempt}):", str(e)[:100])
     meta = {}
     for a in range(0, len(best), 25):
         part = {str(i): best[i]["narration_hi"] for i in range(a, min(a + 25, len(best)))}
@@ -1841,7 +1867,7 @@ def _tts_gemini_once(text, out_path):
             _tts_last[0] = time.time()
             try:
                 r = requests.post(f"{GBASE}/models/{model}:generateContent",
-                                  headers={"x-goog-api-key": gkey()}, json=body, timeout=180)
+                                  headers={"x-goog-api-key": gkey()}, json=body, timeout=max(180, int(len(text.split()) * 0.6)))   # a long take needs long
             except requests.RequestException as e:
                 last = f"{model} {type(e).__name__}"
                 time.sleep(8)
@@ -1862,7 +1888,11 @@ def _tts_gemini_once(text, out_path):
                 time.sleep(10)
                 continue
             try:
-                part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+                cand = r.json()["candidates"][0]
+                if cand.get("finishReason") not in (None, "STOP"):     # cut off: words would be missing
+                    _TTS_BAD[text] = _TTS_BAD.get(text, 0) + 1
+                    raise ValueError("audio was cut off")
+                part = cand["content"]["parts"][0]["inlineData"]
                 pcm = base64.b64decode(part["data"])
                 rate = 24000
                 m = re.search(r"rate=(\d+)", part.get("mimeType", ""))
@@ -1883,7 +1913,7 @@ def _tts_gemini_once(text, out_path):
             run(["ffmpeg", "-y", "-i", out_path, "-af", "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB:stop_silence=0.3", spoken])
             spw = ffprobe_dur(spoken) / max(1, len(text.split()))
             spoken.unlink(missing_ok=True)
-            if not (0.22 <= spw <= 1.2):
+            if not ((0.235 if len(text.split()) > 500 else 0.22) <= spw <= 1.2):
                 _TTS_BAD[text] = _TTS_BAD.get(text, 0) + 1
                 raise RuntimeError(f"Gemini voice length looks wrong ({spw:.2f}s/word)")
             _tts_model[0] = model
@@ -1972,12 +2002,16 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
     # cut only the empty padding the TTS engines put before / after the speech (a small margin of silence is kept)
     trim = "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.06"
     parts, cuts, t = [], [], 0.0  # cuts[k-1] = absolute time of the boundary between sentence k-1 and k
-    for ci, idxs in enumerate(chunks):
+    ci = -1
+    while ci + 1 < len(chunks):
+        ci += 1
+        idxs = chunks[ci]
         text = " ".join(sents[k][3] for k in idxs)
         nwords = max(1, len(text.split()))
         wav = tdir / f"c{ci:03d}.wav"
         last_err = None
-        for attempt in range(3):
+        big = len(idxs) > 1 and nwords > 250 and synth is tts_gemini
+        for attempt in range(2 if big else 3):
             try:
                 src = tdir / f"c{ci:03d}.src"
                 synth(text, src)
@@ -2007,6 +2041,11 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 log(f"voice piece {ci + 1}/{len(chunks)} try {attempt + 1} failed: {str(e)[:120]}")
                 time.sleep(3)
         else:
+            if big:       # one take did not work: two halves instead of giving up the voice
+                log(f"the long voice piece failed, it is spoken in two halves: {str(last_err)[:100]}")
+                chunks[ci:ci + 1] = [idxs[:len(idxs) // 2], idxs[len(idxs) // 2:]]
+                ci -= 1
+                continue
             raise RuntimeError(f"voice piece {ci + 1}/{len(chunks)} could not be made: {last_err}")
         match_voice(wav, voice_ref, is_story=bool(idxs) and sents[idxs[0]][0] >= HOOK_N[0])
         match_loudness(wav)
@@ -2175,7 +2214,7 @@ def _make_voice_raw(scenes, tdir):
             _tts_model[0] = model
             _KEYS["dead"].clear()
             try:
-                v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=GEMINI_CHUNK_WORDS, post_tempo=VOICE_SPEED)
+                v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=10 ** 6, post_tempo=VOICE_SPEED)
                 VOICE_USED[0] = "gemini " + GEMINI_VOICE
                 return v
             except Exception as e:  # noqa
@@ -7375,12 +7414,11 @@ def prep_page_flip(ov):
 def prep_diary_book(ov):
     p = ov["p"]
     pic_dark = fade_sprite(OW, OH, "b", 0, 1.0)
-    title = str(p.get("title") or "").upper()
+    title = str(p.get("source") or p.get("title") or "").upper()
     author = str(p.get("author") or "")
-    head = f"SOURCE : {title}" + (f"\n(BY {author.upper()})" if author else "")
     body = p.get("body") or ""
     quote = p.get("quote") or ""
-    paras_r = [{"t": f"SOURCE : {title}" + (f" (BY {author.upper()})" if author else ""), "role": "pop_b", "size": 15, "fill": (20, 20, 20)},
+    paras_r = [{"t": f"SOURCE : {title}" + (f" (BY {author.upper()})" if author else ""), "role": "pop_b", "size": 19, "fill": (170, 20, 20)},
                {"t": body, "role": "pop_r", "size": 21, "fill": (20, 20, 20), "mark": True, "gap": 6}]
     tbr = TB(paras_r, 420)
     left_txt = " ".join((p.get("lefttext") or body).split()[:60])
@@ -9369,6 +9407,7 @@ def fx_prepare(scenes, topic, imgdir):
     place_questions(rows, plan, ann)
     add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
     anchor_words(rows, plan)
+    fill_diaries(rows, plan)
     join_repeats(plan)
     card_pictures(rows, plan)
     pics = {r["id"]: r["img"] for r in rows}
@@ -9596,13 +9635,31 @@ def spoken_at(row, kind):
     return words[min(i, len(words) - 1)][1]
 
 
+def real_questions(rows):
+    """The ids of the lines that really ask something (to the viewer or between characters). Judged by the AI; by the "?" without it."""
+    plain = {r["id"] for r in rows if "?" in r.get("text", "")}
+    if not GEMINI_KEY:
+        return plain
+    try:
+        out = gemini_json("These are consecutive lines of one Hindi story (a sentence may run over two lines). Give the ids of the lines where a real QUESTION is asked: "
+                          "the narrator asks the viewer, or a person asks somebody. Include such questions even without a \"?\". Do NOT include statements that merely contain "
+                          "words like क्या, क्यों, कैसे, कौन, जो, सवाल or पता नहीं (for example \"उसने बताया कि कैसे...\"). For a question split over lines give only its last line. "
+                          'Return ONLY JSON {"ids": [...]}.\n' + json.dumps({r["id"]: r.get("text", "") for r in rows}, ensure_ascii=False), 0.0)
+        ids = {str(i) for i in out["ids"]}
+        return {r["id"] for r in rows if str(r["id"]) in ids}
+    except Exception as e:  # noqa
+        log("questions could not be judged, only lines with ? are marked:", str(e)[:90])
+        return plain
+
+
 def place_questions(rows, plan, ann=None):
     """A question gets the big "?", a "no" the big red cross, in the same place. Each waits 6 s before it comes again. Cards are kept."""
     plan[:] = [o for o in plan if o["kind"] not in ("question", "red_cross")]
+    asked = real_questions(rows)
     last = {"question": -99.0, "red_cross": -99.0}
     for r in rows:
         t = r.get("text", "")
-        if ASKS_RE.search(t) or (ann or {}).get(r["id"], {}).get("question"):
+        if r["id"] in asked:
             kind = "question"
         elif SAYS_NO_RE.search(t):
             kind = "red_cross"
@@ -9678,6 +9735,20 @@ def place_inserts(rows, plan):
             last, added = r["t0"], added + 1
     plan.sort(key=lambda o: o["t0"])
     log(f"picture cards for long stays on one picture: {added}")
+
+
+def fill_diaries(rows, plan):
+    """A diary / book card gets its source and text from the passage that supports its sentence; without one there is no card."""
+    src = {r["id"]: r.get("src") for r in rows}
+    for o in [x for x in plan if x["kind"] == "diary_book"]:
+        p = o["p"]
+        quote = str(p.get("quote") or "")
+        sid = next((k for k, v in SRC_PARAS.items() if quote and quote in v["text"]), src.get(o["row"]))
+        if sid not in SRC_PARAS:
+            plan.remove(o)
+            continue
+        got = src_params(SRC_PARAS[sid], quote if quote in SRC_PARAS[sid]["text"] else "")
+        p.update(source=f"{got['label']} - {got['title']}".strip(" -"), body=got["body"], quote=got["quote"], author="", page=None)
 
 
 def join_repeats(plan):
