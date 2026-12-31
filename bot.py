@@ -1251,14 +1251,28 @@ def keep_relevant_sources(title, event):
 HOOK = {"lo": 90.0, "hi": 120.0, "words_lo": 250, "words_hi": 330}
 
 
+HOOK_SHARE = 0.10   # the hook has this share of the story's words
+
+
 def set_hook_length(video_sec, wpm):
-    """Hook length grows with the video: 5 min -> 30-40 s, 10 min -> 90-120 s (the same line continues up to 15 min)."""
-    if video_sec <= 300:
-        lo, hi = 30 * video_sec / 300, 40 * video_sec / 300
-    else:
-        x = (min(video_sec, 900) - 300) / 300
-        lo, hi = 30 + 60 * x, 40 + 80 * x
-    HOOK.update(lo=lo, hi=hi, words_lo=int(lo * wpm * HOOK_SPEED * 1.08 / 60), words_hi=int(hi * wpm * HOOK_SPEED * 1.08 / 60))
+    """Story + hook fill the video; the hook is 10% of the story."""
+    words = int(video_sec / 60 * wpm / (1 + HOOK_SHARE) * HOOK_SHARE)
+    sec = words / max(1.0, wpm) * 60
+    HOOK.update(lo=sec, hi=sec, words_lo=words, words_hi=words)
+
+
+def trim_hook(text, limit):
+    """Cuts whole sentences out of the middle until the hook fits; the opening shock and the closing lines stay."""
+    sents = [x for x in re.split(r"(?<=[।?!])\s+", " ".join(str(text).split())) if x]
+    size = lambda xs: sum(len(x.split()) for x in xs)
+    while size(sents) > limit and len(sents) > 3:
+        del sents[-3]
+    while size(sents) > limit and len(sents) > 1:
+        del sents[-2]
+    out = " ".join(sents)
+    if size(sents) > limit:
+        out = " ".join(out.split()[:limit]).rstrip(",") + "..."
+    return out
 
 
 PLAIN_PART = [False]   # True while a later part of the story is written (no hook there)
@@ -1641,7 +1655,13 @@ SOURCES:
 
 
 def hook_prompt(story, words):
-    return f"""नीचे एक सच्ची घटना की पूरी कहानी है। इसके वीडियो के लिए लगभग {words} शब्द का HOOK लिखो, जो किसी फ़िल्म के trailer जैसा हो।
+    return f"""नीचे एक सच्ची घटना की पूरी कहानी है। इसके वीडियो के लिए ज़्यादा से ज़्यादा {words} शब्द का HOOK लिखो, जो किसी फ़िल्म के trailer जैसा हो। यह छोटा पर अपने आप में पूरा होना चाहिए, बीच में कटा हुआ बिल्कुल न लगे।
+
+इतने शब्दों में इसी क्रम से पूरा करो:
+ (क) एक झटका देने वाला पहला वाक्य।
+ (ख) दो या तीन जुड़े हुए पल, जो हर बार दांव बढ़ाएँ (एक से दूसरे पर "लेकिन", "और फिर" जैसे जोड़ से जाओ)।
+ (ग) एक-दो बड़े सवाल।
+ (घ) आखिरी वाक्य जो hook को साफ़ तौर पर बंद करे और कहानी की तरफ़ ले जाए, जैसे "इसका जवाब जानने के लिए चलते हैं बिल्कुल शुरुआत में।"
 
 नियम:
 - यह कहानी की शुरुआत नहीं है और उसे क्रम से मत सुनाओ। पूरी कहानी में से 4-5 सबसे चौंकाने वाले, बेचैन करने वाले पल चुनो और तेज़ी से, एक के बाद एक, जोड़कर रखो।
@@ -1692,7 +1712,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
                     f"target {words} words ({int(target_sec / 60 * wpm)} for the chosen time)")
     log(CASE["info"])
     hook_words = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2)
-    words = max(200, words - hook_words)          # the story itself; the hook comes on top
+    words = max(200, int(words / (1 + HOOK_SHARE)))   # the story itself; the hook (10% of it) comes on top
     prompt, best = story_prompt(topic, words, facts), []
     for attempt in (1, 2):
         more = ""
@@ -1715,17 +1735,35 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
         raise ValueError("the story could not be written")
     for x in best:
         x["hook"] = False
-    for attempt in (1, 2):
+    story_words = sum(len(x["narration_hi"].split()) for x in best)
+    hook_words = max(30, int(story_words * HOOK_SHARE))
+    HOOK.update(words_lo=hook_words, words_hi=hook_words)
+    log(f"story has {story_words} words -> hook {hook_words} words")
+    story_text, hook_text, note = " ".join(x["narration_hi"] for x in best), "", ""
+    for attempt in (1, 2, 3):
         try:
-            text, _ = gemini(hook_prompt(" ".join(x["narration_hi"] for x in best), hook_words), temperature=0.8)
-            trailer = split_story(text.replace("[HOOK]", " ").replace("[STORY]", " "))
-            if trailer:
-                for x in trailer:
-                    x["hook"] = True
-                best = trailer + best
-                break
+            text, _ = gemini(hook_prompt(story_text, hook_words) + note, temperature=0.8)
         except Exception as e:  # noqa
             log(f"hook writing failed (try {attempt}):", str(e)[:100])
+            continue
+        text = " ".join(text.replace("[HOOK]", " ").replace("[STORY]", " ").split())
+        n = len(text.split())
+        whole = text.rstrip(' "\u201d\u2019').endswith(("।", "?", "!"))
+        if not hook_text or abs(n - hook_words) < abs(len(hook_text.split()) - hook_words):
+            hook_text = text
+        if whole and hook_words * 0.7 <= n <= hook_words * 1.05:
+            hook_text = text
+            break
+        note = (f"\n\nपिछला hook {n} शब्द का था{'' if whole else ' और अधूरा था'}। सीमा {hook_words} शब्द है। उसे काटो मत, दोबारा छोटा और पूरा लिखो, "
+                f"आखिरी बंद करने वाले वाक्य के साथ।\nपिछला hook:\n{text}")
+    if hook_text:
+        if len(hook_text.split()) > hook_words * 1.1:
+            hook_text = trim_hook(hook_text, hook_words)
+        trailer = split_story(hook_text)
+        for x in trailer:
+            x["hook"] = True
+        log(f"hook: {len(hook_text.split())} words (limit {hook_words})")
+        best = trailer + best
     meta = {}
     for a in range(0, len(best), 25):
         part = {str(i): best[i]["narration_hi"] for i in range(a, min(a + 25, len(best)))}
@@ -1859,7 +1897,7 @@ def _tts_gemini_once(text, out_path):
     style = HOOK_STYLE if is_hook_text(text) else VOICE_STYLE
     prompt = f"{style}. Only very short pauses at commas and full stops. Read this Hindi script: {text}"
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.25, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
+            "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.4, "seed": 7 + 31 * _TTS_BAD.get(text, 0),
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
     last = None
     for model in ([_tts_model[0]] if _tts_model[0] else GEMINI_TTS_MODELS):
@@ -1951,58 +1989,23 @@ def _voice_profile(x, rate=44100):
 
 
 def match_voice(path, ref, is_story):
-    """A long take can drift too: it is matched in stretches of about 18 s (cut at quiet places), shorter pieces as a whole."""
-    np = _np()
-    try:
-        x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
-                                         capture_output=True, check=True).stdout, np.int16)
-        if len(x) < 40 * 44100:
-            return _match_piece(path, ref, is_story)
-        cuts = [0]
-        while len(x) - cuts[-1] > 27 * 44100:
-            a = cuts[-1] + 14 * 44100
-            win = np.abs(x[a:a + 8 * 44100].astype(np.float32))
-            win = win[:len(win) - len(win) % 4410].reshape(-1, 4410).mean(axis=1)
-            cuts.append(a + int(win.argmin()) * 4410 + 2205)
-        cuts.append(len(x))
-        out, part = [], Path(str(path) + ".part.wav")
-        for a, b in zip(cuts[:-1], cuts[1:]):
-            write = ["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", "-f", "wav", str(part)]
-            subprocess.run(write, input=x[a:b].tobytes(), check=True)
-            _match_piece(part, ref, is_story)
-            y = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(part), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
-                                             capture_output=True, check=True).stdout, np.int16)
-            out.append(np.pad(y, (0, max(0, b - a - len(y))))[:b - a])        # the length never changes
-        part.unlink(missing_ok=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", "-f", "wav", str(path)],
-                       input=np.concatenate(out).tobytes(), check=True)
-    except Exception as e:  # noqa
-        log("voice could not be evened out:", type(e).__name__, str(e)[:80])
-
-
-def _match_piece(path, ref, is_story):
-    """Pulls the pitch and the tone of every spoken piece to those of the first story piece, so the pieces sound like one recording."""
+    """Only a gentle tone correction towards the first story piece (no pitch shifting: that sounds robotic)."""
     np = _np()
     try:
         x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
                                          capture_output=True, check=True).stdout, np.int16).astype(np.float32)
-        f0, bands = _voice_profile(x)
+        _f0, bands = _voice_profile(x)
         if bands is None:
             return
         if "bands" not in ref:
             if is_story:
-                ref.update(f0=f0, bands=bands)
+                ref["bands"] = bands
             return
-        gain = np.clip(ref["bands"] - bands, -5.0, 5.0)
-        centres = [113, 219, 424, 775, 1342, 2324, 3873, 6325, 9800]
+        gain = np.clip(ref["bands"] - bands, -2.5, 2.5)
         freq = np.fft.rfftfreq(len(x), 1 / 44100)
-        y = np.fft.irfft(np.fft.rfft(x) * 10 ** (np.interp(freq, centres, gain) / 20), len(x))
-        ratio = min(1.06, max(0.94, ref["f0"] / f0)) if f0 and ref.get("f0") else 1.0
-        tmp = Path(str(path) + ".m.wav")
-        af = f"asetrate={int(44100 * ratio)},aresample=44100,atempo={1 / ratio:.4f}" if abs(ratio - 1) > 0.012 else "anull"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-af", af, "-c:a", "pcm_s16le", str(tmp)],
+        y = np.fft.irfft(np.fft.rfft(x) * 10 ** (np.interp(freq, [113, 219, 424, 775, 1342, 2324, 3873, 6325, 9800], gain) / 20), len(x))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", "44100", "-i", "-", "-c:a", "pcm_s16le", "-f", "wav", str(path)],
                        input=np.clip(y, -32767, 32767).astype(np.int16).tobytes(), check=True)
-        tmp.replace(path)
     except Exception as e:  # noqa
         log("voice piece could not be matched:", type(e).__name__, str(e)[:80])
 
@@ -2244,7 +2247,8 @@ def _make_voice_raw(scenes, tdir):
             _tts_model[0] = model
             _KEYS["dead"].clear()
             try:
-                v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=10 ** 6, post_tempo=VOICE_SPEED)
+                v = make_voice(scenes, tdir, synth=tts_gemini, chunk_words=400,   # very long takes turn flat and robotic
+                                 post_tempo=VOICE_SPEED)
                 VOICE_USED[0] = "gemini " + GEMINI_VOICE
                 return v
             except Exception as e:  # noqa
@@ -4160,58 +4164,124 @@ def thumb_finish(src, out, zx=0.35, zy=0.4, inset=True):
     im.save(out, quality=92)
 
 
-def compose_thumb(bg, person, inset, out, flip=False, colour=(255, 25, 25)):
-    """YouTube explainer style without text: dark graded scene, big person with a glowing outline, framed evidence picture, red arrow."""
-    from PIL import ImageEnhance
-    TW, TH = 1280, 720
-    base = ImageOps.fit(Image.open(bg).convert("RGB"), (TW, TH), Image.LANCZOS)
-    grey = ImageOps.grayscale(base)
-    base = Image.blend(ImageOps.colorize(grey, (6, 2, 8), (colour[0], colour[1] + 90, colour[2] + 90)).convert("RGB"), base, 0.45)
-    base = ImageEnhance.Brightness(ImageEnhance.Contrast(base).enhance(1.25)).enhance(0.62).convert("RGBA")
-    mask = subject_mask(person)
-    hero = ImageOps.fit(Image.open(person).convert("RGB"), (OW, OH), Image.LANCZOS)
+def _cutout(path, soft=True):
+    """RGBA cut-out of the main subject; a soft-edged picture when it cannot be cut (soft=False: None)."""
+    mask = subject_mask(path)
+    im = ImageOps.fit(Image.open(path).convert("RGB"), (OW, OH), Image.LANCZOS)
     box = mask.getbbox() if mask is not None else None
     if box:
-        cut = hero.crop(box).convert("RGBA")
-        alpha = mask.crop(box).convert("L")
-    else:              # no cut-out possible: a soft-edged portrait
-        cut = ImageOps.fit(hero, (560, 720), Image.LANCZOS).convert("RGBA")
-        alpha = Image.new("L", cut.size, 0)
-        ImageDraw.Draw(alpha).rounded_rectangle((30, 30, 530, 760), 90, fill=255)
-        alpha = alpha.filter(ImageFilter.GaussianBlur(18))
-    k = min(int(TH * 0.97) / cut.height, int(TW * 0.6) / cut.width)
-    size = (max(1, int(cut.width * k)), max(1, int(cut.height * k)))
-    cut, alpha = cut.resize(size, Image.LANCZOS), alpha.resize(size, Image.LANCZOS)
-    cut = ImageEnhance.Sharpness(ImageEnhance.Contrast(cut).enhance(1.12)).enhance(1.6)
-    cut.putalpha(alpha)
-    px = 20 if flip else TW - size[0] - 20
-    py = TH - size[1]
-    full = Image.new("L", (TW, TH), 0)
-    full.paste(alpha, (px, py))
-    for grow, blur, strength in ((31, 26, 0.95), (13, 4, 1.0)):
-        halo = full.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(blur)).point(lambda v, s_=strength: int(v * s_))
-        layer = Image.new("RGBA", (TW, TH), colour + (0,))
-        layer.putalpha(halo)
-        base.alpha_composite(layer)
-    base.alpha_composite(cut, (px, py))
-    if inset and Path(inset).exists():
-        iw, ih = 430, 300
-        pic = ImageEnhance.Contrast(ImageOps.fit(Image.open(inset).convert("RGB"), (iw, ih), Image.LANCZOS)).enhance(1.3)
-        card = ImageOps.expand(pic, 10, fill=(255, 255, 255)).convert("RGBA").rotate(5 if flip else -5, expand=True, resample=Image.BICUBIC)
-        ix = TW - card.width - 45 if flip else 45
-        shadow = Image.new("RGBA", card.size, (0, 0, 0, 0))
-        shadow.putalpha(card.getchannel("A").point(lambda v: int(v * 0.7)))
-        base.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10)), (ix + 14, 92))
-        base.alpha_composite(card, (ix, 70))
+        cut = im.crop(box).convert("RGBA")
+        cut.putalpha(mask.crop(box).convert("L").filter(ImageFilter.GaussianBlur(1)))
+        return cut
+    if not soft:
+        return None
+    cut = ImageOps.fit(im, (640, 800), Image.LANCZOS).convert("RGBA")
+    a = Image.new("L", cut.size, 0)
+    ImageDraw.Draw(a).ellipse((30, 30, 610, 900), fill=255)
+    cut.putalpha(a.filter(ImageFilter.GaussianBlur(45)))
+    return cut
+
+
+def _place(base, cut, x, y, glow, shadow=0.75):
+    """Cut-out with a drop shadow and a coloured rim light."""
+    full = Image.new("L", base.size, 0)
+    full.paste(cut.getchannel("A"), (x, y))
+    dark = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    off = Image.new("L", base.size, 0)
+    off.paste(cut.getchannel("A"), (x - 26, y + 14))
+    dark.putalpha(off.filter(ImageFilter.GaussianBlur(24)).point(lambda v: int(v * shadow)))
+    base.alpha_composite(dark)
+    halo = Image.new("RGBA", base.size, glow + (0,))
+    halo.putalpha(full.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(12)).point(lambda v: int(v * 0.9)))
+    base.alpha_composite(halo)
+    base.alpha_composite(cut, (x, y))
+
+
+def compose_thumb(bg, person, element, out, flip=False, colour=(255, 40, 30), words=""):
+    from PIL import ImageEnhance
+    TW, TH = 1280, 720
+    base = ImageOps.fit(Image.open(bg).convert("RGB"), (TW, TH), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.5))
+    base = ImageEnhance.Brightness(ImageEnhance.Contrast(ImageEnhance.Color(base).enhance(1.25)).enhance(1.2)).enhance(0.6).convert("RGBA")
+    grad = Image.linear_gradient("L").rotate(90 if flip else -90).resize((TW, TH))       # darker behind the text
+    shade = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+    shade.putalpha(grad.point(lambda v: int(max(0, v - 60) * 1.05)))
+    base.alpha_composite(shade)
+    # the person: big, on one half
+    cut = _cutout(person)
+    k = max(TH * 0.98 / cut.height, 1e-3)
+    if cut.width * k > TW * 0.54:
+        k = TW * 0.54 / cut.width
+    cut = cut.resize((int(cut.width * k), int(cut.height * k)), Image.LANCZOS)
+    cut = Image.merge("RGBA", (*ImageEnhance.Sharpness(ImageEnhance.Contrast(cut.convert("RGB")).enhance(1.12)).enhance(1.7).split(), cut.getchannel("A")))
+    px = 10 if flip else TW - cut.width - 10
+    _place(base, cut, px, TH - cut.height, colour)
+    free_x = (cut.width + 40) if flip else 40
+    free_w = TW - cut.width - 80
+    # the mood object in the free half, below the words
+    if element and Path(element).exists():
+        obj = _cutout(element, soft=False) or _cutout(element)
+        k = min(free_w * 0.8 / obj.width, TH * 0.48 / obj.height)
+        obj = obj.resize((max(1, int(obj.width * k)), max(1, int(obj.height * k))), Image.LANCZOS)
+        _place(base, obj, int(free_x + (free_w - obj.width) / 2), TH - obj.height - 12, (255, 255, 255), 0.9)
+    # one or two big English words, only in the free half
+    parts = re.sub(r"[^A-Za-z0-9 ?!]", "", str(words)).upper().split()[:2]
+    if parts:
         d = ImageDraw.Draw(base)
-        sx, sy = (ix + 80, 440) if flip else (ix + card.width - 80, 440)
-        ex, ey = (px + size[0] - 30, 590) if flip else (px + 30, 590)
-        ex = max(sx - 330, min(sx + 330, ex))
-        ang = math.atan2(ey - sy, ex - sx)
-        head = [(ex + 48 * math.cos(ang), ey + 48 * math.sin(ang))] + [(ex + 42 * math.cos(ang + t), ey + 42 * math.sin(ang + t)) for t in (2.3, -2.3)]
-        d.line((sx, sy, ex, ey), fill=(255, 225, 0), width=22)
-        d.polygon(head, fill=(255, 225, 0))
-    base.convert("RGB").save(out, quality=93)
+        y = 34
+        for i, w_ in enumerate(parts):
+            size = 190
+            while size > 60 and d.textlength(w_, font=load_font(size, "thumb")) > free_w - 30:
+                size -= 6
+            font = load_font(size, "thumb")
+            fill = (255, 215, 0) if i == len(parts) - 1 else (255, 255, 255)
+            x = free_x + (free_w - d.textlength(w_, font=font)) / 2
+            d.text((x + 7, y + 9), w_, font=font, fill=(0, 0, 0), stroke_width=10, stroke_fill=(0, 0, 0))
+            d.text((x, y), w_, font=font, fill=fill, stroke_width=8, stroke_fill=(15, 0, 0))
+            y += int(size * 1.02)
+    edge = Image.new("L", (TW, TH), 0)
+    ImageDraw.Draw(edge).ellipse((-200, -170, TW + 200, TH + 170), fill=255)
+    base = Image.composite(base.convert("RGB"), ImageEnhance.Brightness(base.convert("RGB")).enhance(0.45), edge.filter(ImageFilter.GaussianBlur(110)))
+    base.save(out, quality=93)
+
+
+THUMB_COLOURS = {"ghost": (90, 220, 255), "mystery": (90, 220, 255), "research": (60, 255, 140), "creature": (120, 255, 60), "scam": (255, 200, 0),
+                 "love": (255, 40, 90), "crime": (255, 35, 25), "survival": (255, 140, 0)}
+
+
+def thumb_plan(script, topic_en):
+    hero = next((c.get("desc") for c in (CAST.get("chars") or {}).values() if c.get("desc")), "")
+    opening = " ".join(sc["narration_hi"] for sc in script["scenes"][:8])[:900]
+    return gemini_json(f"""Plan a professional YouTube thumbnail for this true story. Everything must fit THIS story.
+STORY: {topic_en}
+OPENING: {opening}
+MAIN CHARACTER (if fitting): {hero}
+Return ONLY JSON:
+{{"mood": "one of {', '.join(THUMB_COLOURS)}",
+ "words": "1 or 2 short ENGLISH words that name the topic and make people curious",
+ "person": "the main person of the story, waist up, facing the camera, strong emotion, clothes of the region and time, plain solid light grey studio background",
+ "background": "the story's key place as a dramatic wide photo matching the mood, no people",
+ "element": "ONE object or thing that shows what the story is about (money bundles, old house, ghostly figure, lab equipment, creature...), whole, on a plain solid light grey background"}}
+If the main subject is a real accused person, show an anonymous affected person instead. No likeness of a real person, no gore, no letters in the pictures.""", 0.7)
+
+
+def make_thumbs_visual(script, topic_en, imgdir, outdir):
+    """Two thumbnails: cut-out person, mood background and object, big English words."""
+    plan = thumb_plan(script, topic_en)
+    tail = ", ultra detailed cinematic photo, dramatic lighting, no text, no watermark"
+    paths = {}
+    for key in ("person", "background", "element"):
+        p = imgdir / f"thumb_{key}.png"
+        if img_cloudflare(str(plan.get(key) or topic_en)[:600] + tail, p, (1920, 1080), (1344, 756)):
+            paths[key] = p
+    if len(paths) < 3:        # the painter's limit is used up: the story's own pictures fill the gaps
+        own = dict(zip(("person", "background", "element"), story_pictures(script)))
+        paths = {k: paths.get(k) or own[k] for k in own}
+    colour = THUMB_COLOURS.get(str(plan.get("mood")), (255, 40, 30))
+    res = []
+    for flip, name in ((False, "thumbnail.jpg"), (True, "thumbnail_alt.jpg")):
+        compose_thumb(paths["background"], paths["person"], paths["element"], outdir / name, flip, colour, plan.get("words") or "THE TRUTH")
+        res.append(outdir / name)
+    return res
 
 
 def story_pictures(script):
@@ -4229,35 +4299,8 @@ def story_pictures(script):
 def thumbs_from_story(script, outdir):
     person, place, moment = story_pictures(script)
     res = []
-    for flip, colour, name in ((False, (255, 25, 25), "thumbnail.jpg"), (True, (255, 170, 0), "thumbnail_alt.jpg")):
-        compose_thumb(place, person, moment, outdir / name, flip, colour)
-        res.append(outdir / name)
-    return res
-
-
-def make_thumbs_visual(script, topic_en, imgdir, outdir):
-    """Two text-free thumbnails in explainer-channel style, painted for this story."""
-    opening = " ".join(sc["narration_hi"] for sc in script["scenes"][:6])[:900]
-    plan = gemini_json(f"""Plan a click-worthy but honest YouTube thumbnail (NO text) for this true story. Everything must come from THIS story: its people, age, clothes, place, key object.
-STORY: {topic_en}
-OPENING: {opening}
-Return ONLY JSON:
-{{"person": "the story's main person as a waist-up portrait: gender, age, clothes of the region, a strong emotion looking into the camera, plain dark grey studio background, rim light",
- "background": "the story's key place as a dramatic wide photo, no people in front",
- "evidence": "the one object or moment of the story that raises the biggest question, close-up"}}
-No gore, no blood, no weapons pointed at people, no bodies, no likeness of a real person, no letters.""", 0.7)
-    tail = ", ultra detailed cinematic photo, dramatic lighting, no text, no watermark"
-    paths = {}
-    for key in ("person", "background", "evidence"):
-        p = imgdir / f"thumb_{key}.png"
-        if img_cloudflare(str(plan.get(key) or topic_en)[:600] + tail, p, (1920, 1080), (1344, 756)):
-            paths[key] = p
-    if len(paths) < 3:        # the painter's limit is used up: the story's own pictures fill the gaps
-        own = dict(zip(("person", "background", "evidence"), story_pictures(script)))
-        paths = {k: paths.get(k) or own[k] for k in own}
-    res = []
-    for flip, colour, name in ((False, (255, 25, 25), "thumbnail.jpg"), (True, (255, 170, 0), "thumbnail_alt.jpg")):
-        compose_thumb(paths["background"], paths["person"], paths.get("evidence"), outdir / name, flip, colour)
+    for flip, name in ((False, "thumbnail.jpg"), (True, "thumbnail_alt.jpg")):
+        compose_thumb(place, person, None, outdir / name, flip, (255, 40, 30), "THE TRUTH")
         res.append(outdir / name)
     return res
 
