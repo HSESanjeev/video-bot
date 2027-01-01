@@ -32,10 +32,11 @@ from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 job = json.load(open(sys.argv[1], encoding="utf-8"))
 model = ChatterboxMultilingualTTS.from_pretrained(device="cpu", t3_model="v3")
 if job["voice"]:
-    model.prepare_conditionals(job["voice"], exaggeration=job["exag"])
+    model.prepare_conditionals(job["voice"], exaggeration=0.5)
 
 
-def split(text, limit=220):
+def split(text, limit=300):
+    """Model ek baar mein lagbhag 40 second hi bol sakta hai: lambi script andar hi andar poore vaakyon par bat-ti hai."""
     out, cur = [], ""
     for s in re.split(r"(?<=[।?!.,])\s+", text.strip()):
         for w in s.split():
@@ -49,12 +50,12 @@ def split(text, limit=220):
     return out + ([cur] if cur else [])
 
 
-def say(text):
+def say(text, exag, cfg):
     """Atka / kata hua audio dobara banta hai (3 koshish, sabse theek wala rakha jata hai)."""
     words, best = max(1, len(text.split())), None
     for attempt in range(3):
         torch.manual_seed(7 + 31 * attempt)
-        wav = model.generate(text, language_id="hi", exaggeration=job["exag"], cfg_weight=job["cfg"])
+        wav = model.generate(text, language_id="hi", exaggeration=exag, cfg_weight=cfg)
         spw = wav.shape[1] / model.sr / words
         score = abs(spw - 0.45)
         if best is None or score < best[0]:
@@ -65,13 +66,12 @@ def say(text):
 
 
 pause = torch.zeros(1, int(model.sr * 0.2))
-for i, (text, out) in enumerate(job["items"]):
-    t0, parts = time.time(), []
-    for piece in split(text):
-        parts += [say(piece), pause]
-    wav = torch.cat(parts[:-1], dim=1)
-    torchaudio.save(out, wav, model.sr)
-    print(f"chatterbox {i + 1}/{len(job['items'])}: {wav.shape[1] / model.sr:.0f}s audio in {time.time() - t0:.0f}s", flush=True)
+for text, out, exag, cfg, name in job["items"]:
+    pieces, parts, t0 = split(text), [], time.time()
+    for n, piece in enumerate(pieces, 1):
+        parts += [say(piece, exag, cfg), pause]
+        print(f"chatterbox {name} {n}/{len(pieces)} ({time.time() - t0:.0f}s)", flush=True)
+    torchaudio.save(out, torch.cat(parts[:-1], dim=1), model.sr)
 '''
 
 
@@ -127,7 +127,12 @@ def _voice(tmp, choice):
     return out
 
 
-def make_wavs(texts, outdir, log=print, choice=None):
+def _num(name, default):
+    return float(os.environ.get(name) or default)
+
+
+def make_wavs(texts, outdir, log=print, choice=None, hooks=0):
+    """Pehle `hooks` texts energetic andaaz mein bole jaate hain, baaki story ke andaaz mein."""
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     paths = [outdir / f"p{i:03d}.wav" for i in range(len(texts))]
@@ -140,9 +145,10 @@ def make_wavs(texts, outdir, log=print, choice=None):
         script.write_text(SPEAK, encoding="utf-8")
         job.write_text(json.dumps({
             "voice": str(voice) if voice else "",
-            "exag": float(os.environ.get("CB_EXAGGERATION") or 0.5),
-            "cfg": float(os.environ.get("CB_CFG") or 0.4),
-            "items": [[t, str(p.resolve())] for t, p in zip(texts, paths)],
+            "items": [[t, str(p.resolve()),
+                       _num("CB_HOOK_EXAGGERATION", 0.7) if n < hooks else _num("CB_EXAGGERATION", 0.5),
+                       _num("CB_HOOK_CFG", 0.3) if n < hooks else _num("CB_CFG", 0.4),
+                       "hook" if n < hooks else "story"] for n, (t, p) in enumerate(zip(texts, paths))],
         }), encoding="utf-8")
         _sh(PY, script, job)
     missing = [p.name for p in paths if not p.exists()]
