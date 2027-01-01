@@ -75,6 +75,57 @@ for text, out, exag, cfg, name in job["items"]:
 '''
 
 
+# ---------------- ank -> Hindi shabd (sirf awaaz ke liye; screen / subtitle mein ank hi rehte hain) ----------------
+_ONES = (
+    "शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस "
+    "बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस "
+    "चालीस इकतालीस बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ "
+    "साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी "
+    "अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पंचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे"
+).split()
+
+
+def _words(n):
+    if n < 100:
+        return _ONES[n]
+    for size, name in ((10**7, "करोड़"), (10**5, "लाख"), (1000, "हजार"), (100, "सौ")):
+        if n >= size:
+            head, rest = divmod(n, size)
+            return f"{_words(head)} {name}" + (f" {_words(rest)}" if rest else "")
+
+
+def _number(s):
+    if len(s) > 9 or (len(s) > 1 and int(s[0]) == 0):  # phone / code number: ek-ek ank
+        return " ".join(_ONES[int(c)] for c in s)
+    n = int(s)
+    if len(s) == 4 and 1100 <= n <= 1999:  # 1992 = उन्नीस सौ बानवे
+        return f"{_ONES[n // 100]} सौ" + (f" {_ONES[n % 100]}" if n % 100 else "")
+    return _words(n)
+
+
+def _ordinal(m):
+    n, end = int(m.group(1)), m.group(2)  # end: वाँ / वां / वीं / वें
+    v = {"वीं": "ी", "वें": "े"}.get(end, "ा")
+    special = {1: "पहल", 2: "दूसर", 3: "तीसर", 4: "चौथ", 6: "छठ"}
+    return special[n] + v if n in special else _number(m.group(1)) + end
+
+
+def hindi_numbers(text):
+    """'2026' -> 'दो हजार छब्बीस', '2002' -> 'दो हजार दो'."""
+    t = re.sub(r"(?<=\d),(?=\d{2,3}(?!\d))", "", text)  # 1,50,000 -> 150000
+    t = re.sub(r"(?:₹|\bRs\.?)\s*(\d+(?:\.\d+)?)(\s*(?:हज़ार|हजार|लाख|करोड़|अरब))?", r"\1\2 रुपये", t)
+    t = re.sub(r"(\d+)\s*(वीं|वें|वां|वाँ)", _ordinal, t)
+    t = re.sub(r"(\d{1,2}):00(?!\d)", r"\1", t)
+    t = re.sub(r"(?<!\d)(\d{4})\s*[\-–]\s*(\d{4})(?!\d)", r"\1 से \2", t)  # 2010-2015 = ... से ...
+    t = re.sub(r"(?<=\d)[:/\-–](?=\d)", " ", t)  # 26/11, 10:30, 2002-2005
+    t = re.sub(r"(\d)\s*%", r"\1 प्रतिशत", t)
+    t = re.sub(r"(\d{2,4})s\b", r"\1", t)  # 1990s
+    t = re.sub(r"(\d+)\.(\d+)", lambda m: f" {_number(m.group(1))} दशमलव " + " ".join(_ONES[int(c)] for c in m.group(2)) + " ", t)
+    t = re.sub(r"\d+", lambda m: f" {_number(m.group())} ", t)
+    t = re.sub(r"\s+([।?!.,])", r"\1", t)
+    return " ".join(t.split())
+
+
 def _sh(*args):
     subprocess.run([str(a) for a in args], check=True)
 
@@ -133,6 +184,7 @@ def _num(name, default):
 
 def make_wavs(texts, outdir, log=print, choice=None, hooks=0):
     """Pehle `hooks` texts energetic andaaz mein bole jaate hain, baaki story ke andaaz mein."""
+    texts = [hindi_numbers(t) for t in texts]  # model ko ank nahi, shabd milte hain
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     paths = [outdir / f"p{i:03d}.wav" for i in range(len(texts))]

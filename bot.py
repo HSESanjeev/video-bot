@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 import requests
+from chatterbox_voice import hindi_numbers
 _HI_MASK = (("आत्महत्या", "आत्मह@या"), ("हत्या", "ह@या"), ("मर्डर", "म@डर"), ("कत्ल", "क@ल"), ("क़त्ल", "क@ल"), ("सुसाइड", "सु@साइड"),
             ("बलात्कार", "बल@त्कार"), ("लाश", "ल@श"), ("मौत", "म@त"), ("खून", "ख@न"))
 _EN_MASK = re.compile(r"\b(murder|kill|suicide|rape|harass|dead\b|death|blood|gun\b|drug|sex|abus|terror|kidnap|violen|assault|shoot)(\w*)", re.I)
@@ -2085,7 +2086,7 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
         d = ffprobe_dur(wav)
         loc = []
         if len(idxs) > 1:
-            weights = [max(1, sum(len(w) + 1 for w in sents[k][3].split())) for k in idxs]
+            weights = [max(1, sum(len(w) + 1 for w in hindi_numbers(sents[k][3]).split())) for k in idxs]
             sil = [x for x in detect_silences(wav) if 0.15 < x[0] and x[1] < d - 0.1]
             loc = align_cuts(sil, weights, d)
             prev = 0.0
@@ -2119,7 +2120,7 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
         for k in idx:
             _i, a, b, txt = sents[k]
             s0, s1 = V[k], V[k + 1]
-            wl = [max(2.0, len(w) + 1.0) for w in txt.split()]
+            wl = [max(2.0, len(hindi_numbers(w)) + 1.0) for w in txt.split()]
             speech_end = max(s0 + 0.2, s1 - 0.25)
             tt = s0
             for w_ in wl:
