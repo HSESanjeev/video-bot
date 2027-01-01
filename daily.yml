@@ -1,0 +1,164 @@
+name: video-bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "full = make a video, check = health check, voices = send voice samples"
+        default: "full"
+        type: choice
+        options: [full, check, voices]
+      custom_story:
+        description: "OPTIONAL: only the TITLE of the story, ONE line (any language). The bot researches and writes the whole story from it. Leave EMPTY = bot picks its own topic"
+        required: false
+        default: ""
+        type: string
+      video_seconds:
+        description: "Video length in SECONDS: the video is made this long, whatever the story length (30 = quick test, 600 = 10 minutes)"
+        required: false
+        default: "600"
+        type: choice
+        options: ["30", "60", "120", "180", "240", "300", "420", "600", "900", "1200"]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: video-bot
+  cancel-in-progress: false
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Fonts and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-liberation libraqm0 libfribidi0
+          pip install -r requirements.txt numpy scipy "opencv-python-headless<5" pypdf
+          # person cut-out for the editing overlays (outline glow, name behind the head). If it cannot be installed the bot uses GrabCut (opencv) instead.
+          pip install rembg onnxruntime || echo "rembg not installed (GrabCut is used)"
+          ffmpeg -version | head -1
+          # thumbnail fonts (free, Google Fonts). If a download fails the bot uses the Noto font instead.
+          mkdir -p fonts
+          B=https://raw.githubusercontent.com/google/fonts/main/ofl
+          for f in mukta/Mukta-ExtraBold.ttf mukta/Mukta-Bold.ttf khand/Khand-Bold.ttf bebasneue/BebasNeue-Regular.ttf anton/Anton-Regular.ttf \
+                   poppins/Poppins-Regular.ttf poppins/Poppins-Medium.ttf poppins/Poppins-SemiBold.ttf poppins/Poppins-Bold.ttf rajdhani/Rajdhani-Bold.ttf \
+                   specialelite/SpecialElite-Regular.ttf; do
+            curl -fsSL --retry 2 -o "fonts/$(basename $f)" "$B/$f" || echo "font $f not downloaded"
+          done
+          # Times-like serif for the paper source cards (Tinos has the Times New Roman metrics); Liberation Serif from apt is the fallback
+          for f in Tinos-Regular Tinos-Bold; do
+            curl -fsSL --retry 2 -o "fonts/$f.ttf" "https://raw.githubusercontent.com/google/fonts/main/apache/tinos/$f.ttf" || echo "font $f not downloaded"
+          done
+          ls -la fonts
+
+      - name: Local AI pictures (free, no quota) - only used when Cloudflare is out of quota
+        if: github.event.inputs.mode != 'voices'
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu || echo "torch not installed"
+          pip install diffusers transformers accelerate safetensors || echo "diffusers not installed"
+
+      - name: Remember downloaded model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-sd-turbo-chatterbox-v1
+
+      - name: Remember the person cut-out model
+        uses: actions/cache@v4
+        with:
+          path: ~/.u2net
+          key: u2net-human-seg-v1
+
+      - name: Run bot
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # backup Gemini keys (optional): when the first key hits its limit (HTTP 429) the bot switches to the next one by itself
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          # backup Cloudflare accounts (optional, each free account = 10,000 neurons/day): when the first is at its daily limit the bot continues with the next
+          CF_ACCOUNT_ID_2: ${{ secrets.CF_ACCOUNT_ID_2 }}
+          CF_API_TOKEN_2: ${{ secrets.CF_API_TOKEN_2 }}
+          CF_ACCOUNT_ID_3: ${{ secrets.CF_ACCOUNT_ID_3 }}
+          CF_API_TOKEN_3: ${{ secrets.CF_API_TOKEN_3 }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'chatterbox' }}
+          VOICE_URL: ${{ secrets.VOICE_URL }}
+          CB_VOICE: ${{ vars.CB_VOICE || 'default' }}   # default = Chatterbox built-in voice, male = Hindi male
+          GEMINI_VOICE: ${{ vars.GEMINI_VOICE || secrets.GEMINI_VOICE || 'Algieba' }}
+          SETTINGS_CHECK: "Variable VOICE_SPEED=${{ vars.VOICE_SPEED || 'nahi mila' }}, GEMINI_VOICE=${{ vars.GEMINI_VOICE || 'nahi mila' }} | Secret VOICE_SPEED=${{ secrets.VOICE_SPEED != '' && 'hai' || 'nahi' }}, GEMINI_VOICE=${{ secrets.GEMINI_VOICE != '' && 'hai' || 'nahi' }}"
+          # voice speed (GitHub Variable VOICE_SPEED): 1.0 = the voice's own natural speed, 1.1 = 10% faster, 0.9 = 10% slower. Nothing else is done to the voice.
+          VOICE_LEVEL: ${{ vars.VOICE_LEVEL || 'on' }}   # on = ONE constant volume gain brings the voice to a normal level (-16 LUFS), the voice itself is untouched; off = no change at all
+          VOICE_SPEED: ${{ vars.VOICE_SPEED || secrets.VOICE_SPEED || '1.0' }}
+          SCROLL_SEC: ${{ vars.SCROLL_SEC || '1.8' }}   # flat glide: seconds the glide from one picture to the next takes
+          # editing techniques of the reference video (source cards, year slider, maps, name tags ...) as overlays glued to the pictures: 1 = on, 0 = off (plain glide)
+          EDIT_FX: ${{ vars.EDIT_FX || '1' }}
+          FX_IMAGES_MAX: ${{ vars.FX_IMAGES_MAX || '40' }}   # most extra AI pictures (split screens, circles, collages) for the overlays of one video
+          FX_COVER: ${{ vars.FX_COVER || '1' }}              # 1 = EVERY sentence gets an overlay (closest technique of the library); 0 = only where a situation matches
+          FX_NET: ${{ vars.FX_NET || '1' }}                  # 1 = maps use real places (OpenStreetMap) and satellite tiles; 0 = drawn map
+          # telegram = video comes to you on Telegram (safe default)
+          # youtube  = bot uploads to YouTube as private (only after YouTube API audit passes)
+          UPLOAD_MODE: ${{ vars.UPLOAD_MODE || 'telegram' }}
+          # video length in seconds: the length picked when you press "Run workflow"; 
+          VIDEO_SECONDS: ${{ github.event.inputs.video_seconds || vars.VIDEO_SECONDS || vars.TEST_SECONDS || '600' }}
+          # your own topic or full story (Variable CUSTOM_STORY). Value 0 or empty = automatic topic as usual
+          CUSTOM_STORY: ${{ github.event.inputs.custom_story || vars.CUSTOM_STORY }}
+          # speed guards (the job is cancelled after 350 min): optional Gemini calls pause when Gemini is slow, picture work stops early
+          OPTIONAL_LLM_MAX: ${{ vars.OPTIONAL_LLM_MAX || '150' }}
+          LOCAL_SD_MAX: ${{ vars.LOCAL_SD_MAX || '30' }}
+          LOCAL_SD_EMERGENCY: ${{ vars.LOCAL_SD_EMERGENCY || '90' }}   # pictures the runner paints itself once the cloud picture quota is used up
+          IMAGE_ABORT_PCT: ${{ vars.IMAGE_ABORT_PCT || '0' }}            # 0 = the video is ALWAYS made, even if many pictures are missing; 35 = the old rule (cancel)
+          # TRUE-STORY channel (reference-video look). Change a Variable only if you want to go back:
+          #   Every video is a TRUE STORY on a topic that is trending in India right now (Google Trends + Google News, checked against trusted sources)
+          TREND_SHARE: ${{ vars.TREND_SHARE || '1' }}           # 1 = every video is made on a trending topic (0.5 = half of them)
+          TREND_STRICT: ${{ vars.TREND_STRICT || '1' }}         # 1 = never fall back to an old / evergreen story: if nothing trending can be verified, the run stops with a Telegram message
+          CAST: ${{ vars.CAST || '1' }}                         # 1 = same people / same village in every picture (AI-only pictures for stories)
+          SRC_PHOTO: ${{ vars.SRC_PHOTO || 'all' }}              # photo on source cards: all / wiki / off
+          TRUSTED_ONLY: ${{ vars.TRUSTED_ONLY || '1' }}         # 1 = facts only from trusted organisations
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "check" ]; then
+            python bot.py --check
+          elif [ "${{ github.event.inputs.mode }}" = "voices" ]; then
+            python bot.py --voices
+          else
+            python bot.py
+          fi
+
+      - name: Keep a copy of the video for 3 days
+        if: success() && github.event.inputs.mode != 'check' && github.event.inputs.mode != 'voices'
+        uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: work/out/*
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Save progress (so topics never repeat)
+        if: success() && github.event.inputs.mode != 'check' && github.event.inputs.mode != 'voices'
+        run: |
+          git config user.name "video-bot"
+          git config user.email "video-bot@users.noreply.github.com"
+          git add state
+          git commit -m "state: new video done" || echo "nothing to commit"
+          git pull --rebase || true
+          git push || true
