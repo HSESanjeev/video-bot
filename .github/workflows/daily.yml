@@ -98,6 +98,7 @@ jobs:
           CF_ACCOUNT_ID_3: ${{ secrets.CF_ACCOUNT_ID_3 }}
           CF_API_TOKEN_3: ${{ secrets.CF_API_TOKEN_3 }}
           # free backup pictures after Cloudflare (both optional): AI Horde key = better place in the queue, Pollinations key = no logo on the picture
+          HORDE: ${{ vars.HORDE || '1' }}   # Variable HORDE=0 switches AI Horde off (then Cloudflare -> Pollinations -> the rest)
           HORDE_API_KEY: ${{ secrets.HORDE_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
