@@ -1566,7 +1566,8 @@ def ensure_length(script, target_words, facts=""):
 
 
 HARD_WORDS = ("दाखिल", "श्रेणी", "प्रणाली", "रूपांतरण", "अन्वेषण", "प्रतिवेदन", "प्रक्रिया", "संस्थान", "विश्वविद्यालय", "चिकित्स", "अधिकारी", "अनुसंधान", "शोधकर्ता",
-              "घटनाक्रम", "संदिग्ध", "साक्ष्य", "प्रमाण", "आश्चर्य", "रहस्योद्घाटन", "तत्पश्चात", "उपरांत", "किंतु", "परंतु", "यद्यपि", "अत्यंत", "व्यतीत", "प्रारंभ", "समाप्त", "उपयोग", "विशेषज्ञ")
+              "घटनाक्रम", "संदिग्ध", "साक्ष्य", "प्रमाण", "आश्चर्य", "रहस्योद्घाटन", "तत्पश्चात", "उपरांत", "किंतु", "परंतु", "यद्यपि", "अत्यंत", "व्यतीत", "प्रारंभ", "समाप्त", "उपयोग", "विशेषज्ञ",
+              "विवाह", "पश्चात", "निवासी", "वर्ष", "ज्ञात", "अत्यधिक", "महत्वपूर्ण", "उत्पन्न", "प्राप्त", "संबंध", "आवश्यक")
 
 
 RISKY_SPOKEN = re.compile(r"(हत्या|मर्डर|कत्ल|क़त्ल|सुसाइड|बलात्कार|(?<![\u0900-\u097f])रेप(?![\u0900-\u097f])|लाश)")
@@ -1622,6 +1623,13 @@ def simplify_words(script):
     return script
 
 
+SPOKEN_RULE = """भाषा का सबसे ज़रूरी नियम (हर वाक्य पर लागू): शुद्ध या किताबी हिंदी बिल्कुल नहीं। वैसे लिखो जैसे आज एक आम इंसान अपने दोस्त से बात करता है (Hinglish), लेकिन हर शब्द देवनागरी में; अंग्रेज़ी के अक्षर (A-Z) नहीं।
+जिन बातों के लिए लोग रोज़ अंग्रेज़ी शब्द बोलते हैं, वहाँ वही शब्द लो: पुलिस, केस, फ़ैमिली, ऑफ़िस, कंपनी, फ़ोन, मैसेज, प्लान, शक, रिपोर्ट, इन्वेस्टिगेशन, एडमिशन, अरेस्ट, कोर्ट।
+गलत: "विवाह के उपरांत उनके संबंधों में तनाव उत्पन्न होने लगा।"  सही: "शादी के बाद दोनों के रिश्ते में टेंशन शुरू हो गई।"
+गलत: "अन्वेषण के दौरान एक महत्वपूर्ण साक्ष्य प्राप्त हुआ।"  सही: "इन्वेस्टिगेशन में पुलिस के हाथ एक बड़ा सबूत लगा।"
+ज़बरदस्ती हर शब्द अंग्रेज़ी मत करो; घर, रात, गाँव, डर, सच जैसे आम हिंदी शब्द वैसे ही रहें।"""
+
+
 def story_prompt(topic, words, facts):
     hook = int((HOOK["words_lo"] + HOOK["words_hi"]) / 2)
     beats = "\n".join("- " + b for b in CASE["beats"]) or "(make the order of events yourself from the sources)"
@@ -1642,7 +1650,8 @@ def story_prompt(topic, words, facts):
 
 बारीकी का नियम: कोई कड़ी मत कूदो। हर घटना को पूरा सुनाओ: कब, कहाँ, कौन, क्या हुआ, और उसके तुरंत बाद क्या हुआ। एक बात से दूसरी पर जाने से पहले बताओ कि दोनों कैसे जुड़ती हैं। "मुख्य बिंदु" गिनाने जैसा कभी न लगे।
 सुनाने का तरीका: जैसे कोई सामने बैठकर किस्सा सुना रहा हो: तभी, लेकिन, इसी बीच, जिसके बाद, और यहीं से। जवाब और वजह अपनी बारी से पहले मत खोलो। हर हिस्से के आखिर में हल्का सा खिंचाव।
-भाषा: आम बोलचाल की हिंदी, सिर्फ़ देवनागरी; जहाँ बोली में अंग्रेज़ी शब्द चलता है वही लिखो। सवाल वाले वाक्य के आखिर में ? ज़रूर लगाओ।
+{SPOKEN_RULE}
+सवाल वाले वाक्य के आखिर में ? ज़रूर लगाओ।
 हत्या, मर्डर, कत्ल, आत्महत्या, सुसाइड, रेप, लाश मत लिखो; "जान ले ली", "अपनी जान दे दी", "बेजान शरीर" लो।
 हर घटना सिर्फ़ एक बार। सिर्फ़ sources की बातें; कुछ मत गढ़ो। नमस्कार, like-subscribe, धन्यवाद नहीं।
 
@@ -1670,7 +1679,8 @@ def hook_prompt(story, words):
 - हर पल अधूरा छोड़ो: क्या हुआ उसका इशारा, पर क्यों, कैसे और किसने, यह कभी नहीं। अंत मत बताओ।
 - साल-जन्म-परिवार जैसी परिचय वाली बातें यहाँ मत रखो; वो कहानी में आएँगी।
 - आखिर में 2-3 तीखे सवाल, और एक छोटा वाक्य कि इन जवाबों के लिए शुरू से चलना होगा।
-- बोलचाल की हिंदी, देवनागरी; हत्या, मर्डर, आत्महत्या, रेप, लाश मत लिखो। कहानी के बाहर का कोई तथ्य नहीं।
+- {SPOKEN_RULE}
+- हत्या, मर्डर, आत्महत्या, रेप, लाश मत लिखो। कहानी के बाहर का कोई तथ्य नहीं।
 - कहानी के वाक्य हूबहू मत दोहराओ; नए, छोटे और ज़ोरदार वाक्य लिखो।
 
 कहानी:
@@ -1768,7 +1778,7 @@ def write_script(topic, cat, style, target_sec, facts, wpm):
     meta = {}
     for a in range(0, len(best), 25):
         part = {str(i): best[i]["narration_hi"] for i in range(a, min(a + 25, len(best)))}
-        ask = ('"title_hi" (curiosity title in Hindi), "mood", "tags" (8 search tags), ' if a == 0 else "")
+        ask = ('"title_hi" (curiosity title in everyday spoken Hinglish written fully in Devanagari, never shuddh / bookish Hindi), "mood", "tags" (8 search tags), ' if a == 0 else "")
         try:
             out = gemini_json(f"Scenes of a Hindi true story about {topic}. Return ONLY JSON with {ask}and \"s\": "
                               '{"<scene number>": {"src": "id of the source passage that supports it, or \"\"", "prompt": "one realistic photo in English showing exactly '
@@ -2499,7 +2509,7 @@ def img_cloudflare(prompt, out, size=(1920, 1080), dims=None):
         url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
         hdr = {"Authorization": f"Bearer {tok}"}
         try:
-            payload = {"prompt": prompt[:2000], "steps": 4}
+            payload = {"prompt": prompt[:2000], "steps": int(os.environ.get("CF_STEPS") or "3")}  # 3 instead of 4: fewer neurons, more pictures per day
             if dims and not CF_STATE.get("nosize"):
                 payload["width"], payload["height"] = dims  # smaller picture = fewer neurons of the free quota
             r = requests.post(url, headers=hdr, json=payload, timeout=120)
@@ -2838,6 +2848,98 @@ def pixabay_photo(query, out, size=(1920, 1080), kind="photo"):
 LOCAL_SD = {"pipe": None, "dead": os.environ.get("LOCAL_SD", "1") == "0", "n": 0}
 
 
+HORDE = {"n": 0, "fail": 0}
+HORDE_API = "https://aihorde.net/api/v2/generate"
+
+
+def img_horde(prompt, out, size):
+    """Free community GPUs (AI Horde): used when Cloudflare cannot make the picture, before the slow local model. Switches itself off after 3 failures in a row."""
+    if os.environ.get("HORDE", "1") == "0" or HORDE["fail"] >= 3 or HORDE["n"] >= int(os.environ.get("HORDE_MAX") or "150") or elapsed_min() > 120:
+        return False
+    hdr = {"apikey": os.environ.get("HORDE_API_KEY") or "0000000000", "Client-Agent": "story-video-bot:1.0:github"}
+    body = {"prompt": prompt[:1000], "models": [os.environ.get("HORDE_MODEL") or "Flux.1-Schnell fp8 (Compact)"],
+            "params": {"width": 1024, "height": 576, "steps": 4, "cfg_scale": 1, "sampler_name": "k_euler", "n": 1},
+            "nsfw": False, "censor_nsfw": True, "r2": True}
+    rid, why = None, "timed out in the queue"
+    try:
+        r = requests.post(HORDE_API + "/async", headers=hdr, json=body, timeout=30)
+        rid = r.json().get("id") if r.ok else None
+        if not rid:
+            why = f"HTTP {r.status_code} {r.text[:150]}"
+        end = time.time() + float(os.environ.get("HORDE_WAIT") or "90")
+        while rid and time.time() < end:
+            time.sleep(4)
+            c = requests.get(f"{HORDE_API}/check/{rid}", headers=hdr, timeout=30).json()
+            if c.get("faulted") or c.get("is_possible") is False:
+                why = "no worker can make it"
+                break
+            if c.get("done"):
+                g = requests.get(f"{HORDE_API}/status/{rid}", headers=hdr, timeout=30).json()["generations"][0]
+                if g.get("censored"):
+                    why = "picture was censored"
+                    break
+                img = requests.get(g["img"], timeout=60)
+                img.raise_for_status()
+                fit_image(img.content, out, size)
+                phone_finish(out)
+                HORDE["n"] += 1
+                HORDE["fail"] = 0
+                return True
+    except Exception as e:  # noqa
+        why = f"{type(e).__name__}: {str(e)[:120]}"
+    if rid:  # do not leave an abandoned request in the shared queue
+        try:
+            requests.delete(f"{HORDE_API}/status/{rid}", headers=hdr, timeout=15)
+        except requests.RequestException:
+            pass
+    HORDE["fail"] += 1
+    note_fail("ai-horde", why)
+    log("AI Horde picture failed:", why)
+    return False
+
+
+POLLI = {"n": 0, "fail": 0, "last": 0.0, "nokey": False}
+
+
+def img_pollinations(prompt, out, size):
+    """Third source (after Cloudflare and AI Horde). With POLLINATIONS_API_KEY: gen.pollinations.ai. Without a key (or when the key has no credit left):
+    the old free address, one picture per 45 s, WITH a small Pollinations logo in a corner."""
+    if os.environ.get("POLLINATIONS", "1") == "0" or POLLI["fail"] >= 3 or POLLI["n"] >= int(os.environ.get("POLLINATIONS_MAX") or "60") or elapsed_min() > 120:
+        return False
+    key = "" if POLLI["nokey"] else os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    text = quote(prompt[:700], safe="")
+    params = {"width": 1024, "height": 576, "seed": random.randint(1, 10 ** 9), "safe": "true"}
+    why = "no picture"
+    for attempt in (1, 2):
+        try:
+            if key:
+                r = requests.get(f"https://gen.pollinations.ai/image/{text}", headers={"Authorization": f"Bearer {key}"},
+                                 params=dict(params, model="flux"), timeout=120)
+                if r.status_code in (401, 402, 403):  # wrong key / credit used up: the keyless address for the rest of the run
+                    log(f"Pollinations key refused (HTTP {r.status_code}): continuing without key")
+                    POLLI["nokey"], key = True, ""
+                    continue
+            else:
+                time.sleep(max(0.0, POLLI["last"] + 46 - time.time()))
+                POLLI["last"] = time.time()
+                r = requests.get(f"https://image.pollinations.ai/prompt/{text}", params=params, timeout=120)
+            if r.ok and r.headers.get("content-type", "").startswith("image"):
+                fit_image(r.content, out, size)
+                phone_finish(out)
+                POLLI["n"] += 1
+                POLLI["fail"] = 0
+                return True
+            why = f"HTTP {r.status_code}"
+            if r.status_code not in (402, 429):
+                break
+        except Exception as e:  # noqa  (the address holds the prompt: only the error type is logged)
+            why = type(e).__name__
+    POLLI["fail"] += 1
+    note_fail("pollinations", why)
+    log("Pollinations picture failed:", why)
+    return False
+
+
 def img_local_sd(prompt, out, size):
     """Unlimited free AI pictures made on the GitHub runner itself (SD-Turbo on CPU, ~20-60 s per picture, no quota, no key)."""
     cap = int(os.environ.get("LOCAL_SD_MAX", "30"))
@@ -3070,7 +3172,10 @@ def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, ref
     suffix = {"photo": STYLE_PHOTO, "thumb": STYLE_THUMB}[kind]
     size = (1920, 1080)
     full = f"{prompt}, {suffix}, {ANATOMY}"
-    chain = [("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756)))]
+    ai = [("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))),
+          ("horde", lambda: img_horde(full, out, size)),
+          ("pollinations", lambda: img_pollinations(full, out, size))]
+    chain = list(ai)
     rq = query or query_from_prompt(prompt)
     if rq and os.environ.get("REAL_PHOTOS") != "0":
         # REAL free picture of the exact subject first: the named place/animal/thing from Wikipedia & Commons, then stock photos; AI is the last resort
@@ -3081,7 +3186,7 @@ def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, ref
             real.append(("pixabay", lambda: pixabay_photo(rq, out, size)))
         if kind == "photo":
             real.append(("pexels-real", lambda: pexels_photo(rq, out, size)))
-        chain = real + chain if os.environ.get("REAL_PHOTOS") == "1" else chain + real
+        chain = real + ai if os.environ.get("REAL_PHOTOS") == "1" else ai + real
     chain.append(("local-sd", lambda: img_local_sd(prompt.split(", no text")[0] + ", " + {"photo": "a real smartphone photo, natural light, real skin texture",
                                                   "thumb": "ultra dramatic hero shot, vivid, highly detailed"}[kind], out, size)))
     if PIXABAY_KEY:  # last resort when the AI quota is used up: a real photo of the main thing in the prompt
@@ -3095,7 +3200,7 @@ def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, ref
                     Path(out).unlink(missing_ok=True)
                     continue
                 if name != "wikimedia":
-                    PHOTO_CREDIT[str(out)] = AI_CREDIT if name in ("cloudflare", "local-sd") else ("Pixabay" if "pixabay" in name else "Pexels") + " · free licence"
+                    PHOTO_CREDIT[str(out)] = AI_CREDIT if name in ("cloudflare", "horde", "pollinations", "local-sd") else ("Pixabay" if "pixabay" in name else "Pexels") + " · free licence"
                 return True
         except Exception as e:  # noqa
             note_fail(name, type(e).__name__)
@@ -4738,6 +4843,8 @@ def _gen_image_cast(prompt, out, refs=(), suffix=None):
     if refs:
         chain.append(("gemini-ref", lambda: img_gemini_ref(prompt, out, list(refs), size)))
     chain.append(("cloudflare", lambda: img_cloudflare(full, out, size, (1344, 756))))
+    chain.append(("horde", lambda: img_horde(full, out, size)))
+    chain.append(("pollinations", lambda: img_pollinations(full, out, size)))
     chain.append(("local-sd", lambda: img_local_sd(prompt + ", a real smartphone photo, natural light, real skin texture", out, size)))
     for name, fn in chain:
         try:
