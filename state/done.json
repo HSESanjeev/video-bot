@@ -1665,6 +1665,18 @@
    "voice": "chatterbox",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2027-01-02T05:25:48+00:00",
+   "topic_en": "The rescue of Indian students from war-torn Ukraine during Operation Ganga (Ukraine-India, 2022)",
+   "title_hi": "Operation Ganga: Ukraine se wapsi ki wo khatarnak kahani",
+   "category": "story",
+   "style": "investigation",
+   "mood": "tense",
+   "seconds": 270,
+   "voice": "chatterbox",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
