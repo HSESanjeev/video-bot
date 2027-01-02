@@ -11,8 +11,8 @@ Modes:
   python bot.py --voices     send short samples of the available voices to Telegram
   python bot.py --selftest   offline build test (no internet, fake pictures, fake voice)
 
-Picture motion is the flat glide; editing overlays, sound effects and quiet music are added on top.
-The voice always gets the owner's 10-band equaliser (VOICE_EQ) and is then brought to -16 LUFS with a peak limiter.
+Pictures zoom slowly and change with transitions; editing overlays, sound effects and quiet music are added on top.
+The Chatterbox voice is used as it is made: no equaliser, no compressor, no limiter, no tone matching (only one volume gain in the final mix, VOICE_LEVEL).
 """
 import asyncio
 import base64
@@ -114,9 +114,6 @@ BASE_WPM = float(os.environ.get("BASE_WPM") or "165")
 WPM = float(os.environ.get("WPM_ESTIMATE") or "213")
 WPM_MIN, WPM_MAX = 90.0, 330.0
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.06")
-# the owner's equaliser (Lexis Audio Editor screenshot), (Hz, dB), pre-amplifier 0 dB: always applied to the voice
-VOICE_EQ = ((32, 20), (62, 15), (125, 5), (250, -5), (500, 0), (1000, 10), (2000, 5), (4000, 10), (8000, 10), (16000, 20))
-
 MIN_SEC, MAX_SEC = 180, 300
 
 
@@ -2030,9 +2027,9 @@ def match_voice(path, ref, is_story):
         log("voice piece could not be matched:", type(e).__name__, str(e)[:80])
 
 
-def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
+def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0, raw=False):
     """The narration is spoken piece by piece (whole sentences, same voice, same settings) and the pieces are joined with a short natural silence.
-    Long silences are shortened and the speed is set here (compressor, equaliser and level follow in apply_voice_eq):
+    raw=True (Chatterbox): the sound is not processed at all. Otherwise long silences are shortened and the speed is set here:
     Edge gets it as a native rate, and a voice without a speed setting (Gemini) gets ONE even tempo change (post_tempo) on every piece.
     Every sentence gets an exact time slot on the voice timeline; its picture / clip starts and ends inside that slot."""
     synth = synth or tts_one
@@ -2071,12 +2068,15 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 af = f"{trim},areverse,{trim},areverse"
                 # long pauses inside a piece (between sentences) are shortened to MAX_PAUSE; done before the sentence times are measured
                 af += f",silenceremove=stop_periods=-1:stop_duration={MAX_PAUSE}:stop_threshold=-40dB:stop_silence={MAX_PAUSE}"
+                if raw:   # only the empty padding at both ends goes; pauses and sound stay as spoken
+                    af = f"{trim},areverse,{trim},areverse"
                 if abs(post_tempo - 1.0) > 0.005:
                     af += f",atempo={post_tempo:.4f}"
                 # level the piece FIRST: the silence limit (-40 dB) would otherwise cut the speech of a quiet, calm voice
                 pre = tdir / f"c{ci:03d}.pre.wav"
                 run(["ffmpeg", "-y", "-i", src, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", pre])
-                match_loudness(pre)
+                if not raw:
+                    match_loudness(pre)
                 run(["ffmpeg", "-y", "-i", pre, "-af", af, "-c:a", "pcm_s16le", wav])
                 d = ffprobe_dur(wav)
                 if d < 0.6 * ffprobe_dur(pre) / post_tempo:  # too much was cut away: keep the pauses rather than lose words
@@ -2100,13 +2100,19 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
                 ci -= 1
                 continue
             raise RuntimeError(f"voice piece {ci + 1}/{len(chunks)} could not be made: {last_err}")
-        match_voice(wav, voice_ref, is_story=bool(idxs) and sents[idxs[0]][0] >= HOOK_N[0])
-        match_loudness(wav)
+        if not raw:
+            match_voice(wav, voice_ref, is_story=bool(idxs) and sents[idxs[0]][0] >= HOOK_N[0])
+            match_loudness(wav)
         d = ffprobe_dur(wav)
         loc = []
         if len(idxs) > 1:
             weights = [max(1, sum(len(w) + 1 for w in hindi_numbers(sents[k][3]).split())) for k in idxs]
-            sil = [x for x in detect_silences(wav) if 0.15 < x[0] and x[1] < d - 0.1]
+            heard = wav
+            if raw:   # pauses are searched on a levelled COPY; the voice itself is not touched
+                heard = tdir / f"c{ci:03d}.find.wav"
+                shutil.copyfile(wav, heard)
+                match_loudness(heard)
+            sil = [x for x in detect_silences(heard) if 0.15 < x[0] and x[1] < d - 0.1]
             loc = align_cuts(sil, weights, d)
             prev = 0.0
             for j, c in enumerate(loc):  # strictly increasing, every sentence slot at least 0.25 s
@@ -2151,25 +2157,6 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
         sc["wt"] = wt if len(wt) == len(sc["narration_hi"].split()) else None
         sc["sent"] = sent  # (first word, end word, start s, end s): the sentence's time slot inside the scene
     return voice
-
-
-def apply_voice_eq(voice):
-    """ONLY the owner's 10-band equaliser (VOICE_EQ, pre-amp 0 dB) on the whole voice: no compressor, no echo, no other filter.
-    Done in floating point (nothing clips inside), then one gain to -16 LUFS and a peak limiter. The length stays the same."""
-    voice = Path(voice)
-    eq = voice.with_name("voice_eq_float.wav")
-    curve = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ)
-    # scale=linlog: the values are decibels (straight lines between the band points)
-    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,firequalizer=gain_entry='{curve}':scale=linlog:"
-         f"gain='gain_interpolate(f)':delay=0.2:accuracy=4,"
-         f"atrim=start=0.2:duration={ffprobe_dur(voice):.4f},asetpts=PTS-STARTPTS", "-c:a", "pcm_f32le", eq])
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(eq), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
-    m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
-    gain = (-16.0 - float(m.group(1))) if m else -12.0
-    out = voice.with_name("voice_final.wav")
-    run(["ffmpeg", "-y", "-i", eq, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false:attack=3:release=60", "-ar", "44100", "-c:a", "pcm_s16le", out])
-    log(f"voice equaliser applied, level gain {gain:+.1f} dB")
-    return out
 
 
 HOOK_SPEED = float(os.environ.get("HOOK_SPEED") or "1.0")   # the hook alone is spoken this much faster than the rest
@@ -2265,13 +2252,14 @@ def _make_voice_chatterbox(scenes, tdir):
     paths = chatterbox_voice.make_wavs(groups, WORK / "chatterbox", log=log, hooks=1 if HOOK_N[0] else 0)
     ready = dict(zip(groups, paths))
     return make_voice(scenes, tdir, synth=lambda text, out: shutil.copyfile(ready[text], out),
-                      chunk_words=10 ** 9, post_tempo=VOICE_SPEED)
+                      chunk_words=10 ** 9, post_tempo=VOICE_SPEED, raw=True)
 
 
 def make_voice_auto(scenes, tdir):
     HOOK_N[0] = hook_scenes(scenes) if len(scenes) > 1 else 0
     HOOK_TEXT[0] = " ".join(" ".join(re.findall(r"[\u0900-\u097f]+", sc["narration_hi"])) for sc in scenes[:hook_scenes(scenes)])
-    return speed_up_hook(apply_voice_eq(_make_voice_raw(scenes, tdir)), scenes)
+    voice = _make_voice_raw(scenes, tdir)
+    return voice if TTS_PROVIDER == "chatterbox" else speed_up_hook(voice, scenes)
 
 
 def _make_voice_raw(scenes, tdir):
@@ -3769,7 +3757,7 @@ def mux_final(silent, voice, music, out, max_mb=None, sfx=None, disclaimer_at=0.
             tail = None
             log("hook music could not be made:", type(e).__name__, str(e)[:120])
     g = _voice_gain_db(voice)
-    log(f"voice level: constant gain {g:+.1f} dB (after the EQ)")
+    log(f"voice level: constant gain {g:+.1f} dB (volume only)")
     fc = (f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume={g}dB[v];"
           f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.0, dur - 2.5):.2f}:d=2.5[m];")
     if sfx:   # sound effects: exactly 5% louder than the music (same peak level x 1.05)
@@ -5150,6 +5138,7 @@ def pipeline():
         FX_STATE["plan"] = fx_prepare(scenes, topic_en, imgdir)
     except Exception as e:  # noqa
         log("edit fx failed, the plain glide is used:", type(e).__name__, str(e)[:160])
+        FX_NOTE[0] = f"⚠️ Edit overlays: code crash ({type(e).__name__}), video bina overlay ke bani. Log mein 'edit fx' dekho.\n"
         traceback.print_exc()
         FX_STATE["plan"] = []
     FX_STATE["break_at"] = hook_end(scenes) if DISCLAIMER_SEC > 0 else 0.0
@@ -5476,7 +5465,6 @@ def _pipe_encode(out, frames):
         raise RuntimeError("video part encode failed")
 
 
-SCROLL_SEC = float(os.environ.get("SCROLL_SEC") or "1.8")  # how long the scroll from one picture to the next takes (seconds)
 
 _PH = int(round(H * 1.08))
 
@@ -9404,10 +9392,48 @@ def fx_source_spec(row, a, style_hist, taken_zones, rng):
     return ("source", p, {"pic": str(d.get("prompt") or "")}, int(_fnum(d.get("w"), 0) or 0))
 
 
+# what shape every situation of the catalogue must have: key -> field that holds the value when the model answers with a bare list / text / number
+FX_FIELD = {"intro_person": "name", "compare": "items", "past": "prompt", "source": "prompt", "travel": "places", "relation": "names", "time": "year", "place": "name",
+            "report": "title", "before_after": "prompt", "yes_no": "items", "report_person": "title", "new_old": "prompt", "span": "n", "list": "items",
+            "many": "prompt", "media": "headline", "notable": "name", "places3": "places", "crowd": "headline", "family": "people", "traits": "items",
+            "research": "evidence", "right_wrong": None, "gather": "items", "person_fact": "quote", "written": "quote"}
+FX_LIST_FIELDS = ("items", "places", "names", "people", "evidence")
+
+
+def fx_clean(a):
+    """One sentence's tags from Gemini in the shape the builders expect. Gemini often answers with a list where one object is wanted (or the other way round)."""
+    if not isinstance(a, dict):
+        return {}
+    out = dict(a)
+    for key, field in FX_FIELD.items():
+        v = out.get(key)
+        if v in (None, False, "", [], {}):
+            out.pop(key, None)
+            continue
+        if isinstance(v, list):
+            if field in FX_LIST_FIELDS and not (isinstance(v[0], dict) and field in v[0]):
+                v = {field: v}
+            else:
+                v = next((x for x in v if isinstance(x, dict)), None)
+        elif not isinstance(v, dict):
+            v = {field: v} if field and field not in FX_LIST_FIELDS and v is not True else ({} if v is True and key == "report_person" else None)
+        if v is None or (key == "right_wrong" and not (isinstance(v.get("left"), dict) and isinstance(v.get("right"), dict))):
+            out.pop(key, None)
+        else:
+            out[key] = v
+    d = out.get("dialogue")
+    if d is not None:
+        d = d.get("lines", [d]) if isinstance(d, dict) else d
+        out["dialogue"] = d if isinstance(d, list) else []
+    return out
+
+
 def fx_plan(rows, ann, seed=0):
     """Overlay list. Anchor = the spoken word; window = until the end of the sentence; conflicts are shared out in time (never dropped silently)."""
     rng = random.Random(seed)
     plan, style_hist, last, audit = [], [], {"year": None}, []
+    for rid in list(ann):     # cleaned in place: the later steps read the same tags
+        ann[rid] = fx_clean(ann[rid])
     known = set()
     for c in ann.values():
         for key, field in (("intro_person", "name"), ("relation", "names")):
@@ -9419,7 +9445,12 @@ def fx_plan(rows, ann, seed=0):
         for kf, v in backstop_flags(row["text"]).items():   # sure-fire detectors fill what the AI missed
             if not a.get(kf):
                 a[kf] = v
-        specs = fx_specs(row, a, last)
+        a = fx_clean(a)
+        try:
+            specs = fx_specs(row, a, last)
+        except Exception as e:  # noqa
+            log(f"edit fx: tags of sentence {row['id']} unusable: {type(e).__name__}: {str(e)[:100]}")
+            specs = []
         kinds = {x[0] for x in specs}
         if "famous_person" in kinds:                       # that card writes the name itself
             specs = [x for x in specs if x[0] not in ("name_patti", "relation_names")]
@@ -9501,7 +9532,7 @@ Return ONLY JSON: {{"s": [{{"id": "S0.1", "keys": ["time", "place"]}}]}}"""
             return ann
         for c in _fx_items(out):
             rid = str((c or {}).get("id") or "")
-            ks = [k for k in _lst((c or {}).get("keys")) if k in FX_KEY_KIND and not (ann.get(rid) or {}).get(k)]
+            ks = [k for k in _lst((c or {}).get("keys")) if isinstance(k, str) and k in FX_KEY_KIND and not (ann.get(rid) or {}).get(k)]
             if rid and ks:
                 miss[rid] = ks
     if miss:
@@ -9681,14 +9712,14 @@ def fx_prepare(scenes, topic, imgdir):
         n_fb = fx_fill_bare(rows, plan)
         left = len(rows) - len({o["row"] for o in plan})
         log(f"edit fx coverage: {len(rows) - left}/{len(rows)} sentences have an overlay ({n_fb} by the passage fallback, {left} without)")
-    check_journeys(rows, plan)
-    place_questions(rows, plan, ann)
-    add_spotlights(plan, rows, {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []})
-    anchor_words(rows, plan)
-    match_sources(rows, plan)
-    fill_diaries(rows, plan)
-    join_repeats(plan)
-    card_pictures(rows, plan)
+    prompts = {str(sh.get("image")): str(sh.get("prompt_en") or "") for sc in scenes for sh in sc.get("shots") or []}
+    for step, args in ((check_journeys, (rows, plan)), (place_questions, (rows, plan, ann)), (add_spotlights, (plan, rows, prompts)), (anchor_words, (rows, plan)),
+                       (match_sources, (rows, plan)), (fill_diaries, (rows, plan)), (join_repeats, (plan,)), (card_pictures, (rows, plan))):
+        try:
+            step(*args)
+        except Exception as e:  # noqa
+            log(f"edit fx: step {step.__name__} failed: {type(e).__name__}: {str(e)[:120]}")
+            traceback.print_exc()
     pics = {r["id"]: r["img"] for r in rows}
     for o in [x for x in plan if x["kind"] in ("name_patti", "relation_names")]:
         nm = [str(o["p"].get("name") or "")] if o["kind"] == "name_patti" else [str(x) for x in o["p"].get("names") or []][:3]
@@ -10585,10 +10616,181 @@ def is_ai_picture(path):
     return PHOTO_CREDIT.get(str(path), AI_CREDIT) == AI_CREDIT
 
 
+TRANS_SEC = float(os.environ.get("TRANS_SEC") or "0.5")  # length of one transition (seconds)
+PAPER = ("paper_tear", "paper_fold", "paper_unfold", "page_turn")   # these are longer: the paper has to be seen
+TRANSITIONS = PAPER + ("zoom", "whip_left", "flash", "slide_up", "glitch", "whip_right", "dip")
+
+
+def zoom_frame(fr, z):
+    """The frame enlarged z times around its middle (z >= 1)."""
+    if z <= 1.0005:
+        return fr
+    w, h = W / z, H / z
+    return fr.resize((W, H), Image.BICUBIC, box=((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2))
+
+
+def _smear(fr, px):
+    """Horizontal motion blur."""
+    if px < 3:
+        return fr
+    return fr.resize((max(8, int(W / (px / 3.0))), H), Image.BOX).resize((W, H), Image.BILINEAR)
+
+
+def _warp(dst, src, quad, shade=1.0):
+    """Paste the picture `src` onto `dst` as a sheet whose corners (top left, top right, bottom right, bottom left) are `quad`."""
+    np = _np()
+    w, h = src.size
+    xs, ys = [q[0] for q in quad], [q[1] for q in quad]
+    x0, y0 = int(math.floor(min(xs))), int(math.floor(min(ys)))
+    bw, bh = int(math.ceil(max(xs))) - x0, int(math.ceil(max(ys))) - y0
+    if bw < 2 or bh < 2:
+        return
+    m, v = [], []
+    for (X, Y), (x, y) in zip(quad, ((0, 0), (w, 0), (w, h), (0, h))):
+        X, Y = X - x0, Y - y0
+        m += [[X, Y, 1, 0, 0, 0, -x * X, -x * Y], [0, 0, 0, X, Y, 1, -y * X, -y * Y]]
+        v += [x, y]
+    c = np.linalg.solve(np.array(m, float), np.array(v, float))
+    if abs(shade - 1.0) > 0.01:
+        src = ImageEnhance.Brightness(src).enhance(shade)
+    lay = src.convert("RGBA").transform((bw, bh), Image.PERSPECTIVE, tuple(c), Image.BILINEAR)
+    dst.paste(lay, (x0, y0), lay)
+
+
+@lru_cache(maxsize=1)
+def _tear_line():
+    """The jagged line down the middle (always the same, so it does not jump from frame to frame)."""
+    rnd = random.Random(11)
+    pts, x = [], W / 2
+    for i in range(0, H + 24, 24):
+        x = min(W * 0.56, max(W * 0.44, x + rnd.uniform(-26, 26)))
+        pts.append((x + rnd.uniform(-9, 9), i))
+    return tuple(pts)
+
+
+def _paper_tear(A, B, p):
+    line = list(_tear_line())
+    if p < 0.25:                                     # the rip runs from the top to the bottom
+        out = A.copy()
+        n = max(2, int(len(line) * p / 0.25))
+        d = ImageDraw.Draw(out)
+        d.line(line[:n], fill=(40, 30, 25), width=12)
+        d.line(line[:n], fill=(245, 240, 228), width=6)
+        return out
+    q = (p - 0.25) / 0.75
+    e = q * q
+    out = zoom_frame(B, 1.12 - 0.12 * q).copy()
+    for side in (-1, 1):                             # the two halves fall apart
+        edge = 0 if side < 0 else W
+        mask = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(mask).polygon([(edge, 0)] + line + [(edge, H + 24)], fill=255)
+        half = A.copy()
+        ImageDraw.Draw(half).line(line, fill=(245, 240, 228), width=22)
+        dx, ang = int(side * W * 0.75 * e), -side * 11 * e
+        m = mask.rotate(ang, resample=Image.BILINEAR, center=(W / 2, H), translate=(dx, 0))
+        half = half.rotate(ang, resample=Image.BILINEAR, center=(W / 2, H), translate=(dx, 0))
+        out.paste((0, 0, 0), (side * 14, 16), m.point(lambda a: a * 0.4))      # shadow on the picture below
+        out.paste(half, (0, 0), m)
+    return out
+
+
+def _paper_fold(A, B, p):
+    """A folds up like a concertina to the left and uncovers B."""
+    e = p * p * (3 - 2 * p)
+    if e <= 0.001:
+        return A.copy()
+    out = B.copy()
+    n, pw = 4, W // 4
+    ang = e * math.pi / 2 * 0.985
+    w, lift = pw * math.cos(ang), H * 0.09 * math.sin(ang)
+    off = -n * w * _c01((e - 0.8) / 0.2)             # the folded packet leaves the screen
+    for i in range(n):
+        l, r = off + i * w, off + (i + 1) * w
+        a, b = (0, lift) if i % 2 == 0 else (lift, 0)
+        _warp(out, A.crop((i * pw, 0, (i + 1) * pw, H)), [(l, a), (r, b), (r, H - b), (l, H - a)],
+              1.0 - (0.5 if i % 2 else 0.1) * math.sin(ang))
+    return out
+
+
+def _paper_unfold(A, B, p):
+    """B comes as a folded sheet and opens downward, one third after the other, over A."""
+    ph = H // 3
+    out = ImageEnhance.Brightness(A).enhance(1.0 - 0.45 * _c01(p * 2))
+    top = int(-ph * (1 - ease_out(p / 0.22)))
+    out.paste(B.crop((0, 0, W, ph)), (0, top))
+    for i, (a, b) in ((1, (0.2, 0.62)), (2, (0.58, 1.0))):
+        if p <= a:
+            break
+        q = ease_io(_c01((p - a) / (b - a)))
+        hinge = i * ph
+        ang = math.pi * (1 - q)                      # 180 degrees = lying on the third above, 0 = open
+        y = hinge + ph * math.cos(ang)
+        bulge = W * 0.07 * math.sin(ang)
+        piece = B.crop((0, i * ph, W, (i + 1) * ph))
+        if math.cos(ang) >= 0:
+            _warp(out, piece, [(0, hinge), (W, hinge), (W + bulge, y), (-bulge, y)], 1.0 - 0.45 * math.sin(ang))
+        else:                                        # we still see the back of the paper
+            back = Image.new("RGB", (W, ph), (232, 226, 212))
+            _warp(out, back, [(-bulge, y), (W + bulge, y), (W, hinge), (0, hinge)], 1.0 - 0.35 * math.sin(ang))
+    return out
+
+
+def _page_turn(A, B, p):
+    """The page A is turned over from right to left."""
+    e = p * p * (3 - 2 * p)
+    x = W * (1 - e)                                  # the fold line
+    flap = min(W - x, x + 1) * 0.55 + 2 if e > 0 else 0
+    out = B.copy()
+    if x > 1:
+        out.paste(A.crop((0, 0, int(x), H)), (0, 0))
+    if flap:
+        shadow = Image.linear_gradient("L").rotate(90).resize((150, H))      # soft shadow right of the fold
+        out.paste((0, 0, 0), (int(x), 0), shadow.point(lambda a: int(a * 0.55)))
+        back = Image.blend(A.crop((max(0, int(x - flap)), 0, max(1, int(x)), H)).transpose(Image.FLIP_LEFT_RIGHT),
+                           Image.new("RGB", (max(1, int(x) - max(0, int(x - flap))), H), (240, 234, 220)), 0.82)
+        curl = H * 0.05 * math.sin(math.pi * e)
+        _warp(out, back, [(x - flap, curl), (x, 0), (x, H), (x - flap, H - curl)], 1.0)
+        ImageDraw.Draw(out).line([(x, 0), (x, H)], fill=(150, 140, 125), width=3)
+    return out
+
+
+def transition(kind, A, B, p):
+    """The frame at progress p (0..1) of the change from picture A to picture B."""
+    paper = {"paper_tear": _paper_tear, "paper_fold": _paper_fold, "paper_unfold": _paper_unfold, "page_turn": _page_turn}
+    if kind in paper:
+        return paper[kind](A, B, p)
+    e = p * p * (3 - 2 * p)
+    mid = math.sin(math.pi * p)          # 0 at both ends, 1 in the middle
+    if kind == "zoom":                   # punch in through A, B settles back
+        return Image.blend(zoom_frame(A, 1 + 0.45 * e), zoom_frame(B, 1 + 0.45 * (1 - e)), _c01((p - 0.3) / 0.4))
+    if kind in ("whip_left", "whip_right", "slide_up"):
+        out = Image.new("RGB", (W, H))
+        if kind == "slide_up":           # B comes up over A
+            out.paste(A, (0, int(-0.25 * H * e)))
+            out.paste(B, (0, int(round(H * (1 - e)))))
+            return out
+        d = 1 if kind == "whip_left" else -1
+        out.paste(A, (int(round(-d * W * e)), 0))
+        out.paste(B, (int(round(d * W * (1 - e))), 0))
+        return _smear(out, 110 * mid)
+    if kind == "flash":
+        return Image.blend(A if p < 0.5 else B, Image.new("RGB", (W, H), (255, 255, 255)), 0.9 * mid ** 3)
+    if kind == "dip":
+        return Image.blend(A if p < 0.5 else B, Image.new("RGB", (W, H), (0, 0, 0)), min(1.0, 1.25 * mid ** 2))
+    base = A if p < 0.5 else B           # glitch: colour split and shifted slices
+    r, g, b = base.split()
+    off = int(28 * mid)
+    out = Image.merge("RGB", (ImageChops.offset(r, off, 0), g, ImageChops.offset(b, -off, 0)))
+    rnd = random.Random(int(p * 40) + 7)
+    for _ in range(int(9 * mid)):
+        y, hh = rnd.randrange(0, H - 40), rnd.randrange(8, 40)
+        out.paste(ImageChops.offset(out.crop((0, y, W, y + hh)), rnd.randrange(-90, 90), 0), (0, y))
+    return out
+
+
 def build_video(scenes, tdir, seed=None):
-    """The ONLY picture motion of the video: the FLAT GLIDE. All the pictures lie edge to edge on ONE flat sheet (the joins melt softly into each other). The camera looks straight down at the sheet.
-    While a sentence is spoken it rests on its picture with a very slow drift; at the end of the sentence it glides over the sheet to the next picture, which lies on some side or corner of the last
-    one (every side and every corner is equally likely, never straight back). No cuts, no fades, no overlays, no effects."""
+    """Every picture fills the screen with a slow zoom (in, then out on the next one, by turns). At the end of its sentence it changes to the next one with a
+    short transition (zoom punch, whip, flash, slide, glitch, dip; never the same twice in a row), half before and half after the sentence end."""
     import bisect
     tdir.mkdir(parents=True, exist_ok=True)
     segs, T = [], 0.0
@@ -10624,10 +10826,15 @@ def build_video(scenes, tdir, seed=None):
     ey.append(ey[-1] if ey else 0.0)
     m = 0.036 * W  # the slow drift while resting on a picture (pixels each way)
     tb = [s["t1"] for s in segs[:-1]]  # the end of every picture's sentence
+    kinds, last_kind = [], None
+    for k in range(n - 1):   # every second change is a paper one
+        group = PAPER if k % 2 == 0 else [x for x in TRANSITIONS if x not in PAPER]
+        last_kind = rnd.choice([x for x in group if x != last_kind])
+        kinds.append(last_kind)
     h = []
     for k, bt in enumerate(tb):  # half length of the glide: a little different every time, never more than a third of the shorter neighbouring sentence
         lo, hi = (tb[k - 1] if k else 0.0), (tb[k + 1] if k + 1 < len(tb) else T)
-        h.append(max(0.05, min(SCROLL_SEC / 2 * rnd.uniform(0.85, 1.15), 0.33 * min(bt - lo, hi - bt))))
+        h.append(max(0.05, min(TRANS_SEC / 2 * (2.0 if kinds[k] in PAPER else 1.0), 0.33 * min(bt - lo, hi - bt))))
     a = [0.0] + [tb[k] + h[k] for k in range(n - 1)]  # when the camera arrives at picture k
     d_ = [tb[k] - h[k] for k in range(n - 1)] + [T]   # when it leaves picture k
     vk = [2 * m / max(d_[k] - a[k], 1e-3) for k in range(n)]
@@ -10635,15 +10842,6 @@ def build_video(scenes, tdir, seed=None):
     def pos_rest(k, t):  # resting on picture k: a slow drift in the direction of the next move
         s = (t - a[k]) / max(d_[k] - a[k], 1e-3)
         return pos[k][0] + ex[k] * (-m + 2 * m * s), pos[k][1] + ey[k] * (-m + 2 * m * s)
-
-    def pos_glide(k, t):  # gliding from picture k to k+1: a smooth curve that starts and ends with the speed of the drift
-        dt = a[k + 1] - d_[k]
-        s = (t - d_[k]) / dt
-        h00, h10, h01, h11 = 2 * s ** 3 - 3 * s ** 2 + 1, s ** 3 - 2 * s ** 2 + s, -2 * s ** 3 + 3 * s ** 2, s ** 3 - s ** 2
-        x0_, y0_ = pos[k][0] + ex[k] * m, pos[k][1] + ey[k] * m
-        x1_, y1_ = pos[k + 1][0] - ex[k + 1] * m, pos[k + 1][1] - ey[k + 1] * m
-        return (h00 * x0_ + h10 * dt * vk[k] * ex[k] + h01 * x1_ + h11 * dt * vk[k + 1] * ex[k + 1],
-                h00 * y0_ + h10 * dt * vk[k] * ey[k] + h01 * y1_ + h11 * dt * vk[k + 1] * ey[k + 1])
 
     fxs = fx_setup(FX_STATE.get("plan") or [], segs, tb, h, imgs, pos, seed) if FX_ON else []
     FX_STATE["fxs"] = fxs
@@ -10663,22 +10861,25 @@ def build_video(scenes, tdir, seed=None):
                 cache[k] = _world_canvas(k, imgs, pos)
             return cache[k]
 
+        def scene(k, t):  # picture k at time t with its slow zoom and the overlays that belong to it or started before it
+            cv, cx0, cy0 = canvas_for(k)
+            fr = _flat_frame(cv, cx0, cy0, pos[k][0], pos[k][1])
+            if fxs:
+                fr = fx_apply(fr, [o for o in fxs if o["k"] <= k], t, pos[k][0], pos[k][1], pos)
+            lo = tb[k - 1] - h[k - 1] if k else 0.0
+            hi = tb[k] + h[k] if k < n - 1 else T
+            q = _c01((t - lo) / max(hi - lo, 1e-3))
+            return zoom_frame(fr, 1.0 + 0.07 * (q if k % 2 == 0 else 1 - q))
+
         def frames():
             for i in range(c * CH_, min(N, (c + 1) * CH_)):
                 t = (i + 0.5) / FPS
                 bi = bisect.bisect_left(tb, t)
                 b = next((x for x in (bi - 1, bi) if 0 <= x < n - 1 and tb[x] - h[x] <= t <= tb[x] + h[x]), None)
                 if b is not None:
-                    cv, cx0, cy0 = canvas_for(bisect.bisect_right(tb, t))
-                    ux, uy = pos_glide(b, t)
-                    fr_ = _flat_frame(cv, cx0, cy0, ux, uy)
+                    fr_ = transition(kinds[b], scene(b, t), scene(b + 1, t), _c01((t - tb[b] + h[b]) / (2 * h[b])))
                 else:
-                    k = min(max(bisect.bisect_right(a, t) - 1, 0), n - 1)
-                    ux, uy = pos_rest(k, t)
-                    cv, cx0, cy0 = canvas_for(k)
-                    fr_ = _flat_frame(cv, cx0, cy0, ux, uy)  # the same sheet as while gliding: the blend never changes
-                if fxs:  # the editing techniques: overlays glued to the picture (the glide itself is not touched)
-                    fr_ = fx_apply(fr_, fxs, t, ux, uy, pos)
+                    fr_ = scene(min(max(bisect.bisect_right(a, t) - 1, 0), n - 1), t)
                 if is_ai_picture(imgs[min(bisect.bisect_right(tb, t), n - 1)]):
                     fr_.paste(mark, (int(W * 0.024), int(H * 0.952) - mark.height // 2), mark)
                 yield fr_
@@ -10701,7 +10902,7 @@ def build_video(scenes, tdir, seed=None):
     lst.write_text("".join(f"file '{q.resolve().as_posix()}'\n" for q in parts), encoding="utf-8")
     silent = tdir / "silent.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
-    log(f"video built: flat glide, {n} pictures on one sheet, {N / FPS:.1f}s, {max(0, n - 1)} glides")
+    log(f"video built: transitions, {n} pictures, {N / FPS:.1f}s, {max(0, n - 1)} transitions")
     try:
         fx_report(fxs)
     except Exception as e:  # noqa
