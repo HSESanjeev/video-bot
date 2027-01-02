@@ -1677,6 +1677,18 @@
    "voice": "chatterbox",
    "youtube_id": null,
    "facebook_id": null
+  },
+  {
+   "date": "2027-01-02T14:28:29+00:00",
+   "topic_en": "The Satyam Computer Services Scandal (Hyderabad, 2009)",
+   "title_hi": "सत्यम का 7000 करोड़ का वो झूठ जिसने सबको हिला दिया",
+   "category": "story",
+   "style": "two-versions",
+   "mood": "tense",
+   "seconds": 749,
+   "voice": "chatterbox",
+   "youtube_id": null,
+   "facebook_id": null
   }
  ]
 }
