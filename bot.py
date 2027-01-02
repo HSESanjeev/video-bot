@@ -495,6 +495,15 @@ def apply_context(scenes):
     return n
 
 
+def with_nationality(prompt):
+    """The story's country goes FIRST into every picture prompt with people: picture models otherwise pick any face (and a long prompt gets cut at the end)."""
+    p = str(prompt)
+    if not STORY_CTX["on"] or not (HUMAN_RE.search(p) or "Exactly these people" in p or re.search(r"\b(person|face|portrait)\b", p, re.I)):
+        return p
+    adj, place = STORY_CTX["adj"], STORY_CTX["text"].split(":")[0].strip(" /")
+    return f"All people are {adj}, with {adj} faces, skin tone, hair and clothes ({place}). {p}"
+
+
 def sentence_ranges(wds):
     """[(first word, end word)] per spoken sentence (very short ones are joined to a neighbour)."""
     rs, a = [], 0
@@ -2145,23 +2154,21 @@ def make_voice(scenes, tdir, synth=None, chunk_words=60, post_tempo=1.0):
 
 
 def apply_voice_eq(voice):
-    """EQ in floating point (nothing clips inside), then one gain to -16 LUFS and a peak limiter. The length stays the same."""
+    """ONLY the owner's 10-band equaliser (VOICE_EQ, pre-amp 0 dB) on the whole voice: no compressor, no echo, no other filter.
+    Done in floating point (nothing clips inside), then one gain to -16 LUFS and a peak limiter. The length stays the same."""
     voice = Path(voice)
     eq = voice.with_name("voice_eq_float.wav")
     curve = ";".join(f"entry({f},{g})" for f, g in VOICE_EQ)
-    chain = f"acompressor=threshold=-18dB:ratio=2:attack=10:release=150:makeup=1.5,firequalizer=gain_entry='{curve}':delay=0.05:accuracy=4"
-    if os.environ.get("VOICE_FX", "natural") != "eq":   # VOICE_FX=eq brings the old strong equaliser back
-        chain = ("highpass=f=70,firequalizer=gain_entry='entry(80,0);entry(160,2.5);entry(350,-2);entry(1000,0);entry(3000,1);entry(5000,-2);"
-                 "entry(7500,-4);entry(12000,-2);entry(16000,-3)',acompressor=threshold=-20dB:ratio=2:attack=15:release=200:makeup=1.3,"
-                 f"asoftclip=type=tanh:threshold=0.9,aecho=0.9:0.92:17|29:0.08|0.05,atrim=0:{ffprobe_dur(voice):.4f}")
-    run(["ffmpeg", "-y", "-i", voice, "-af", "aresample=44100,aformat=sample_fmts=fltp," + chain,
-         "-c:a", "pcm_f32le", eq])
+    # scale=linlog: the values are decibels (straight lines between the band points)
+    run(["ffmpeg", "-y", "-i", voice, "-af", f"aresample=44100,aformat=sample_fmts=fltp,firequalizer=gain_entry='{curve}':scale=linlog:"
+         f"gain='gain_interpolate(f)':delay=0.2:accuracy=4,"
+         f"atrim=start=0.2:duration={ffprobe_dur(voice):.4f},asetpts=PTS-STARTPTS", "-c:a", "pcm_f32le", eq])
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(eq), "-af", "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
     m = re.search(r'"input_i"\s*:\s*"(-?[0-9.]+)"', r.stderr)
     gain = (-16.0 - float(m.group(1))) if m else -12.0
     out = voice.with_name("voice_final.wav")
     run(["ffmpeg", "-y", "-i", eq, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false:attack=3:release=60", "-ar", "44100", "-c:a", "pcm_s16le", out])
-    log(f"voice sound applied ({os.environ.get('VOICE_FX', 'natural')}), level gain {gain:+.1f} dB")
+    log(f"voice equaliser applied, level gain {gain:+.1f} dB")
     return out
 
 
@@ -2852,6 +2859,17 @@ HORDE = {"n": 0, "fail": 0}
 HORDE_API = "https://aihorde.net/api/v2/generate"
 
 
+def detail_score(raw_bytes):
+    """How much fine detail a picture has (variance of the Laplacian at 512 px width): a blurred / washed-out picture gives a very small number."""
+    import io
+    np = _np()
+    with Image.open(io.BytesIO(raw_bytes)) as f:
+        g = f.convert("L")
+    a = np.asarray(g.resize((512, max(2, g.height * 512 // g.width)), Image.LANCZOS), np.float32)
+    lap = a[:-2, 1:-1] + a[2:, 1:-1] + a[1:-1, :-2] + a[1:-1, 2:] - 4 * a[1:-1, 1:-1]
+    return float(lap.var())
+
+
 def img_horde(prompt, out, size):
     """Free community GPUs (AI Horde): used when Cloudflare cannot make the picture, before the slow local model. Switches itself off after 3 failures in a row."""
     if os.environ.get("HORDE", "1") == "0" or HORDE["fail"] >= 3 or HORDE["n"] >= int(os.environ.get("HORDE_MAX") or "150") or elapsed_min() > 120:
@@ -2880,8 +2898,12 @@ def img_horde(prompt, out, size):
                     break
                 img = requests.get(g["img"], timeout=60)
                 img.raise_for_status()
-                fit_image(img.content, out, size)
-                phone_finish(out)
+                sharp = detail_score(img.content)
+                log(f"AI Horde picture: sharpness {sharp:.0f}, model {g.get('model')}, worker {g.get('worker_name')}")
+                if sharp < float(os.environ.get("HORDE_MIN_SHARP") or "50"):
+                    why = f"blurred picture (sharpness {sharp:.0f})"
+                    break
+                fit_image(img.content, out, size)  # no phone_finish here: it softens, and these pictures are soft already
                 HORDE["n"] += 1
                 HORDE["fail"] = 0
                 return True
@@ -3168,6 +3190,7 @@ def english_search(txt):
 def gen_image(prompt, out, kind="photo", query="", entity="", ai_only=False, refs=()):
     if ai_only:  # true-story cast pictures: AI only, built from the story bible (see CAST)
         return gen_image_cast(prompt, out, refs)
+    prompt = with_nationality(prompt)
     query, entity = english_search(query), english_search(entity)
     suffix = {"photo": STYLE_PHOTO, "thumb": STYLE_THUMB}[kind]
     size = (1920, 1080)
@@ -4832,7 +4855,7 @@ def gen_image_cast(prompt, out, refs=(), suffix=None):
         # one reference face with two different kinds of people tends to make both look like the reference
         if len(refs) < 2 and re.search(r"\b(and|two|three)\b|,", who, re.I):
             refs = ()
-    return _gen_image_cast(prompt, out, refs, suffix)
+    return _gen_image_cast(with_nationality(prompt), out, refs, suffix)
 
 
 def _gen_image_cast(prompt, out, refs=(), suffix=None):
